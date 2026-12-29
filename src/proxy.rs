@@ -82,6 +82,20 @@ impl RwafProxy {
     }
 }
 
+/// Returns the request host from the `Host` header, falling back to the URI
+/// authority. HTTP/2 clients send `:authority` without a `Host` header, which
+/// Pingora exposes as the request URI authority.
+fn request_host(req: &RequestHeader) -> Option<&str> {
+    if let Some(host) = req
+        .headers
+        .get("host")
+        .and_then(|value| value.to_str().ok())
+    {
+        return Some(host);
+    }
+    req.uri.host()
+}
+
 fn client_ip_text(client_ip: Option<IpAddr>) -> String {
     client_ip
         .map(|ip| ip.to_string())
@@ -200,11 +214,7 @@ impl ProxyHttp for RwafProxy {
             TrafficDecision::Allow => {}
         }
 
-        let host_route = session
-            .req_header()
-            .headers
-            .get("host")
-            .and_then(|value| value.to_str().ok())
+        let host_route = request_host(session.req_header())
             .and_then(|host| self.routes.load().lookup_host_header(host));
         ctx.host_route = host_route;
 
@@ -354,6 +364,27 @@ mod tests {
         assert_eq!(first.request_id + 1, second.request_id);
         assert!(!first.blocked);
         assert!(first.host_route.is_none());
+    }
+
+    #[test]
+    fn request_host_prefers_host_header() {
+        let mut req = RequestHeader::build("GET", b"/", None).unwrap();
+        req.set_uri("https://uri.example:18443/".parse().unwrap());
+        req.insert_header("Host", "header.example:18082").unwrap();
+        assert_eq!(request_host(&req), Some("header.example:18082"));
+    }
+
+    #[test]
+    fn request_host_falls_back_to_uri_authority_for_h2() {
+        let mut req = RequestHeader::build("GET", b"/", None).unwrap();
+        req.set_uri("https://example.test:18443/".parse().unwrap());
+        assert_eq!(request_host(&req), Some("example.test"));
+    }
+
+    #[test]
+    fn request_host_is_none_without_host_or_authority() {
+        let req = RequestHeader::build("GET", b"/", None).unwrap();
+        assert_eq!(request_host(&req), None);
     }
 
     #[test]
