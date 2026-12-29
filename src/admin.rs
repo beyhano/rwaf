@@ -11,7 +11,7 @@ use argon2::{
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::http::header::{COOKIE, SET_COOKIE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -691,8 +691,38 @@ async fn update_settings(
     Ok(Json(settings))
 }
 
+const INDEX_HTML: &str = include_str!("../admin-ui/index.html");
+const APP_JS: &str = include_str!("../admin-ui/app.js");
+const STYLES_CSS: &str = include_str!("../admin-ui/styles.css");
+
+fn static_response(content_type: &'static str, body: &'static str) -> Response {
+    let mut response = Response::new(axum::body::Body::from(body));
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn index_asset() -> Response {
+    static_response("text/html; charset=utf-8", INDEX_HTML)
+}
+
+async fn app_asset() -> Response {
+    static_response("application/javascript; charset=utf-8", APP_JS)
+}
+
+async fn styles_asset() -> Response {
+    static_response("text/css; charset=utf-8", STYLES_CSS)
+}
+
 pub fn router(state: Arc<AdminState>) -> axum::Router {
     axum::Router::new()
+        .route("/", get(index_asset))
+        .route("/app.js", get(app_asset))
+        .route("/styles.css", get(styles_asset))
         .route("/api/setup/status", get(setup_status))
         .route("/api/setup", post(setup))
         .route("/api/login", post(login))
@@ -2186,5 +2216,76 @@ mod tests {
         assert_eq!(body["error"], "acme issuance is not available yet");
         assert!(app.runtime.state.load().certificates.is_empty());
         assert!(persisted_state(&app.path).certificates.is_empty());
+    }
+
+    #[tokio::test]
+    async fn static_assets_served_without_auth_with_content_types() {
+        let app = TestApp::new("static-assets");
+        let cases: [(&str, &str, &[&str]); 3] = [
+            (
+                "/",
+                "text/html; charset=utf-8",
+                &[
+                    "<!DOCTYPE html>",
+                    "rwaf",
+                    "Admin Console",
+                    "/app.js",
+                    "/styles.css",
+                ],
+            ),
+            (
+                "/app.js",
+                "application/javascript; charset=utf-8",
+                &[
+                    "use strict",
+                    "/api/setup/status",
+                    "/api/hosts",
+                    "X-CSRF-Token",
+                ],
+            ),
+            (
+                "/styles.css",
+                "text/css; charset=utf-8",
+                &["--accent", ".data-table", "prefers-reduced-motion"],
+            ),
+        ];
+
+        for (uri, expected_type, needles) in cases {
+            let request = Request::builder()
+                .method(Method::GET)
+                .uri(uri)
+                .body(Body::empty())
+                .expect("build static asset request");
+            let response = app
+                .app
+                .clone()
+                .oneshot(request)
+                .await
+                .expect("send static asset request");
+            assert_eq!(response.status(), StatusCode::OK, "uri {uri}");
+            let content_type = response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok());
+            assert_eq!(content_type, Some(expected_type), "uri {uri}");
+            let cache_control = response
+                .headers()
+                .get(CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok());
+            assert_eq!(cache_control, Some("no-store"), "uri {uri}");
+
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .expect("read static asset body");
+            let text = String::from_utf8_lossy(&bytes);
+            for needle in needles {
+                assert!(text.contains(needle), "uri {uri} should contain {needle}");
+            }
+        }
+
+        let (status, _, body) =
+            send(&app.app, Method::GET, "/api/setup/status", None, None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["needs_setup"], Value::Bool(true));
     }
 }

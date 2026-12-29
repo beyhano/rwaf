@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>rwaf — Admin Console</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <div id="app">
+    <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
+      <div class="boot-panel">
+        <span class="brand-glyph brand-glyph-large" aria-hidden="true">RW</span>
+        <p class="boot-mark">rwaf edge control</p>
+        <p class="boot-text" id="boot-text">Initializing console…</p>
+        <div id="boot-error" class="alert alert-error" role="alert" hidden></div>
+        <div id="boot-actions" class="boot-actions" hidden>
+          <button id="boot-retry" type="button" class="btn btn-primary">Retry connection</button>
+        </div>
+      </div>
+    </div>
+
+    <section id="auth-screen" class="auth-screen" aria-labelledby="auth-heading" hidden>
+      <div class="auth-panel">
+        <div class="auth-brand">
+          <span class="brand-glyph" aria-hidden="true">RW</span>
+          <div>
+            <p class="eyebrow">rwaf edge control</p>
+            <h1 id="auth-heading">Sign in</h1>
+            <p id="auth-sub" class="muted auth-sub"></p>
+          </div>
+        </div>
+
+        <div id="auth-error" class="alert alert-error" role="alert" hidden></div>
+
+        <form id="setup-form" novalidate hidden>
+          <div class="field">
+            <label for="setup-username">Admin username</label>
+            <input id="setup-username" name="username" type="text" autocomplete="username" spellcheck="false" required>
+          </div>
+          <div class="field">
+            <label for="setup-password">Password <span class="hint-inline">min. 8 characters</span></label>
+            <input id="setup-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
+          </div>
+          <div class="field">
+            <label for="setup-confirm">Confirm password</label>
+            <input id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="8" required>
+          </div>
+          <p id="setup-validation" class="field-error" role="alert" hidden></p>
+          <div class="form-actions">
+            <button id="setup-submit" type="submit" class="btn btn-primary">Create admin account</button>
+          </div>
+        </form>
+
+        <form id="login-form" novalidate hidden>
+          <div class="field">
+            <label for="login-username">Username</label>
+            <input id="login-username" name="username" type="text" autocomplete="username" spellcheck="false" required>
+          </div>
+          <div class="field">
+            <label for="login-password">Password</label>
+            <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+          </div>
+          <div class="form-actions">
+            <button id="login-submit" type="submit" class="btn btn-primary">Sign in</button>
+          </div>
+        </form>
+
+        <p class="auth-foot muted">Same-origin API · HttpOnly session cookie · CSRF-protected mutations</p>
+      </div>
+    </section>
+
+    <div id="shell" class="shell" hidden>
+      <header class="masthead">
+        <div class="masthead-top">
+          <div class="brand">
+            <span class="brand-glyph" aria-hidden="true">RW</span>
+            <span class="brand-name">rwaf<span class="brand-slash" aria-hidden="true">/</span>console</span>
+          </div>
+          <div class="signal-strip" aria-hidden="true"></div>
+          <div class="session-box">
+            <span class="status-led" aria-hidden="true"></span>
+            <span id="user-label" class="user-label">admin</span>
+            <button id="logout-btn" type="button" class="btn btn-ghost btn-small">Log out</button>
+          </div>
+        </div>
+        <nav class="main-nav" aria-label="Primary">
+          <button type="button" class="nav-item" data-view="dashboard" aria-current="page">Dashboard</button>
+          <button type="button" class="nav-item" data-view="hosts">Proxy Hosts</button>
+          <button type="button" class="nav-item" data-view="certificates">SSL Certificates</button>
+          <button type="button" class="nav-item" data-view="settings">Settings</button>
+        </nav>
+      </header>
+      <main id="main" class="main" tabindex="-1">
+        <div id="view-root" class="view-root"></div>
+      </main>
+      <footer class="footer muted">rwaf admin console · edge proxy and WAF control plane</footer>
+    </div>
+
+    <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="modal-root"></div>
+  </div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
