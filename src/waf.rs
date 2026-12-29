@@ -618,9 +618,6 @@ mod tests {
             WafEngine::new(5, vec![RuleSpec::literal("  ", "xss", "abc", 5)]),
             Err(WafError::Invalid(_))
         ));
-        assert!(matches!(
-            WafEngine::new(5, vec![RuleSpec::literal("r3", "xss", "abc", 5)]),
-            Ok(_)
-        ));
+        assert!(WafEngine::new(5, vec![RuleSpec::literal("r3", "xss", "abc", 5)]).is_ok());
     }
 }
