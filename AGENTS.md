@@ -199,6 +199,22 @@ dashboard statistics.
 | `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`), compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |
 
+## GitHub Actions
+
+- `.github/workflows/ci.yml` — on pushes to `main` and pull requests: `cargo fmt --check`,
+  `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, and
+  `node --check admin-ui/app.js` on `ubuntu-latest`.
+- `.github/workflows/release.yml` — on pushes to `main`, `v*` tags, and manual dispatch:
+  builds release binaries for `x86_64-unknown-linux-gnu`,
+  `aarch64-unknown-linux-gnu` (64-bit Raspberry Pi), `armv7-unknown-linux-gnueabihf`
+  (32-bit Raspberry Pi), and `x86_64-pc-windows-msvc`. Linux targets use `cross`
+  (older glibc for Raspberry Pi OS compatibility). Archives contain the binary,
+  `config.example.json`, and docs/scripts; artifacts upload on every run and `v*`
+  tags publish them as GitHub Release assets.
+- Adding a new deploy target: add it to the release matrix; keep ARM Linux
+  compatibility (do not switch ARM builds to bleeding-edge native distro glibc
+  without checking Raspberry Pi OS).
+
 ## Engineering and verification rules
 
 - Performance: avoid unnecessary per-request heap allocation; prefer `&str`,
