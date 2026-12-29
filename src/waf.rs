@@ -78,6 +78,7 @@ pub struct Verdict {
 pub enum WafError {
     Regex(regex::Error),
     AhoCorasick(aho_corasick::BuildError),
+    Invalid(String),
 }
 
 impl fmt::Display for WafError {
@@ -85,6 +86,7 @@ impl fmt::Display for WafError {
         match self {
             WafError::Regex(err) => write!(f, "invalid regex rule: {err}"),
             WafError::AhoCorasick(err) => write!(f, "invalid literal rule set: {err}"),
+            WafError::Invalid(msg) => write!(f, "invalid waf build input: {msg}"),
         }
     }
 }
@@ -94,6 +96,7 @@ impl std::error::Error for WafError {
         match self {
             WafError::Regex(err) => Some(err),
             WafError::AhoCorasick(err) => Some(err),
+            WafError::Invalid(_) => None,
         }
     }
 }
@@ -108,12 +111,27 @@ struct RuleSet {
 
 impl RuleSet {
     fn build(threshold: u32, rules: &[RuleSpec]) -> Result<Self, WafError> {
+        if threshold == 0 {
+            return Err(WafError::Invalid(
+                "threshold must be greater than 0".to_string(),
+            ));
+        }
+
         let mut literal_patterns: Vec<&str> = Vec::new();
         let mut prefilter_rules: Vec<RuleSpec> = Vec::new();
         let mut regex_patterns: Vec<&str> = Vec::new();
         let mut deep_rules: Vec<RuleSpec> = Vec::new();
 
         for rule in rules {
+            if rule.id.trim().is_empty() {
+                return Err(WafError::Invalid("rule id must not be empty".to_string()));
+            }
+            if rule.pattern.trim().is_empty() {
+                return Err(WafError::Invalid(format!(
+                    "rule '{}' pattern must not be empty",
+                    rule.id
+                )));
+            }
             match rule.kind {
                 RuleKind::Literal => {
                     literal_patterns.push(rule.pattern.as_str());
@@ -310,6 +328,7 @@ pub fn builtin_rules() -> Vec<RuleSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{RateLimitConfig, UpstreamConfig};
     use pingora::http::RequestHeader;
 
     fn engine(threshold: u32, rules: Vec<RuleSpec>) -> WafEngine {
@@ -318,6 +337,25 @@ mod tests {
 
     fn get_request(path: &[u8]) -> RequestHeader {
         RequestHeader::build("GET", path, None).unwrap()
+    }
+
+    fn config(threshold: u32, rules: Vec<RuleConfig>) -> Config {
+        Config {
+            listen: "127.0.0.1:8080".parse().unwrap(),
+            upstream: UpstreamConfig {
+                address: "127.0.0.1:9000".parse().unwrap(),
+                tls: false,
+                sni: String::new(),
+            },
+            rate_limit: RateLimitConfig {
+                requests_per_second: 10,
+                burst_size: None,
+            },
+            tls: None,
+            blacklist_ips: Vec::new(),
+            threshold,
+            rules,
+        }
     }
 
     #[test]
@@ -415,5 +453,174 @@ mod tests {
         let verdict = waf.inspect(&req);
         assert!(verdict.blocked);
         assert_eq!(verdict.score, 9);
+    }
+
+    #[test]
+    fn from_config_maps_custom_rules_and_blocks() {
+        let cfg = config(
+            5,
+            vec![RuleConfig {
+                id: "custom-secret".to_string(),
+                category: "custom".to_string(),
+                kind: ConfigRuleKind::Literal,
+                pattern: "top-secret".to_string(),
+                score: 9,
+            }],
+        );
+        let waf = WafEngine::from_config(&cfg).unwrap();
+        let mut req = get_request(b"/api");
+        req.insert_header("X-Probe", "top-secret").unwrap();
+        let verdict = waf.inspect(&req);
+        assert!(verdict.blocked);
+        assert_eq!(verdict.score, 9);
+        assert_eq!(verdict.matched.len(), 1);
+        assert_eq!(verdict.matched[0].id.as_ref(), "custom-secret");
+    }
+
+    #[test]
+    fn from_config_uses_builtin_rules_when_none_configured() {
+        let cfg = config(5, Vec::new());
+        let waf = WafEngine::from_config(&cfg).unwrap();
+        let mut req = get_request(b"/");
+        req.insert_header("User-Agent", "sqlmap/1.7.2").unwrap();
+        let verdict = waf.inspect(&req);
+        assert!(verdict.blocked);
+        assert_eq!(verdict.score, 10);
+    }
+
+    #[test]
+    fn from_config_rejects_invalid_regex() {
+        let cfg = config(
+            5,
+            vec![RuleConfig {
+                id: "bad-regex".to_string(),
+                category: "sqli".to_string(),
+                kind: ConfigRuleKind::Regex,
+                pattern: "(".to_string(),
+                score: 5,
+            }],
+        );
+        assert!(matches!(
+            WafEngine::from_config(&cfg),
+            Err(WafError::Regex(_))
+        ));
+    }
+
+    #[test]
+    fn literal_rule_is_case_insensitive() {
+        let waf = engine(
+            5,
+            vec![RuleSpec::literal("ua-sqlmap", "scanner", "sqlmap", 10)],
+        );
+        let mut req = get_request(b"/");
+        req.insert_header("User-Agent", "SQLMAP/1.7.2").unwrap();
+        let verdict = waf.inspect(&req);
+        assert!(verdict.blocked);
+        assert_eq!(verdict.score, 10);
+    }
+
+    #[test]
+    fn regex_rule_is_case_insensitive() {
+        let waf = engine(
+            5,
+            vec![RuleSpec::regex(
+                "sqli-union-select",
+                "sqli",
+                r"union\s+select",
+                6,
+            )],
+        );
+        let req = get_request(b"/search?q=UNION%20SELECT%20users");
+        let verdict = waf.inspect(&req);
+        assert!(verdict.blocked);
+        assert_eq!(verdict.score, 6);
+    }
+
+    #[test]
+    fn exact_threshold_boundary_blocks_at_threshold_only() {
+        let rules = || vec![RuleSpec::literal("lfi-dotdot", "lfi", "../", 5)];
+
+        let req = get_request(b"/search/../x");
+        let at_threshold = engine(5, rules()).inspect(&req);
+        assert_eq!(at_threshold.score, 5);
+        assert!(at_threshold.blocked);
+
+        let below = engine(6, rules()).inspect(&req);
+        assert_eq!(below.score, 5);
+        assert!(!below.blocked);
+    }
+
+    #[test]
+    fn regex_rule_dedupes_across_fields() {
+        let waf = engine(
+            5,
+            vec![RuleSpec::regex(
+                "sqli-union-select",
+                "sqli",
+                r"union\s+select",
+                6,
+            )],
+        );
+        let mut req = get_request(b"/union%20select/x?q=union%20select");
+        req.insert_header("User-Agent", "union select").unwrap();
+        let verdict = waf.inspect(&req);
+        assert_eq!(verdict.score, 6);
+        assert_eq!(verdict.matched.len(), 1);
+        assert!(verdict.blocked);
+    }
+
+    #[test]
+    fn failed_reload_preserves_previous_rules() {
+        let waf = engine(5, vec![RuleSpec::literal("lfi-dotdot", "lfi", "../", 9)]);
+        let req = get_request(b"/search/../x");
+        assert!(waf.inspect(&req).blocked);
+
+        let result = waf.reload(5, vec![RuleSpec::regex("bad-regex", "sqli", "(", 9)]);
+        assert!(matches!(result, Err(WafError::Regex(_))));
+
+        let verdict = waf.inspect(&req);
+        assert!(verdict.blocked);
+        assert_eq!(verdict.score, 9);
+        assert_eq!(verdict.matched[0].id.as_ref(), "lfi-dotdot");
+    }
+
+    #[test]
+    fn score_saturates_instead_of_overflowing() {
+        let waf = engine(
+            5,
+            vec![
+                RuleSpec::literal("lfi-dotdot", "lfi", "../", u32::MAX),
+                RuleSpec::literal("search-path", "custom", "search", 5),
+            ],
+        );
+        let req = get_request(b"/search/../x");
+        let verdict = waf.inspect(&req);
+        assert_eq!(verdict.score, u32::MAX);
+        assert_eq!(verdict.matched.len(), 2);
+        assert!(verdict.blocked);
+    }
+
+    #[test]
+    fn invalid_threshold_and_empty_patterns_are_rejected() {
+        assert!(matches!(
+            WafEngine::new(0, Vec::new()),
+            Err(WafError::Invalid(_))
+        ));
+        assert!(matches!(
+            WafEngine::new(5, vec![RuleSpec::literal("r1", "xss", "", 5)]),
+            Err(WafError::Invalid(_))
+        ));
+        assert!(matches!(
+            WafEngine::new(5, vec![RuleSpec::regex("r2", "xss", "   ", 5)]),
+            Err(WafError::Invalid(_))
+        ));
+        assert!(matches!(
+            WafEngine::new(5, vec![RuleSpec::literal("  ", "xss", "abc", 5)]),
+            Err(WafError::Invalid(_))
+        ));
+        assert!(matches!(
+            WafEngine::new(5, vec![RuleSpec::literal("r3", "xss", "abc", 5)]),
+            Ok(_)
+        ));
     }
 }
