@@ -79,12 +79,13 @@ if [ "$INIT" != "none" ] && [ "$(id -u)" -ne 0 ]; then
         fi
         # Piped invocation (curl ... | bash): fetch the script to a temp file so
         # sudo can run it, then clean it up afterwards.
-        TMP_SCRIPT="$(mktemp "${TMPDIR:-/tmp}/rwaf-install.XXXXXX.sh")"
+        TMP_SCRIPT="$(mktemp "${TMPDIR:-/tmp}/rwaf-install.XXXXXX")"
+        SELF_URL="${RWAF_INSTALL_URL:-https://raw.githubusercontent.com/${REPO}/main/install.sh}"
         echo "[install] service setup needs root; re-running with sudo..."
         if command -v curl >/dev/null 2>&1; then
-            curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/install.sh" -o "$TMP_SCRIPT"
+            curl -fsSL "$SELF_URL" -o "$TMP_SCRIPT"
         elif command -v wget >/dev/null 2>&1; then
-            wget -qO "$TMP_SCRIPT" "https://raw.githubusercontent.com/${REPO}/main/install.sh"
+            wget -qO "$TMP_SCRIPT" "$SELF_URL"
         else
             echo "error: curl or wget is required to re-run the installer with sudo" >&2
             exit 1
