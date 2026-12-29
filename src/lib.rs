@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
 pub mod certs;
+pub mod challenges;
 pub mod config;
 pub mod normalize;
 pub mod proxy;
 pub mod ratelimit;
+pub mod routes;
 pub mod state;
 pub mod store;
 pub mod waf;

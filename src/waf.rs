@@ -193,6 +193,15 @@ impl RuleSet {
     }
 }
 
+fn build_rule_set(settings: &WafSettings) -> Result<RuleSet, WafError> {
+    let rules = if settings.rules.is_empty() {
+        builtin_rules()
+    } else {
+        settings.rules.iter().map(RuleSpec::from).collect()
+    };
+    RuleSet::build(settings.threshold, &rules)
+}
+
 pub struct WafEngine {
     rules: ArcSwap<RuleSet>,
 }
@@ -210,17 +219,23 @@ impl WafEngine {
     }
 
     pub fn from_settings(settings: &WafSettings) -> Result<Self, WafError> {
-        let rules = if settings.rules.is_empty() {
-            builtin_rules()
-        } else {
-            settings.rules.iter().map(RuleSpec::from).collect()
-        };
-        Self::new(settings.threshold, rules)
+        let set = build_rule_set(settings)?;
+        Ok(Self {
+            rules: ArcSwap::from_pointee(set),
+        })
     }
 
     /// Lock-free rule swap: builds the new set first, then atomically stores it.
     pub fn reload(&self, threshold: u32, rules: Vec<RuleSpec>) -> Result<(), WafError> {
         let set = RuleSet::build(threshold, &rules)?;
+        self.rules.store(Arc::new(set));
+        Ok(())
+    }
+
+    /// Applies persisted WAF settings live. The new rule set is built first;
+    /// on error the previously active rules remain in place.
+    pub fn apply_settings(&self, settings: &WafSettings) -> Result<(), WafError> {
+        let set = build_rule_set(settings)?;
         self.rules.store(Arc::new(set));
         Ok(())
     }
@@ -498,6 +513,69 @@ mod tests {
             WafEngine::from_settings(&cfg),
             Err(WafError::Regex(_))
         ));
+    }
+
+    #[test]
+    fn apply_settings_swaps_rules_and_threshold_live() {
+        let waf = WafEngine::from_settings(&settings(5, Vec::new())).unwrap();
+        let mut req = get_request(b"/api");
+        req.insert_header("X-Probe", "top-secret").unwrap();
+        assert!(!waf.inspect(&req).blocked);
+
+        let mut cfg = settings(
+            5,
+            vec![RuleConfig {
+                id: "custom-secret".to_string(),
+                category: "custom".to_string(),
+                kind: ConfigRuleKind::Literal,
+                pattern: "top-secret".to_string(),
+                score: 6,
+            }],
+        );
+        waf.apply_settings(&cfg).unwrap();
+        let verdict = waf.inspect(&req);
+        assert!(verdict.blocked);
+        assert_eq!(verdict.score, 6);
+
+        cfg.threshold = 7;
+        waf.apply_settings(&cfg).unwrap();
+        let verdict = waf.inspect(&req);
+        assert!(!verdict.blocked);
+        assert_eq!(verdict.score, 6);
+
+        cfg.threshold = 6;
+        waf.apply_settings(&cfg).unwrap();
+        assert!(waf.inspect(&req).blocked);
+
+        cfg.rules.clear();
+        waf.apply_settings(&cfg).unwrap();
+        let mut ua_req = get_request(b"/");
+        ua_req.insert_header("User-Agent", "sqlmap/1.7.2").unwrap();
+        assert!(waf.inspect(&ua_req).blocked);
+    }
+
+    #[test]
+    fn failed_apply_settings_preserves_previous_rules() {
+        let waf = engine(5, vec![RuleSpec::literal("lfi-dotdot", "lfi", "../", 9)]);
+        let req = get_request(b"/search/../x");
+        assert!(waf.inspect(&req).blocked);
+
+        let bad = settings(
+            5,
+            vec![RuleConfig {
+                id: "bad-regex".to_string(),
+                category: "sqli".to_string(),
+                kind: ConfigRuleKind::Regex,
+                pattern: "(".to_string(),
+                score: 5,
+            }],
+        );
+        assert!(matches!(waf.apply_settings(&bad), Err(WafError::Regex(_))));
+
+        let verdict = waf.inspect(&req);
+        assert!(verdict.blocked);
+        assert_eq!(verdict.score, 9);
+        assert_eq!(verdict.matched[0].id.as_ref(), "lfi-dotdot");
     }
 
     #[test]

@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
 
+use arc_swap::ArcSwap;
 use pingora::prelude::*;
+use rwaf::challenges::AcmeChallenges;
 use rwaf::config::Config;
 use rwaf::proxy::RwafProxy;
-use rwaf::ratelimit::TrafficGuard;
+use rwaf::ratelimit::{DynamicGuard, TrafficGuard};
+use rwaf::routes::RouteTable;
 use rwaf::store::open_store;
 use rwaf::waf::WafEngine;
 use rwaf::web;
@@ -90,7 +93,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .rate_limit
         .burst_size
         .unwrap_or(state.settings.rate_limit.requests_per_second);
-    let guard = Arc::new(
+    let guard = Arc::new(DynamicGuard::new(
         TrafficGuard::new(
             blacklist,
             state.settings.rate_limit.requests_per_second,
@@ -100,8 +103,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             tracing::error!(error = %err, "rate limiter init failed");
             format!("rate limiter init failed: {err}")
         })?,
-    );
-    let proxy = RwafProxy::new(&config, engine, guard);
+    ));
+    let routes = Arc::new(ArcSwap::from_pointee(RouteTable::from_state(&state)));
+    let challenges = Arc::new(AcmeChallenges::new());
+    let proxy = RwafProxy::new(engine, guard, routes, challenges, config.web.listen);
 
     let _web_handle = web::start(config.web.listen).map_err(|err| {
         tracing::error!(

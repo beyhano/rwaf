@@ -1,3 +1,4 @@
+use arc_swap::ArcSwap;
 use governor::clock::DefaultClock;
 use governor::state::keyed::DashMapStateStore;
 use governor::{Quota, RateLimiter};
@@ -5,6 +6,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::net::IpAddr;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrafficVerdict {
@@ -68,6 +70,28 @@ impl TrafficGuard {
     }
 }
 
+/// Lock-free holder for the active traffic guard so settings changes can be
+/// applied live via [`DynamicGuard::replace`] without restarting the proxy.
+pub struct DynamicGuard {
+    inner: ArcSwap<TrafficGuard>,
+}
+
+impl DynamicGuard {
+    pub fn new(guard: TrafficGuard) -> Self {
+        Self {
+            inner: ArcSwap::from_pointee(guard),
+        }
+    }
+
+    pub fn check(&self, ip: IpAddr) -> TrafficVerdict {
+        self.inner.load().check(ip)
+    }
+
+    pub fn replace(&self, guard: TrafficGuard) {
+        self.inner.store(Arc::new(guard));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +145,31 @@ mod tests {
         let guard = TrafficGuard::new(HashSet::new(), 1, 1).unwrap();
         assert_eq!(guard.check(ip("10.0.0.1")), TrafficVerdict::Allow);
         guard.retain_recent();
+    }
+
+    #[test]
+    fn dynamic_guard_replace_updates_blacklist() {
+        let dynamic = DynamicGuard::new(TrafficGuard::new(HashSet::new(), 100, 100).unwrap());
+        let client = ip("10.0.0.5");
+        assert_eq!(dynamic.check(client), TrafficVerdict::Allow);
+
+        let mut blacklist = HashSet::new();
+        blacklist.insert(client);
+        dynamic.replace(TrafficGuard::new(blacklist, 100, 100).unwrap());
+        assert_eq!(dynamic.check(client), TrafficVerdict::Blacklisted);
+
+        dynamic.replace(TrafficGuard::new(HashSet::new(), 100, 100).unwrap());
+        assert_eq!(dynamic.check(client), TrafficVerdict::Allow);
+    }
+
+    #[test]
+    fn dynamic_guard_replace_updates_quota() {
+        let dynamic = DynamicGuard::new(TrafficGuard::new(HashSet::new(), 1, 1).unwrap());
+        let client = ip("10.0.0.1");
+        assert_eq!(dynamic.check(client), TrafficVerdict::Allow);
+        assert_eq!(dynamic.check(client), TrafficVerdict::RateLimited);
+
+        dynamic.replace(TrafficGuard::new(HashSet::new(), 100, 100).unwrap());
+        assert_eq!(dynamic.check(client), TrafficVerdict::Allow);
     }
 }
