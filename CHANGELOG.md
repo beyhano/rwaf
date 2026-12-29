@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.2.5] - 2026-12-30
+
+### Fixed
+
+- `install.sh` preserves arguments across the `sudo`/`doas` re-exec: option
+  parsing runs inside a function so the original `"$@"` is still passed to the
+  elevated process. Previously `--update`, `--version`, `--prefix`, etc. were
+  dropped when a service install elevated from a non-root shell.
+
 ## [0.2.4] - 2026-12-30
 
 ### Changed

@@ -5,7 +5,7 @@
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 #   sh install.sh                           # or run directly as root; elevates via sudo automatically
-#   ./install.sh --version v0.2.3           # pin a release tag
+#   ./install.sh --version v0.2.5           # pin a release tag
 #   ./install.sh --no-systemd --prefix ...  # local install without a service
 #   ./install.sh --help
 set -eu
@@ -39,22 +39,28 @@ Options:
 EOF
 }
 
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --version) VERSION="${2:?missing value for --version}"; shift 2 ;;
-        --version=*) VERSION="${1#*=}"; shift ;;
-        --prefix) PREFIX="${2:?missing value for --prefix}"; shift 2 ;;
-        --prefix=*) PREFIX="${1#*=}"; shift ;;
-        --config-dir) CONFIG_DIR="${2:?missing value for --config-dir}"; shift 2 ;;
-        --config-dir=*) CONFIG_DIR="${1#*=}"; shift ;;
-        --data-dir) DATA_DIR="${2:?missing value for --data-dir}"; shift 2 ;;
-        --data-dir=*) DATA_DIR="${1#*=}"; shift ;;
-        --no-systemd) SYSTEMD=0; shift ;;
-        --update) UPDATE=1; shift ;;
-        -h|--help) usage; exit 0 ;;
-        *) echo "unknown option: $1" >&2; usage; exit 1 ;;
-    esac
-done
+parse_args() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --version) VERSION="${2:?missing value for --version}"; shift 2 ;;
+            --version=*) VERSION="${1#*=}"; shift ;;
+            --prefix) PREFIX="${2:?missing value for --prefix}"; shift 2 ;;
+            --prefix=*) PREFIX="${1#*=}"; shift ;;
+            --config-dir) CONFIG_DIR="${2:?missing value for --config-dir}"; shift 2 ;;
+            --config-dir=*) CONFIG_DIR="${1#*=}"; shift ;;
+            --data-dir) DATA_DIR="${2:?missing value for --data-dir}"; shift 2 ;;
+            --data-dir=*) DATA_DIR="${1#*=}"; shift ;;
+            --no-systemd) SYSTEMD=0; shift ;;
+            --update) UPDATE=1; shift ;;
+            -h|--help) usage; exit 0 ;;
+            *) echo "unknown option: $1" >&2; usage; exit 1 ;;
+        esac
+    done
+}
+
+# Parse inside a function so the caller's positional parameters stay intact
+# for the sudo/doas re-exec below.
+parse_args "$@"
 
 INIT="none"
 if [ "$SYSTEMD" -eq 1 ]; then
