@@ -114,6 +114,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         tracing::error!(error = %err, "pingora server init failed");
         format!("pingora server init failed: {err}")
     })?;
+    // Keep restarts (systemd/OpenRC/manual) responsive: Pingora's default
+    // 300s grace period would block service stop/restart for five minutes.
+    if let Some(conf) = Arc::get_mut(&mut server.configuration) {
+        conf.grace_period_seconds = Some(5);
+        conf.graceful_shutdown_timeout_seconds = Some(5);
+    }
     server.bootstrap();
 
     let mut service = http_proxy_service(&server.configuration, proxy);

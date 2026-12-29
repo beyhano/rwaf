@@ -824,7 +824,7 @@
           }
           if (result.restart_required) {
             message +=
-              " Restart rwaf (systemctl restart rwaf / Restart-ScheduledTask rwaf) to apply.";
+              " Restart rwaf (systemctl restart rwaf, rc-service rwaf restart, or Restart-ScheduledTask rwaf) to apply.";
           }
           showFeedback(message, "ok");
           toast("Update installed — restart rwaf to apply.", "ok");

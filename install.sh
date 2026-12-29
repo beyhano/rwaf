@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# rwaf installer for Linux (systemd service or local --no-systemd install).
+# rwaf installer for Linux (systemd or OpenRC service, or local --no-systemd install).
 #
 # Usage:
-#   sudo ./install.sh                       # latest release + systemd service
-#   sudo ./install.sh --version v0.1.0      # pin a release tag
+#   sudo ./install.sh                       # latest release + service (systemd/OpenRC)
+#   sudo ./install.sh --version v0.2.0      # pin a release tag
 #   ./install.sh --no-systemd --prefix ...  # local install without a service
 #   ./install.sh --help
 set -euo pipefail
@@ -13,6 +13,7 @@ VERSION="latest"
 PREFIX="/usr/local"
 CONFIG_DIR="/etc/rwaf"
 DATA_DIR="/var/lib/rwaf"
+OPENRC_LOG_DIR="/var/log/rwaf"
 SYSTEMD=1
 UPDATE=0
 
@@ -26,7 +27,7 @@ Options:
   --config-dir <dir>       Config directory (default: /etc/rwaf)
   --data-dir <dir>         State/data directory (default: /var/lib/rwaf)
   --update                 Update an existing installation, keeping config/state
-  --no-systemd             Do not create a user or systemd unit (local install)
+  --no-systemd             Do not create a user or service (local install)
   -h, --help               Show this help
 EOF
 }
@@ -48,16 +49,54 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ "$SYSTEMD" -eq 1 ] && [ "$(id -u)" -ne 0 ]; then
-    echo "error: running with systemd setup requires root. Use: sudo $0 $*" >&2
+INIT="none"
+if [ "$SYSTEMD" -eq 1 ]; then
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        INIT="systemd"
+    elif command -v rc-update >/dev/null 2>&1 && command -v rc-service >/dev/null 2>&1; then
+        if [ -e /run/openrc/softlevel ]; then
+            INIT="openrc"
+        else
+            echo "[install] OpenRC is installed but not booted (container?); installing without a service" >&2
+        fi
+    else
+        echo "[install] neither systemd nor OpenRC detected; installing without a service" >&2
+    fi
+fi
+
+if [ "$INIT" != "none" ] && [ "$(id -u)" -ne 0 ]; then
+    echo "error: installing a system service requires root. Use: sudo $0 $*" >&2
     echo "       (for a user-level install without a service use --no-systemd)" >&2
     exit 1
 fi
 
-if [ "$SYSTEMD" -eq 1 ] && ! command -v systemctl >/dev/null 2>&1; then
-    echo "[install] systemd not found (e.g. Alpine/OpenRC); falling back to local layout without a service" >&2
-    SYSTEMD=0
-fi
+group_exists() {
+    getent group rwaf >/dev/null 2>&1 || grep -q "^rwaf:" /etc/group 2>/dev/null
+}
+
+ensure_rwaf_user() {
+    if id -u rwaf >/dev/null 2>&1; then
+        return 0
+    fi
+    if command -v useradd >/dev/null 2>&1; then
+        useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin --user-group rwaf 2>/dev/null \
+            || useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin rwaf 2>/dev/null \
+            || true
+    fi
+    if ! id -u rwaf >/dev/null 2>&1 && command -v adduser >/dev/null 2>&1; then
+        if command -v addgroup >/dev/null 2>&1 && ! group_exists; then
+            addgroup -S rwaf 2>/dev/null || true
+        fi
+        adduser -S -D -H -h "$DATA_DIR" -s /sbin/nologin -G rwaf rwaf 2>/dev/null \
+            || adduser -S -D -H -h "$DATA_DIR" -s /sbin/nologin rwaf 2>/dev/null \
+            || true
+    fi
+    if id -u rwaf >/dev/null 2>&1; then
+        echo "[install] created system user: rwaf"
+    else
+        echo "[install] warning: could not create user rwaf" >&2
+    fi
+}
 
 LIBC="gnu"
 if [ -f /etc/alpine-release ] \
@@ -168,35 +207,47 @@ if [ -f "$WORK_DIR/README.md" ]; then
     fi
 fi
 
-if [ "$SYSTEMD" -eq 1 ]; then
-    UNIT_FILE="/etc/systemd/system/rwaf.service"
+if [ "$INIT" = "systemd" ] || [ "$INIT" = "openrc" ]; then
+    if [ "$INIT" = "systemd" ]; then
+        SERVICE_FILE="/etc/systemd/system/rwaf.service"
+        STATUS_CMD_DESC="systemctl status rwaf | journalctl -u rwaf -f"
+    else
+        SERVICE_FILE="/etc/init.d/rwaf"
+        STATUS_CMD_DESC="rc-service rwaf status | tail -f /var/log/rwaf/rwaf.log"
+    fi
+
     if [ "$UPDATE" -eq 1 ]; then
-        if [ ! -f "$UNIT_FILE" ]; then
-            echo "error: rwaf systemd service not found at $UNIT_FILE; run install without --update first" >&2
+        if [ ! -f "$SERVICE_FILE" ]; then
+            echo "error: rwaf service not found at $SERVICE_FILE; run install without --update first" >&2
             exit 1
         fi
         if id -u rwaf >/dev/null 2>&1; then
             chown -R rwaf:rwaf "$REAL_BIN_DIR"
             chmod 0755 "$REAL_BIN_DIR" "$REAL_BIN"
         fi
-        systemctl restart rwaf
-        echo "[install] updated binary and restarted rwaf service"
+        if [ "$INIT" = "systemd" ]; then
+            systemctl restart rwaf
+        else
+            rc-service rwaf restart
+        fi
+        echo "[install] updated binary and restarted rwaf service ($INIT)"
         echo "[install] config/state preserved: $CONFIG_FILE | $DATA_DIR"
-        echo "[install] verify: systemctl status rwaf | journalctl -u rwaf -f"
+        echo "[install] verify: $STATUS_CMD_DESC"
         exit 0
     fi
 
-    if ! id -u rwaf >/dev/null 2>&1; then
-        useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin --user-group rwaf 2>/dev/null \
-            || useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin rwaf
-        echo "[install] created system user: rwaf"
-    fi
-
+    ensure_rwaf_user
     chown -R rwaf:rwaf "$DATA_DIR"
     chmod 0700 "$DATA_DIR"
     chown -R rwaf:rwaf "$REAL_BIN_DIR"
     chmod 0755 "$REAL_BIN_DIR" "$REAL_BIN"
-    if getent group rwaf >/dev/null 2>&1; then
+    if [ "$INIT" = "openrc" ]; then
+        install -d -m 0750 "$OPENRC_LOG_DIR"
+        if id -u rwaf >/dev/null 2>&1; then
+            chown rwaf:rwaf "$OPENRC_LOG_DIR"
+        fi
+    fi
+    if group_exists; then
         chown root:rwaf "$CONFIG_FILE"
         chmod 0640 "$CONFIG_FILE"
     else
@@ -204,8 +255,8 @@ if [ "$SYSTEMD" -eq 1 ]; then
         chmod 0644 "$CONFIG_FILE"
     fi
 
-    UNIT_FILE="/etc/systemd/system/rwaf.service"
-    cat > "$UNIT_FILE" <<EOF
+    if [ "$INIT" = "systemd" ]; then
+        cat > "$SERVICE_FILE" <<EOF
 [Unit]
 Description=rwaf — Pure Rust WAF, managed edge proxy and web server
 After=network-online.target
@@ -221,20 +272,55 @@ ExecStart=$PREFIX/bin/rwaf
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
+TimeoutStopSec=15
 Restart=on-failure
 RestartSec=3
 
 [Install]
 WantedBy=multi-user.target
 EOF
-    echo "[install] systemd unit written: $UNIT_FILE"
+        echo "[install] systemd unit written: $SERVICE_FILE"
+        systemctl daemon-reload
+        systemctl enable rwaf >/dev/null 2>&1 || true
+        systemctl restart rwaf
+        echo "[install] service enabled and started (systemd)"
+    else
+        cat > "$SERVICE_FILE" <<EOF
+#!/sbin/openrc-run
+name="rwaf"
+description="rwaf — Pure Rust WAF, managed edge proxy and web server"
 
-    systemctl daemon-reload
-    systemctl enable rwaf >/dev/null 2>&1 || true
-    systemctl restart rwaf
-    echo "[install] service enabled and started"
+command="$PREFIX/bin/rwaf"
+command_background="yes"
+command_user="rwaf:rwaf"
+directory="$DATA_DIR"
+pidfile="/run/rwaf.pid"
+retry="TERM/15/KILL/5"
+output_log="$OPENRC_LOG_DIR/rwaf.log"
+error_log="$OPENRC_LOG_DIR/rwaf.log"
+capabilities="^cap_net_bind_service"
+export RWAF_CONFIG="$CONFIG_FILE"
+
+depend() {
+    need net
+    after firewall
+}
+
+start_pre() {
+    if command -v setcap >/dev/null 2>&1; then
+        setcap cap_net_bind_service=+ep "$REAL_BIN" 2>/dev/null || true
+    fi
+}
+EOF
+        chmod 0755 "$SERVICE_FILE"
+        echo "[install] OpenRC service script written: $SERVICE_FILE"
+        rc-update add rwaf default >/dev/null 2>&1 || true
+        rc-service rwaf restart
+        echo "[install] service enabled and started (OpenRC)"
+    fi
+
     echo "[install] admin UI: http://127.0.0.1:9090 (first visit: create admin account)"
-    echo "[install] manage: systemctl status rwaf | journalctl -u rwaf -f"
+    echo "[install] manage: $STATUS_CMD_DESC"
     echo "[install] config: $CONFIG_FILE | data: $DATA_DIR/data/state.json (json backend)"
     echo "[install] open TCP 80/443 in your firewall; for remote admin use SSH tunnel or TLS proxy"
 else

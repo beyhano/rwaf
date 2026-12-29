@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.2.1] - 2026-12-30
+
+### Added
+
+- Alpine/OpenRC service support in `install.sh`: detects systemd vs OpenRC,
+  writes `/etc/init.d/rwaf` (`command_user="rwaf:rwaf"`,
+  `capabilities="^cap_net_bind_service"` with a `start_pre` `setcap` fallback,
+  pidfile `/run/rwaf.pid`, logs `/var/log/rwaf/rwaf.log` in a `rwaf`-owned
+  directory), enables it with
+  `rc-update add rwaf default`, starts it with `rc-service`, and restarts via
+  `rc-service rwaf restart` on `--update`. `adduser`/`addgroup` fallbacks cover
+  BusyBox-based Alpine user creation. Systems with neither systemd nor OpenRC
+  fall back to the local layout.
+- Admin update message and README mention `rc-service rwaf restart` alongside
+  systemd/Windows restart commands.
+- Pingora graceful shutdown is bounded to a 5s grace period + 5s runtime
+  shutdown timeout (down from the 300s default), so service stop/restart and
+  `--update` complete promptly; systemd unit sets `TimeoutStopSec=15` and the
+  OpenRC script sets `retry="TERM/15/KILL/5"`.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

@@ -57,13 +57,15 @@ The script detects the architecture (`x86_64` / `aarch64` / `armv7l`) **and the
 libc** — on Alpine Linux / musl systems it downloads the `*-linux-musl*`
 (static) asset instead of the glibc one — installs `/usr/local/bin/rwaf`, creates
 `/etc/rwaf/config.json` (from `config.example.json`) and `/var/lib/rwaf`, creates
-a system `rwaf` user, installs a systemd unit with
-`AmbientCapabilities=CAP_NET_BIND_SERVICE`, and starts the service. On systems
-without systemd (e.g. Alpine/OpenRC) it prints a warning and continues with the
-local layout (no service); run the binary manually or provide your own init
-script.
+a system `rwaf` user, and installs a native service: a **systemd** unit with
+`AmbientCapabilities=CAP_NET_BIND_SERVICE` on systemd systems, or an **OpenRC**
+service (`/etc/init.d/rwaf`, `capabilities="^cap_net_bind_service"` + `setcap`
+fallback, logs in `/var/log/rwaf/rwaf.log`) on Alpine/OpenRC systems, then starts it.
+If neither init system is detected (e.g. containers), it prints a warning and
+continues with the local layout (no service); run the binary manually or provide
+your own init script.
 
-Options: `--version v0.2.0`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.2.1`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -78,22 +80,25 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.2.0` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.2.1` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh -o install.sh
-sudo bash install.sh            # auto-selects *-linux-musl* asset; no systemd -> local layout
+sudo bash install.sh            # auto-selects *-linux-musl* asset; installs OpenRC service
 # or directly: wget https://github.com/beyhano/rwaf/releases/latest/download/rwaf-x86_64-unknown-linux-musl.tar.gz
 ```
 
 Musl binaries are statically linked; they also run on glibc distros. The
-self-update action selects the musl asset on musl-based systems. Alpine has no
-systemd by default, so `install.sh` falls back to the local layout; run
-`/usr/local/bin/rwaf` as a service/container command yourself (or use `--no-systemd`
-explicitly).
+self-update action selects the musl asset on musl-based systems. Alpine uses
+**OpenRC**: the installer writes `/etc/init.d/rwaf`, enables it with
+`rc-update add rwaf default`, and starts it (`rc-service rwaf start`). The
+service runs as user `rwaf` with ambient `cap_net_bind_service` (plus a
+`start_pre` `setcap` fallback), writes logs to `/var/log/rwaf/rwaf.log`, and is
+restarted on update with `rc-service rwaf restart`. Alpine containers without an
+init system fall back to the local layout (`--no-systemd` works explicitly too).
 
 **Manual archive use:**
 
@@ -200,11 +205,12 @@ sync with any config schema change (see `AGENTS.md`).
   matching archive (`tar.gz` for Linux, `zip` for Windows), extracts only the
   binary with size caps, and atomically replaces it (Unix temp file + rename;
   Windows move-aside + replace). The process does **not** restart itself:
-  restart the service/task to apply (`sudo systemctl restart rwaf` or
-  `Restart-ScheduledTask rwaf`). The UI shows the restart instruction.
+  restart the service/task to apply (`sudo systemctl restart rwaf`,
+  `sudo rc-service rwaf restart`, or `Restart-ScheduledTask rwaf`). The UI shows
+  the restart instruction.
 - `RWAF_UPDATE_API_URL` overrides the latest-release API URL (for a local mirror
   or testing); default is the GitHub releases API.
-- Installed layouts: systemd installs put the real binary at
+- Installed layouts: systemd and OpenRC installs put the real binary at
   `/usr/local/lib/rwaf/rwaf` owned by the `rwaf` user (so self-update can replace
   it) with `/usr/local/bin/rwaf` as a symlink; Windows runs under SYSTEM so it
   can update `%ProgramFiles%\rwaf\rwaf.exe`.
@@ -228,7 +234,8 @@ sync with any config schema change (see `AGENTS.md`).
   blocklist, rate-limit, normalization, rules, and structured block logs are
   described in `AGENTS.md` and `docs/design/2026-12-29-admin-ui-proxy-hosts.md`.
 - Ports below 1024 on Linux require `CAP_NET_BIND_SERVICE` (`setcap`, systemd
-  `AmbientCapabilities`, or root). On Windows use an elevated shell/firewall rule
+  `AmbientCapabilities`, OpenRC `capabilities="^cap_net_bind_service"`, or root).
+  On Windows use an elevated shell/firewall rule
   if needed; low ports are not privileged on Windows.
 
 ## Install scripts
@@ -236,28 +243,35 @@ sync with any config schema change (see `AGENTS.md`).
 ### Linux — `install.sh`
 
 ```bash
-sudo ./install.sh                     # latest release, systemd service
-sudo ./install.sh --version v0.2.0    # pin a release
+sudo ./install.sh                     # latest release, service (systemd or OpenRC)
+sudo ./install.sh --version v0.2.1    # pin a release
 sudo ./install.sh --update            # update binary, keep config/state, restart service
-sudo ./install.sh --no-systemd        # no user/systemd unit (custom dirs allowed)
+sudo ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
 ```
 
 Service management:
 
 ```bash
+# systemd
 systemctl status rwaf
 journalctl -u rwaf -f
 sudo systemctl restart rwaf   # after editing /etc/rwaf/config.json
+
+# OpenRC (Alpine)
+rc-service rwaf status
+tail -f /var/log/rwaf/rwaf.log
+sudo rc-service rwaf restart
+rc-update show default | grep rwaf
 ```
 
-Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/rwaf.service /usr/local/bin/rwaf && sudo rm -rf /etc/rwaf /var/lib/rwaf` (keep `/var/lib/rwaf` if you want to preserve admin/settings/certs).
+Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/rwaf.service /usr/local/bin/rwaf /usr/local/lib/rwaf/rwaf` (OpenRC: `sudo rc-service rwaf stop && sudo rc-update del rwaf default && sudo rm -f /etc/init.d/rwaf /usr/local/bin/rwaf /usr/local/lib/rwaf/rwaf`); remove `/etc/rwaf` and `/var/lib/rwaf` only if you want to delete config/admin/settings/certs.
 
 ### Windows — `install.ps1`
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.2.0
+.\install.ps1 -Version v0.2.1
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -296,7 +310,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.2.0 && git push origin v0.2.0`.
+- Create a release: `git tag v0.2.1 && git push origin v0.2.1`.
 
 ## Troubleshooting
 
@@ -315,8 +329,10 @@ Firewall (Windows, elevated):
   (HTTP-01 needs port 80), or domains are invalid/duplicated.
 - **Rate limit blocks your IP** — change `blacklist_ips`/rate settings in the UI
   (or wait for the GCRA window); admin listener is separate and unaffected.
-- **Pingora graceful shutdown on Ctrl+C/SIGTERM** — may take up to its grace
-  period; for local quick stop use `kill -9 <pid>` (Linux) or Task Manager/`schtasks /End` (Windows).
+- **Graceful shutdown on Ctrl+C/SIGTERM** — Pingora stops accepting new
+  connections, waits up to a 5s grace period plus a 5s shutdown timeout, then
+  exits; service restarts (`systemctl`/`rc-service`) are bounded by
+  `TimeoutStopSec=15` / `retry="TERM/15/KILL/5"` respectively.
 
 ## Architecture and docs
 
