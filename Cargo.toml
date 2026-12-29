@@ -6,15 +6,26 @@ edition = "2024"
 [dependencies]
 aho-corasick = "1.1.5"
 arc-swap = "1.9.5"
+argon2 = "0.6.0"
 async-trait = "0.1.95"
 axum = "0.8.9"
 dashmap = "6.2.1"
+getrandom = "0.4.4"
 governor = "0.10.4"
+instant-acme = { version = "0.8.6", default-features = false, features = ["hyper-rustls", "ring"] }
 percent-encoding = "2.3.2"
 pingora = { version = "0.9.1", features = ["lb", "proxy", "rustls"] }
+rcgen = "0.14.12"
+redb = "5.0.1"
 regex = "1.13.2"
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+rustls-pemfile = "2.2.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.55.1", features = ["full"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["json", "env-filter"] }
+x509-parser = "0.18.1"
+
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
