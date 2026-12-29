@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    pub listen: SocketAddr,
-    pub upstream: UpstreamConfig,
-    pub rate_limit: RateLimitConfig,
     #[serde(default)]
-    pub tls: Option<TlsConfig>,
+    pub http_listen: Option<SocketAddr>,
+    #[serde(default)]
+    pub https: Option<HttpsConfig>,
+    pub web: WebConfig,
+    pub rate_limit: RateLimitConfig,
     #[serde(default)]
     pub blacklist_ips: Vec<IpAddr>,
     #[serde(default = "default_threshold")]
@@ -22,12 +23,16 @@ pub struct Config {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct UpstreamConfig {
-    pub address: SocketAddr,
-    #[serde(default)]
-    pub tls: bool,
-    #[serde(default)]
-    pub sni: String,
+pub struct HttpsConfig {
+    pub listen: SocketAddr,
+    pub cert_path: PathBuf,
+    pub key_path: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebConfig {
+    pub listen: SocketAddr,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -36,13 +41,6 @@ pub struct RateLimitConfig {
     pub requests_per_second: u32,
     #[serde(default)]
     pub burst_size: Option<u32>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TlsConfig {
-    pub cert_path: PathBuf,
-    pub key_path: PathBuf,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -75,6 +73,23 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.http_listen.is_none() && self.https.is_none() {
+            return Err(ConfigError::Invalid(
+                "at least one of http_listen or https must be configured".to_string(),
+            ));
+        }
+        if !self.web.listen.ip().is_loopback() {
+            return Err(ConfigError::Invalid(
+                "web.listen must be a loopback address".to_string(),
+            ));
+        }
+        if let Some(https) = &self.https
+            && (https.cert_path.as_os_str().is_empty() || https.key_path.as_os_str().is_empty())
+        {
+            return Err(ConfigError::Invalid(
+                "https.cert_path and https.key_path are required".to_string(),
+            ));
+        }
         if self.rate_limit.requests_per_second == 0 {
             return Err(ConfigError::Invalid(
                 "rate_limit.requests_per_second must be greater than 0".to_string(),
@@ -90,18 +105,6 @@ impl Config {
         if self.threshold == 0 {
             return Err(ConfigError::Invalid(
                 "threshold must be greater than 0".to_string(),
-            ));
-        }
-        if self.upstream.tls && self.upstream.sni.trim().is_empty() {
-            return Err(ConfigError::Invalid(
-                "upstream.sni is required when upstream.tls is true".to_string(),
-            ));
-        }
-        if let Some(tls) = &self.tls
-            && (tls.cert_path.as_os_str().is_empty() || tls.key_path.as_os_str().is_empty())
-        {
-            return Err(ConfigError::Invalid(
-                "tls.cert_path and tls.key_path are required".to_string(),
             ));
         }
         for rule in &self.rules {
@@ -174,8 +177,9 @@ mod tests {
 
     fn sample_json() -> &'static str {
         r#"{
-            "listen": "0.0.0.0:8080",
-            "upstream": { "address": "127.0.0.1:9000", "tls": false, "sni": "" },
+            "http_listen": "0.0.0.0:8080",
+            "https": null,
+            "web": { "listen": "127.0.0.1:9001" },
             "rate_limit": { "requests_per_second": 50, "burst_size": 100 },
             "blacklist_ips": ["10.0.0.1"],
             "threshold": 5,
@@ -189,7 +193,9 @@ mod tests {
     fn parses_valid_config() {
         let cfg: Config = serde_json::from_str(sample_json()).unwrap();
         assert!(cfg.validate().is_ok());
-        assert_eq!(cfg.listen.port(), 8080);
+        assert_eq!(cfg.http_listen.map(|addr| addr.port()), Some(8080));
+        assert_eq!(cfg.web.listen.port(), 9001);
+        assert!(cfg.https.is_none());
         assert_eq!(cfg.threshold, 5);
         assert_eq!(
             cfg.blacklist_ips,
@@ -202,8 +208,8 @@ mod tests {
     #[test]
     fn applies_default_threshold_when_omitted() {
         let raw = r#"{
-            "listen": "0.0.0.0:8080",
-            "upstream": { "address": "127.0.0.1:9000" },
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
             "rate_limit": { "requests_per_second": 50 }
         }"#;
         let cfg: Config = serde_json::from_str(raw).unwrap();
@@ -216,8 +222,8 @@ mod tests {
     #[test]
     fn rejects_zero_rate() {
         let raw = r#"{
-            "listen": "0.0.0.0:8080",
-            "upstream": { "address": "127.0.0.1:9000" },
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
             "rate_limit": { "requests_per_second": 0 }
         }"#;
         let cfg: Config = serde_json::from_str(raw).unwrap();
@@ -225,10 +231,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_tls_upstream_without_sni() {
+    fn rejects_no_public_listener() {
         let raw = r#"{
-            "listen": "0.0.0.0:8080",
-            "upstream": { "address": "127.0.0.1:9443", "tls": true, "sni": "" },
+            "web": { "listen": "127.0.0.1:9001" },
             "rate_limit": { "requests_per_second": 10 }
         }"#;
         let cfg: Config = serde_json::from_str(raw).unwrap();
@@ -236,10 +241,58 @@ mod tests {
     }
 
     #[test]
+    fn rejects_non_loopback_web_listen() {
+        let raw = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "0.0.0.0:9001" },
+            "rate_limit": { "requests_per_second": 10 }
+        }"#;
+        let cfg: Config = serde_json::from_str(raw).unwrap();
+        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn accepts_https_only_listener() {
+        let raw = r#"{
+            "https": {
+                "listen": "0.0.0.0:8443",
+                "cert_path": "/tmp/cert.pem",
+                "key_path": "/tmp/key.pem"
+            },
+            "web": { "listen": "127.0.0.1:9001" },
+            "rate_limit": { "requests_per_second": 10 }
+        }"#;
+        let cfg: Config = serde_json::from_str(raw).unwrap();
+        assert!(cfg.validate().is_ok());
+        assert!(cfg.http_listen.is_none());
+        assert!(cfg.https.is_some());
+    }
+
+    #[test]
+    fn rejects_empty_https_paths() {
+        for (cert, key) in [("", "/tmp/key.pem"), ("/tmp/cert.pem", "")] {
+            let raw = format!(
+                r#"{{
+                    "http_listen": "0.0.0.0:8080",
+                    "web": {{ "listen": "127.0.0.1:9001" }},
+                    "rate_limit": {{ "requests_per_second": 10 }},
+                    "https": {{
+                        "listen": "0.0.0.0:8443",
+                        "cert_path": "{cert}",
+                        "key_path": "{key}"
+                    }}
+                }}"#
+            );
+            let cfg: Config = serde_json::from_str(&raw).unwrap();
+            assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+        }
+    }
+
+    #[test]
     fn rejects_duplicate_rule_ids() {
         let raw = r#"{
-            "listen": "0.0.0.0:8080",
-            "upstream": { "address": "127.0.0.1:9000" },
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
             "rate_limit": { "requests_per_second": 10 },
             "rules": [
                 { "id": "dup", "category": "xss", "kind": "literal", "pattern": "<script", "score": 5 },
@@ -259,37 +312,39 @@ mod tests {
     #[test]
     fn rejects_unknown_config_field() {
         let top_level = r#"{
-            "listen": "0.0.0.0:8080",
-            "upstream": { "address": "127.0.0.1:9000" },
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
             "rate_limit": { "requests_per_second": 10 },
             "threshhold": 10
         }"#;
         assert!(serde_json::from_str::<Config>(top_level).is_err());
 
-        let nested = r#"{
-            "listen": "0.0.0.0:8080",
-            "upstream": { "address": "127.0.0.1:9000", "tsl": true },
+        let nested_web = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001", "extra": true },
             "rate_limit": { "requests_per_second": 10 }
         }"#;
-        assert!(serde_json::from_str::<Config>(nested).is_err());
-    }
+        assert!(serde_json::from_str::<Config>(nested_web).is_err());
 
-    #[test]
-    fn rejects_whitespace_only_sni() {
-        let raw = r#"{
-            "listen": "0.0.0.0:8080",
-            "upstream": { "address": "127.0.0.1:9443", "tls": true, "sni": "   " },
-            "rate_limit": { "requests_per_second": 10 }
+        let nested_https = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "rate_limit": { "requests_per_second": 10 },
+            "https": {
+                "listen": "0.0.0.0:8443",
+                "cert_path": "/tmp/cert.pem",
+                "key_path": "/tmp/key.pem",
+                "extra": true
+            }
         }"#;
-        let cfg: Config = serde_json::from_str(raw).unwrap();
-        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+        assert!(serde_json::from_str::<Config>(nested_https).is_err());
     }
 
     #[test]
     fn rejects_zero_burst_size() {
         let raw = r#"{
-            "listen": "0.0.0.0:8080",
-            "upstream": { "address": "127.0.0.1:9000" },
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
             "rate_limit": { "requests_per_second": 10, "burst_size": 0 }
         }"#;
         let cfg: Config = serde_json::from_str(raw).unwrap();
@@ -299,8 +354,8 @@ mod tests {
     #[test]
     fn rejects_zero_threshold() {
         let raw = r#"{
-            "listen": "0.0.0.0:8080",
-            "upstream": { "address": "127.0.0.1:9000" },
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
             "rate_limit": { "requests_per_second": 10 },
             "threshold": 0
         }"#;
@@ -308,27 +363,11 @@ mod tests {
         assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
     }
 
-    #[test]
-    fn rejects_empty_tls_paths() {
-        for (cert, key) in [("", "/tmp/key.pem"), ("/tmp/cert.pem", "")] {
-            let raw = format!(
-                r#"{{
-                    "listen": "0.0.0.0:8080",
-                    "upstream": {{ "address": "127.0.0.1:9000" }},
-                    "rate_limit": {{ "requests_per_second": 10 }},
-                    "tls": {{ "cert_path": "{cert}", "key_path": "{key}" }}
-                }}"#
-            );
-            let cfg: Config = serde_json::from_str(&raw).unwrap();
-            assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
-        }
-    }
-
     fn config_with_rule(rule: &str) -> Result<Config, serde_json::Error> {
         let raw = format!(
             r#"{{
-                "listen": "0.0.0.0:8080",
-                "upstream": {{ "address": "127.0.0.1:9000" }},
+                "http_listen": "0.0.0.0:8080",
+                "web": {{ "listen": "127.0.0.1:9001" }},
                 "rate_limit": {{ "requests_per_second": 10 }},
                 "rules": [{rule}]
             }}"#

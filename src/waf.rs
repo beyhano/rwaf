@@ -328,7 +328,7 @@ pub fn builtin_rules() -> Vec<RuleSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{RateLimitConfig, UpstreamConfig};
+    use crate::config::{RateLimitConfig, WebConfig};
     use pingora::http::RequestHeader;
 
     fn engine(threshold: u32, rules: Vec<RuleSpec>) -> WafEngine {
@@ -341,17 +341,15 @@ mod tests {
 
     fn config(threshold: u32, rules: Vec<RuleConfig>) -> Config {
         Config {
-            listen: "127.0.0.1:8080".parse().unwrap(),
-            upstream: UpstreamConfig {
-                address: "127.0.0.1:9000".parse().unwrap(),
-                tls: false,
-                sni: String::new(),
+            http_listen: Some("127.0.0.1:8080".parse().unwrap()),
+            https: None,
+            web: WebConfig {
+                listen: "127.0.0.1:9001".parse().unwrap(),
             },
             rate_limit: RateLimitConfig {
                 requests_per_second: 10,
                 burst_size: None,
             },
-            tls: None,
             blacklist_ips: Vec::new(),
             threshold,
             rules,

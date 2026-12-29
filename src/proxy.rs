@@ -36,16 +36,10 @@ pub struct RequestCtx {
     pub blocked: bool,
 }
 
-struct UpstreamTarget {
-    address: SocketAddr,
-    tls: bool,
-    sni: String,
-}
-
 pub struct RwafProxy {
     engine: Arc<WafEngine>,
     guard: Arc<TrafficGuard>,
-    upstream: UpstreamTarget,
+    upstream: SocketAddr,
     next_request_id: AtomicU64,
 }
 
@@ -54,11 +48,7 @@ impl RwafProxy {
         Self {
             engine,
             guard,
-            upstream: UpstreamTarget {
-                address: config.upstream.address,
-                tls: config.upstream.tls,
-                sni: config.upstream.sni.clone(),
-            },
+            upstream: config.web.listen,
             next_request_id: AtomicU64::new(1),
         }
     }
@@ -172,11 +162,7 @@ impl ProxyHttp for RwafProxy {
         _session: &mut Session,
         _ctx: &mut Self::CTX,
     ) -> Result<Box<HttpPeer>> {
-        let peer = HttpPeer::new(
-            self.upstream.address,
-            self.upstream.tls,
-            self.upstream.sni.clone(),
-        );
+        let peer = HttpPeer::new(self.upstream, false, String::new());
         Ok(Box::new(peer))
     }
 
@@ -219,23 +205,21 @@ impl ProxyHttp for RwafProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Config, RateLimitConfig, UpstreamConfig};
+    use crate::config::{Config, RateLimitConfig, WebConfig};
     use pingora::proxy::ProxyHttp;
     use std::collections::HashSet;
 
     fn test_config() -> Config {
         Config {
-            listen: "127.0.0.1:8080".parse().unwrap(),
-            upstream: UpstreamConfig {
-                address: "127.0.0.1:9000".parse().unwrap(),
-                tls: false,
-                sni: String::new(),
+            http_listen: Some("127.0.0.1:8080".parse().unwrap()),
+            https: None,
+            web: WebConfig {
+                listen: "127.0.0.1:9001".parse().unwrap(),
             },
             rate_limit: RateLimitConfig {
                 requests_per_second: 100,
                 burst_size: Some(200),
             },
-            tls: None,
             blacklist_ips: Vec::new(),
             threshold: 5,
             rules: Vec::new(),

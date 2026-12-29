@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
+use pingora::listeners::tls::TlsSettings;
 use pingora::prelude::*;
-use rwaf::config::{Config, TlsConfig};
+use rwaf::config::{Config, HttpsConfig};
 use rwaf::proxy::RwafProxy;
 use rwaf::ratelimit::TrafficGuard;
 use rwaf::waf::WafEngine;
+use rwaf::web;
 use std::collections::HashSet;
 use std::error::Error;
 use std::net::IpAddr;
@@ -53,9 +55,9 @@ fn preflight_tls_file(label: &str, path: &Path) -> Result<(), Box<dyn Error>> {
     })
 }
 
-fn preflight_tls(tls: &TlsConfig) -> Result<(), Box<dyn Error>> {
-    preflight_tls_file("cert", &tls.cert_path)?;
-    preflight_tls_file("key", &tls.key_path)?;
+fn preflight_tls(https: &HttpsConfig) -> Result<(), Box<dyn Error>> {
+    preflight_tls_file("cert", &https.cert_path)?;
+    preflight_tls_file("key", &https.key_path)?;
     Ok(())
 }
 
@@ -96,6 +98,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     let proxy = RwafProxy::new(&config, engine, guard);
 
+    let _web_handle = web::start(config.web.listen).map_err(|err| {
+        tracing::error!(
+            web_listen = %config.web.listen,
+            error = %err,
+            "embedded web server failed to start"
+        );
+        format!(
+            "embedded web server failed to start on {}: {err}",
+            config.web.listen
+        )
+    })?;
+
     let mut server = Server::new(Some(Opt::parse_args())).map_err(|err| {
         tracing::error!(error = %err, "pingora server init failed");
         format!("pingora server init failed: {err}")
@@ -103,22 +117,30 @@ fn main() -> Result<(), Box<dyn Error>> {
     server.bootstrap();
 
     let mut service = http_proxy_service(&server.configuration, proxy);
-    let listen_addr = config.listen.to_string();
-    match &config.tls {
-        Some(tls) => {
-            preflight_tls(tls)?;
-            let cert = tls_path_str("cert", &tls.cert_path)?;
-            let key = tls_path_str("key", &tls.key_path)?;
-            service.add_tls(&listen_addr, cert, key).map_err(|err| {
-                tracing::error!(
-                    listen_addr = %listen_addr,
-                    error = %err,
-                    "failed to add tls listener"
-                );
-                format!("failed to add tls listener: {err}")
-            })?;
-        }
-        None => service.add_tcp(&listen_addr),
+    let mut listener_count = 0usize;
+    if let Some(http_listen) = config.http_listen {
+        service.add_tcp(&http_listen.to_string());
+        listener_count += 1;
+    }
+    if let Some(https) = &config.https {
+        preflight_tls(https)?;
+        let listen_addr = https.listen.to_string();
+        let cert = tls_path_str("cert", &https.cert_path)?;
+        let key = tls_path_str("key", &https.key_path)?;
+        let mut tls_settings = TlsSettings::intermediate(cert, key).map_err(|err| {
+            tracing::error!(
+                listen_addr = %listen_addr,
+                error = %err,
+                "failed to configure tls listener"
+            );
+            format!("failed to configure tls listener on {listen_addr}: {err}")
+        })?;
+        tls_settings.enable_h2();
+        service.add_tls_with_settings(&listen_addr, None, tls_settings);
+        listener_count += 1;
+    }
+    if listener_count == 0 {
+        return Err("no listener configured".into());
     }
 
     server.add_service(service);
