@@ -1,21 +1,25 @@
+use crate::certs::{CertsError, build_certified_key, parse_cert_expiry};
 use crate::runtime::{Runtime, RuntimeError};
-use crate::state::AdminAccount;
+use crate::state::{
+    AdminAccount, CertSource, CertStatus, CertificateRecord, ProxyHost, UpstreamScheme,
+    WafSettings, normalize_domain,
+};
 use argon2::{
     Argon2,
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use axum::Json;
-use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, State};
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use dashmap::DashMap;
 use governor::clock::DefaultClock;
 use governor::state::keyed::DashMapStateStore;
 use governor::{Quota, RateLimiter};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fmt;
 use std::io;
@@ -60,6 +64,7 @@ pub struct AdminState {
     pub runtime: Arc<Runtime>,
     sessions: Arc<SessionStore>,
     login_limiter: LoginLimiter,
+    mutation_lock: tokio::sync::Mutex<()>,
 }
 
 impl AdminState {
@@ -70,6 +75,7 @@ impl AdminState {
             runtime,
             sessions: Arc::new(SessionStore::default()),
             login_limiter: RateLimiter::dashmap(quota),
+            mutation_lock: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -108,6 +114,10 @@ impl ApiError {
         Self::new(StatusCode::CONFLICT, message)
     }
 
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, message)
+    }
+
     pub fn too_many_requests() -> Self {
         Self::new(StatusCode::TOO_MANY_REQUESTS, "too many login attempts")
     }
@@ -142,11 +152,19 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
-fn random_token() -> Result<String, ApiError> {
-    let mut bytes = [0u8; 32];
+fn random_hex<const N: usize>() -> Result<String, ApiError> {
+    let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes)
         .map_err(|err| ApiError::internal("failed to generate random token", err))?;
     Ok(hex_encode(&bytes))
+}
+
+fn random_token() -> Result<String, ApiError> {
+    random_hex::<32>()
+}
+
+fn random_id() -> Result<String, ApiError> {
+    random_hex::<16>()
 }
 
 fn constant_time_eq(left: &str, right: &str) -> bool {
@@ -294,8 +312,38 @@ fn parse_json<T>(payload: Result<Json<T>, JsonRejection>) -> Result<T, ApiError>
 fn map_runtime_error(err: RuntimeError) -> ApiError {
     match err {
         RuntimeError::State(state_err) => ApiError::bad_request(state_err.to_string()),
-        other => ApiError::internal("failed to apply runtime state", other),
+        RuntimeError::Certs(certs_err) => ApiError::bad_request(certs_err.to_string()),
+        RuntimeError::Waf(waf_err) => ApiError::bad_request(waf_err.to_string()),
+        RuntimeError::Guard(guard_err) => ApiError::bad_request(guard_err.to_string()),
+        RuntimeError::Store(store_err) => {
+            ApiError::internal("failed to persist runtime state", store_err)
+        }
     }
+}
+
+fn map_certs_error(err: CertsError) -> ApiError {
+    ApiError::bad_request(err.to_string())
+}
+
+fn require_admin(state: &AdminState, headers: &HeaderMap) -> Result<(), ApiError> {
+    let _ = require_session(state, headers)?;
+    Ok(())
+}
+
+fn require_admin_mutation(state: &AdminState, headers: &HeaderMap) -> Result<(), ApiError> {
+    let (_, session) = require_session(state, headers)?;
+    require_csrf(headers, &session)
+}
+
+fn normalize_domains(domains: Vec<String>) -> Vec<String> {
+    domains
+        .into_iter()
+        .map(|domain| normalize_domain(&domain))
+        .collect()
+}
+
+fn default_waf_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -308,6 +356,68 @@ struct SetupRequest {
 struct LoginRequest {
     username: String,
     password: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct HostInput {
+    domains: Vec<String>,
+    #[serde(default)]
+    scheme: UpstreamScheme,
+    upstream_host: String,
+    upstream_port: u16,
+    #[serde(default)]
+    certificate_id: Option<String>,
+    #[serde(default = "default_waf_enabled")]
+    waf_enabled: bool,
+}
+
+impl HostInput {
+    fn into_host(self, id: String) -> ProxyHost {
+        ProxyHost {
+            id,
+            domains: normalize_domains(self.domains),
+            scheme: self.scheme,
+            upstream_host: self.upstream_host,
+            upstream_port: self.upstream_port,
+            certificate_id: self.certificate_id,
+            waf_enabled: self.waf_enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CertMeta {
+    id: String,
+    domains: Vec<String>,
+    source: CertSource,
+    not_after_unix: Option<i64>,
+    status: CertStatus,
+    last_error: Option<String>,
+}
+
+impl From<&CertificateRecord> for CertMeta {
+    fn from(record: &CertificateRecord) -> Self {
+        Self {
+            id: record.id.clone(),
+            domains: record.domains.clone(),
+            source: record.source,
+            not_after_unix: record.not_after_unix,
+            status: record.status,
+            last_error: record.last_error.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct UploadCertificateRequest {
+    domains: Vec<String>,
+    cert_pem: String,
+    key_pem: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct AcmeCertificateRequest {
+    domains: Vec<String>,
 }
 
 async fn setup_status(State(state): State<Arc<AdminState>>) -> Json<serde_json::Value> {
@@ -330,13 +440,14 @@ async fn setup(
         ));
     }
 
+    let username = username.to_string();
+    let _guard = state.mutation_lock.lock().await;
     let mut new_state = state.runtime.state.load().as_ref().clone();
     if new_state.admin.is_some() {
         return Err(ApiError::conflict("admin account already exists"));
     }
 
     let password_hash = hash_password(&payload.password)?;
-    let username = username.to_string();
     new_state.admin = Some(AdminAccount {
         username: username.clone(),
         password_hash,
@@ -411,6 +522,175 @@ async fn admin_status(
     })))
 }
 
+async fn list_hosts(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<ProxyHost>>, ApiError> {
+    require_admin(&state, &headers)?;
+    let hosts = state.runtime.state.load().hosts.clone();
+    Ok(Json(hosts))
+}
+
+async fn create_host(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Result<Json<HostInput>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let input = parse_json(payload)?;
+    let _guard = state.mutation_lock.lock().await;
+    let id = random_id()?;
+    let host = input.into_host(id);
+    let mut new_state = state.runtime.state.load().as_ref().clone();
+    new_state.hosts.push(host.clone());
+    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    Ok((StatusCode::CREATED, Json(host)).into_response())
+}
+
+async fn update_host(
+    State(state): State<Arc<AdminState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    payload: Result<Json<HostInput>, JsonRejection>,
+) -> Result<Json<ProxyHost>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let input = parse_json(payload)?;
+    let _guard = state.mutation_lock.lock().await;
+    let mut new_state = state.runtime.state.load().as_ref().clone();
+    let Some(index) = new_state.hosts.iter().position(|host| host.id == id) else {
+        return Err(ApiError::not_found("host not found"));
+    };
+    let updated = input.into_host(id);
+    new_state.hosts[index] = updated.clone();
+    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    Ok(Json(updated))
+}
+
+async fn delete_host(
+    State(state): State<Arc<AdminState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let _guard = state.mutation_lock.lock().await;
+    let mut new_state = state.runtime.state.load().as_ref().clone();
+    let Some(index) = new_state.hosts.iter().position(|host| host.id == id) else {
+        return Err(ApiError::not_found("host not found"));
+    };
+    new_state.hosts.remove(index);
+    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn list_certificates(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<CertMeta>>, ApiError> {
+    require_admin(&state, &headers)?;
+    let certificates = state.runtime.state.load().certificates.clone();
+    let metas = certificates.iter().map(CertMeta::from).collect();
+    Ok(Json(metas))
+}
+
+async fn upload_certificate(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Result<Json<UploadCertificateRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let request = parse_json(payload)?;
+    let _guard = state.mutation_lock.lock().await;
+    let domains = normalize_domains(request.domains);
+    if domains.is_empty() {
+        return Err(ApiError::bad_request("domains must not be empty"));
+    }
+    let not_after_unix = parse_cert_expiry(&request.cert_pem).map_err(map_certs_error)?;
+    build_certified_key(&request.cert_pem, &request.key_pem).map_err(map_certs_error)?;
+    let id = random_id()?;
+    let record = CertificateRecord {
+        id,
+        domains,
+        cert_pem: request.cert_pem,
+        key_pem: request.key_pem,
+        source: CertSource::Custom,
+        not_after_unix: Some(not_after_unix),
+        status: CertStatus::Active,
+        last_error: None,
+    };
+    let mut new_state = state.runtime.state.load().as_ref().clone();
+    new_state.certificates.push(record.clone());
+    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    Ok((StatusCode::CREATED, Json(CertMeta::from(&record))).into_response())
+}
+
+async fn delete_certificate(
+    State(state): State<Arc<AdminState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let _guard = state.mutation_lock.lock().await;
+    let mut new_state = state.runtime.state.load().as_ref().clone();
+    let Some(index) = new_state
+        .certificates
+        .iter()
+        .position(|record| record.id == id)
+    else {
+        return Err(ApiError::not_found("certificate not found"));
+    };
+    if let Some(host) = new_state
+        .hosts
+        .iter()
+        .find(|host| host.certificate_id.as_deref() == Some(id.as_str()))
+    {
+        return Err(ApiError::conflict(format!(
+            "certificate is in use by host '{}'",
+            host.id
+        )));
+    }
+    new_state.certificates.remove(index);
+    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// ACME issuance stub; Task 7 wires Let's Encrypt HTTP-01 issuance here.
+async fn request_acme_certificate(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Result<Json<AcmeCertificateRequest>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let AcmeCertificateRequest { domains } = parse_json(payload)?;
+    let _ = domains;
+    Err(ApiError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        "acme issuance is not available yet",
+    ))
+}
+
+async fn get_settings(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<WafSettings>, ApiError> {
+    require_admin(&state, &headers)?;
+    let settings = state.runtime.state.load().settings.clone();
+    Ok(Json(settings))
+}
+
+async fn update_settings(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Result<Json<WafSettings>, JsonRejection>,
+) -> Result<Json<WafSettings>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let settings = parse_json(payload)?;
+    let _guard = state.mutation_lock.lock().await;
+    let mut new_state = state.runtime.state.load().as_ref().clone();
+    new_state.settings = settings.clone();
+    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    Ok(Json(settings))
+}
+
 pub fn router(state: Arc<AdminState>) -> axum::Router {
     axum::Router::new()
         .route("/api/setup/status", get(setup_status))
@@ -419,6 +699,13 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
         .route("/api/logout", post(logout))
         .route("/api/session", get(session_status))
         .route("/api/status", get(admin_status))
+        .route("/api/hosts", get(list_hosts).post(create_host))
+        .route("/api/hosts/{id}", put(update_host).delete(delete_host))
+        .route("/api/certificates", get(list_certificates))
+        .route("/api/certificates/upload", post(upload_certificate))
+        .route("/api/certificates/acme", post(request_acme_certificate))
+        .route("/api/certificates/{id}", delete(delete_certificate))
+        .route("/api/settings", get(get_settings).put(update_settings))
         .with_state(state)
 }
 
@@ -484,12 +771,14 @@ pub fn start(listen: SocketAddr, state: Arc<AdminState>) -> Result<AdminHandle, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ratelimit::TrafficVerdict;
     use crate::state::AppState;
-    use crate::store::JsonStore;
+    use crate::store::{JsonStore, StateStore};
     use axum::Router;
     use axum::body::Body;
     use axum::http::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
     use axum::http::{HeaderName, Method, Request};
+    use rcgen::{CertificateParams, KeyPair};
     use serde_json::{Value, json};
     use std::fs;
     use std::path::PathBuf;
@@ -530,6 +819,7 @@ mod tests {
         _dir: TempDir,
         path: PathBuf,
         app: Router,
+        runtime: Arc<Runtime>,
     }
 
     impl TestApp {
@@ -538,14 +828,28 @@ mod tests {
             let path = dir.join("state.json");
             let runtime =
                 Arc::new(Runtime::load(Box::new(JsonStore::new(&path))).expect("load runtime"));
-            let state = Arc::new(AdminState::new(runtime));
+            let state = Arc::new(AdminState::new(Arc::clone(&runtime)));
             let app = router(state);
             Self {
                 _dir: dir,
                 path,
                 app,
+                runtime,
             }
         }
+
+        async fn authenticated(&self) -> (String, String) {
+            setup_admin(&self.app).await
+        }
+    }
+
+    fn generate_self_signed(domains: &[&str]) -> (String, String) {
+        let key = KeyPair::generate().expect("generate test key pair");
+        let params =
+            CertificateParams::new(domains.iter().map(|d| d.to_string()).collect::<Vec<_>>())
+                .expect("build certificate params");
+        let cert = params.self_signed(&key).expect("sign self-signed cert");
+        (cert.pem(), key.serialize_pem())
     }
 
     async fn send(
@@ -939,5 +1243,948 @@ mod tests {
         );
         let state = Arc::new(AdminState::new(runtime));
         assert!(matches!(start(addr, state), Err(AdminError::Bind(_))));
+    }
+
+    fn persisted_state(path: &PathBuf) -> AppState {
+        JsonStore::new(path)
+            .load()
+            .expect("load persisted state")
+            .expect("state persisted")
+    }
+
+    #[tokio::test]
+    async fn hosts_require_auth_and_csrf() {
+        let app = TestApp::new("hosts-auth");
+        let create_body = json!({
+            "domains": ["example.test"],
+            "upstream_host": "127.0.0.1",
+            "upstream_port": 8080,
+        });
+
+        let (status, _, _) = send(&app.app, Method::GET, "/api/hosts", None, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(create_body.clone()),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (cookie, _csrf) = app.authenticated().await;
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(create_body.clone()),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.get("error").is_some());
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(create_body),
+            Some(&cookie),
+            Some("wrong-csrf"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/hosts",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!([]));
+        assert!(app.runtime.state.load().hosts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn host_create_normalizes_persists_and_lists() {
+        let app = TestApp::new("host-create");
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(json!({
+                "domains": ["Example.COM.", "WWW.Example.COM"],
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 8080,
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let id = body["id"].as_str().expect("host id").to_string();
+        assert!(!id.is_empty());
+        assert_eq!(body["domains"], json!(["example.com", "www.example.com"]));
+        assert_eq!(body["scheme"], "http");
+        assert!(body["certificate_id"].is_null());
+        assert_eq!(body["waf_enabled"], Value::Bool(true));
+        assert_eq!(body["upstream_host"], "127.0.0.1");
+        assert_eq!(body["upstream_port"], 8080);
+
+        let persisted = persisted_state(&app.path);
+        assert_eq!(persisted.hosts.len(), 1);
+        assert_eq!(persisted.hosts[0].id, id);
+        assert_eq!(
+            persisted.hosts[0].domains,
+            vec!["example.com", "www.example.com"]
+        );
+        assert_eq!(persisted.hosts[0].scheme, UpstreamScheme::Http);
+        assert_eq!(persisted.hosts[0].upstream_host, "127.0.0.1");
+        assert_eq!(persisted.hosts[0].upstream_port, 8080);
+        assert_eq!(persisted.hosts[0].certificate_id, None);
+        assert!(persisted.hosts[0].waf_enabled);
+
+        let route = app
+            .runtime
+            .routes
+            .load()
+            .lookup("example.com")
+            .expect("route exists");
+        assert_eq!(route.host_id, id);
+        assert_eq!(route.upstream_host, "127.0.0.1");
+        assert_eq!(route.upstream_port, 8080);
+        assert!(route.waf_enabled);
+        assert!(
+            app.runtime
+                .routes
+                .load()
+                .lookup("www.example.com")
+                .is_some()
+        );
+
+        let (status, _, list) = send(
+            &app.app,
+            Method::GET,
+            "/api/hosts",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let items = list.as_array().expect("hosts array");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], id);
+        assert_eq!(
+            items[0]["domains"],
+            json!(["example.com", "www.example.com"])
+        );
+    }
+
+    #[tokio::test]
+    async fn host_update_and_delete_lifecycle() {
+        let app = TestApp::new("host-lifecycle");
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (status, _, created) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(json!({
+                "domains": ["app.test"],
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 8080,
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let id = created["id"].as_str().expect("host id").to_string();
+        let uri = format!("/api/hosts/{id}");
+        let updated_body = json!({
+            "domains": ["app.test", "www.app.test"],
+            "scheme": "https",
+            "upstream_host": "backend.internal",
+            "upstream_port": 8443,
+            "certificate_id": null,
+            "waf_enabled": false,
+        });
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            &uri,
+            Some(updated_body.clone()),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::PUT,
+            &uri,
+            Some(updated_body.clone()),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["id"], id);
+        assert_eq!(body["domains"], json!(["app.test", "www.app.test"]));
+        assert_eq!(body["scheme"], "https");
+        assert_eq!(body["upstream_host"], "backend.internal");
+        assert_eq!(body["upstream_port"], 8443);
+        assert_eq!(body["waf_enabled"], Value::Bool(false));
+
+        let route = app
+            .runtime
+            .routes
+            .load()
+            .lookup("app.test")
+            .expect("route exists");
+        assert_eq!(route.host_id, id);
+        assert_eq!(route.upstream_host, "backend.internal");
+        assert_eq!(route.upstream_port, 8443);
+        assert!(!route.waf_enabled);
+        assert!(app.runtime.routes.load().lookup("www.app.test").is_some());
+
+        let persisted = persisted_state(&app.path);
+        assert_eq!(persisted.hosts.len(), 1);
+        assert_eq!(persisted.hosts[0].upstream_port, 8443);
+        assert!(!persisted.hosts[0].waf_enabled);
+
+        let (status, _, _) = send(&app.app, Method::DELETE, &uri, None, Some(&cookie), None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::DELETE,
+            &uri,
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "ok": true }));
+
+        assert!(app.runtime.state.load().hosts.is_empty());
+        assert!(app.runtime.routes.load().lookup("app.test").is_none());
+        assert!(persisted_state(&app.path).hosts.is_empty());
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            &uri,
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            "/api/hosts/missing-host",
+            Some(updated_body),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/hosts/missing-host",
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn host_create_validation_failures_leave_state_unchanged() {
+        let app = TestApp::new("host-validation");
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(json!({
+                "domains": ["one.test"],
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 8080,
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        let baseline = persisted_state(&app.path);
+        let baseline_bytes = fs::read(&app.path).expect("read persisted state");
+
+        let invalid_cases = [
+            json!({
+                "domains": [],
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 8080,
+            }),
+            json!({
+                "domains": ["two.test"],
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 0,
+            }),
+            json!({
+                "domains": ["ONE.TEST"],
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 8080,
+            }),
+            json!({
+                "domains": ["three.test"],
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 8080,
+                "certificate_id": "missing-cert",
+            }),
+            json!({
+                "domains": [""],
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 8080,
+            }),
+        ];
+
+        for case in invalid_cases {
+            let (status, _, body) = send(
+                &app.app,
+                Method::POST,
+                "/api/hosts",
+                Some(case.clone()),
+                Some(&cookie),
+                Some(&csrf),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "case {case}");
+            assert!(body.get("error").is_some());
+            assert_eq!(persisted_state(&app.path), baseline);
+            assert_eq!(fs::read(&app.path).expect("read state"), baseline_bytes);
+            assert_eq!(app.runtime.state.load().as_ref(), &baseline);
+        }
+
+        assert!(app.runtime.routes.load().lookup("one.test").is_some());
+        assert!(app.runtime.routes.load().lookup("two.test").is_none());
+        assert_eq!(app.runtime.state.load().hosts.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn certificates_upload_list_and_delete_lifecycle() {
+        let app = TestApp::new("cert-lifecycle");
+        let (cookie, csrf) = app.authenticated().await;
+        let (cert_pem, key_pem) = generate_self_signed(&["example.test"]);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/upload",
+            Some(json!({
+                "domains": ["Example.TEST."],
+                "cert_pem": cert_pem.clone(),
+                "key_pem": key_pem.clone(),
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let body_text = body.to_string();
+        assert!(!body_text.contains("cert_pem"));
+        assert!(!body_text.contains("key_pem"));
+        assert!(!body_text.contains("PRIVATE KEY"));
+        assert!(!body_text.contains("BEGIN CERTIFICATE"));
+
+        let cert_id = body["id"].as_str().expect("cert id").to_string();
+        assert!(!cert_id.is_empty());
+        assert_eq!(body["domains"], json!(["example.test"]));
+        assert_eq!(body["source"], "custom");
+        assert_eq!(body["status"], "active");
+        assert!(body["not_after_unix"].as_i64().is_some());
+        assert!(body["last_error"].is_null());
+        assert!(body.get("cert_pem").is_none());
+        assert!(body.get("key_pem").is_none());
+
+        assert!(app.runtime.certs.load().get("example.test").is_some());
+        assert!(app.runtime.certs.load().get("EXAMPLE.TEST.").is_some());
+
+        let persisted = persisted_state(&app.path);
+        assert_eq!(persisted.certificates.len(), 1);
+        let record = &persisted.certificates[0];
+        assert_eq!(record.id, cert_id);
+        assert_eq!(record.domains, vec!["example.test"]);
+        assert_eq!(record.source, CertSource::Custom);
+        assert_eq!(record.status, CertStatus::Active);
+        assert!(record.not_after_unix.is_some());
+        assert!(record.cert_pem.contains("BEGIN CERTIFICATE"));
+        assert!(record.key_pem.contains("PRIVATE KEY"));
+
+        let (status, _, list) = send(
+            &app.app,
+            Method::GET,
+            "/api/certificates",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let list_text = list.to_string();
+        assert!(!list_text.contains("cert_pem"));
+        assert!(!list_text.contains("key_pem"));
+        assert!(!list_text.contains("PRIVATE KEY"));
+        let items = list.as_array().expect("certificate array");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], cert_id);
+        assert_eq!(items[0]["domains"], json!(["example.test"]));
+        assert_eq!(items[0]["source"], "custom");
+        assert_eq!(items[0]["status"], "active");
+        assert!(items[0]["not_after_unix"].as_i64().is_some());
+        assert!(items[0]["last_error"].is_null());
+
+        let (cert_dup, key_dup) = generate_self_signed(&["example.test"]);
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/upload",
+            Some(json!({
+                "domains": ["EXAMPLE.TEST"],
+                "cert_pem": cert_dup,
+                "key_pem": key_dup,
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.get("error").is_some());
+        assert_eq!(app.runtime.state.load().certificates.len(), 1);
+        assert!(app.runtime.certs.load().get("example.test").is_some());
+
+        let invalid_cases = [
+            json!({
+                "domains": ["bad.test"],
+                "cert_pem": "invalid",
+                "key_pem": key_pem.clone(),
+            }),
+            json!({
+                "domains": ["bad.test"],
+                "cert_pem": cert_pem.clone(),
+                "key_pem": "invalid",
+            }),
+            json!({
+                "domains": [],
+                "cert_pem": cert_pem.clone(),
+                "key_pem": key_pem.clone(),
+            }),
+        ];
+        for case in invalid_cases {
+            let (status, _, body) = send(
+                &app.app,
+                Method::POST,
+                "/api/certificates/upload",
+                Some(case),
+                Some(&cookie),
+                Some(&csrf),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert!(body.get("error").is_some());
+            assert_eq!(app.runtime.state.load().certificates.len(), 1);
+        }
+
+        let uri = format!("/api/certificates/{cert_id}");
+        let (status, _, body) = send(
+            &app.app,
+            Method::DELETE,
+            &uri,
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "ok": true }));
+        assert!(app.runtime.certs.load().get("example.test").is_none());
+        assert!(app.runtime.state.load().certificates.is_empty());
+        assert!(persisted_state(&app.path).certificates.is_empty());
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            &uri,
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn certificate_in_use_and_host_reference_flow() {
+        let app = TestApp::new("cert-in-use");
+        let (cookie, csrf) = app.authenticated().await;
+        let (cert_pem, key_pem) = generate_self_signed(&["example.test"]);
+
+        let (status, _, cert) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/upload",
+            Some(json!({
+                "domains": ["example.test"],
+                "cert_pem": cert_pem,
+                "key_pem": key_pem,
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let cert_id = cert["id"].as_str().expect("cert id").to_string();
+
+        let (status, _, host) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(json!({
+                "domains": ["example.test"],
+                "scheme": "https",
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 8443,
+                "certificate_id": cert_id.clone(),
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let host_id = host["id"].as_str().expect("host id").to_string();
+        assert_eq!(host["certificate_id"], cert_id);
+
+        let cert_uri = format!("/api/certificates/{cert_id}");
+        let (status, _, body) = send(
+            &app.app,
+            Method::DELETE,
+            &cert_uri,
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            body["error"],
+            format!("certificate is in use by host '{host_id}'")
+        );
+        assert_eq!(app.runtime.state.load().certificates.len(), 1);
+        assert!(app.runtime.certs.load().get("example.test").is_some());
+
+        let host_uri = format!("/api/hosts/{host_id}");
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            &host_uri,
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::DELETE,
+            &cert_uri,
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "ok": true }));
+        assert!(app.runtime.certs.load().get("example.test").is_none());
+        let persisted = persisted_state(&app.path);
+        assert!(persisted.hosts.is_empty());
+        assert!(persisted.certificates.is_empty());
+    }
+
+    #[tokio::test]
+    async fn certificates_require_auth_and_csrf() {
+        let app = TestApp::new("cert-auth");
+        let (cert_pem, key_pem) = generate_self_signed(&["auth.test"]);
+        let upload_body = json!({
+            "domains": ["auth.test"],
+            "cert_pem": cert_pem,
+            "key_pem": key_pem,
+        });
+
+        let (status, _, _) =
+            send(&app.app, Method::GET, "/api/certificates", None, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/upload",
+            Some(upload_body.clone()),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/upload",
+            Some(upload_body.clone()),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/upload",
+            Some(upload_body),
+            Some(&cookie),
+            Some("wrong-csrf"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/certificates/missing",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/certificates/missing",
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _, list) = send(
+            &app.app,
+            Method::GET,
+            "/api/certificates",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list, json!([]));
+    }
+
+    #[tokio::test]
+    async fn settings_get_put_and_live_apply() {
+        let app = TestApp::new("settings-apply");
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/settings",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["threshold"], 5);
+        assert_eq!(body["rate_limit"]["requests_per_second"], 100);
+        assert_eq!(body["rate_limit"]["burst_size"], 200);
+        assert_eq!(body["blacklist_ips"], json!([]));
+        assert_eq!(body["rules"], json!([]));
+
+        let updated_settings = json!({
+            "rate_limit": {
+                "requests_per_second": 50,
+                "burst_size": 100,
+            },
+            "blacklist_ips": ["127.0.0.1"],
+            "threshold": 9,
+            "rules": [{
+                "id": "custom-secret",
+                "category": "xss",
+                "kind": "literal",
+                "pattern": "<script",
+                "score": 9,
+            }],
+        });
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::PUT,
+            "/api/settings",
+            Some(updated_settings.clone()),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, updated_settings);
+
+        let state = app.runtime.state.load();
+        assert_eq!(state.settings.rate_limit.requests_per_second, 50);
+        assert_eq!(state.settings.rate_limit.burst_size, Some(100));
+        assert_eq!(state.settings.threshold, 9);
+        let loopback: std::net::IpAddr = "127.0.0.1".parse().expect("parse loopback");
+        assert_eq!(state.settings.blacklist_ips, vec![loopback]);
+        assert_eq!(state.settings.rules.len(), 1);
+        assert_eq!(state.settings.rules[0].id, "custom-secret");
+        assert_eq!(state.settings.rules[0].score, 9);
+        drop(state);
+
+        assert_eq!(
+            app.runtime.guard.check(loopback),
+            TrafficVerdict::Blacklisted
+        );
+
+        let persisted = persisted_state(&app.path);
+        assert_eq!(persisted.settings.rate_limit.requests_per_second, 50);
+        assert_eq!(persisted.settings.threshold, 9);
+        assert_eq!(persisted.settings.blacklist_ips, vec![loopback]);
+        assert_eq!(persisted.settings.rules.len(), 1);
+        let raw = fs::read_to_string(&app.path).expect("read persisted state");
+        assert!(raw.contains("127.0.0.1"));
+        assert!(raw.contains("custom-secret"));
+        assert!(raw.contains("threshold"));
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/settings",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, updated_settings);
+    }
+
+    #[tokio::test]
+    async fn settings_invalid_updates_leave_state_and_store_unchanged() {
+        let app = TestApp::new("settings-invalid");
+        let (cookie, csrf) = app.authenticated().await;
+        let baseline = app.runtime.state.load().as_ref().clone();
+        let baseline_bytes = fs::read(&app.path).expect("read persisted state");
+
+        let invalid_cases = [
+            json!({
+                "rate_limit": { "requests_per_second": 0, "burst_size": 100 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [{
+                    "id": "bad-regex",
+                    "category": "sqli",
+                    "kind": "regex",
+                    "pattern": "(",
+                    "score": 5,
+                }],
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [
+                    {
+                        "id": "duplicate",
+                        "category": "xss",
+                        "kind": "literal",
+                        "pattern": "a",
+                        "score": 5,
+                    },
+                    {
+                        "id": "duplicate",
+                        "category": "xss",
+                        "kind": "literal",
+                        "pattern": "b",
+                        "score": 5,
+                    },
+                ],
+            }),
+        ];
+
+        for case in invalid_cases {
+            let (status, _, body) = send(
+                &app.app,
+                Method::PUT,
+                "/api/settings",
+                Some(case),
+                Some(&cookie),
+                Some(&csrf),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert!(body.get("error").is_some());
+            assert_eq!(app.runtime.state.load().as_ref(), &baseline);
+            assert_eq!(fs::read(&app.path).expect("read state"), baseline_bytes);
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_require_auth_and_csrf() {
+        let app = TestApp::new("settings-auth");
+        let put_body = json!({
+            "rate_limit": { "requests_per_second": 10, "burst_size": 20 },
+            "blacklist_ips": [],
+            "threshold": 7,
+            "rules": [],
+        });
+
+        let (status, _, _) = send(&app.app, Method::GET, "/api/settings", None, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            "/api/settings",
+            Some(put_body.clone()),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (cookie, _csrf) = app.authenticated().await;
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            "/api/settings",
+            Some(put_body.clone()),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            "/api/settings",
+            Some(put_body),
+            Some(&cookie),
+            Some("wrong-csrf"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/settings",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["threshold"], 5);
+    }
+
+    #[tokio::test]
+    async fn acme_stub_requires_auth_and_csrf() {
+        let app = TestApp::new("acme-stub");
+        let request_body = json!({ "domains": ["acme.test"] });
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/acme",
+            Some(request_body.clone()),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/acme",
+            Some(request_body.clone()),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/acme",
+            Some(request_body.clone()),
+            Some(&cookie),
+            Some("wrong-csrf"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/acme",
+            Some(request_body),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(body["error"], "acme issuance is not available yet");
+        assert!(app.runtime.state.load().certificates.is_empty());
+        assert!(persisted_state(&app.path).certificates.is_empty());
     }
 }
