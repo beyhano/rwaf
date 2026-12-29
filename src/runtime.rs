@@ -1,0 +1,503 @@
+use crate::certs::{CertStore, CertsError};
+use crate::challenges::AcmeChallenges;
+use crate::ratelimit::{DynamicGuard, GuardError, TrafficGuard};
+use crate::routes::RouteTable;
+use crate::state::{AppState, StateError, WafSettings};
+use crate::store::{StateStore, StoreError};
+use crate::waf::{WafEngine, WafError};
+use arc_swap::ArcSwap;
+use std::collections::HashSet;
+use std::fmt;
+use std::net::IpAddr;
+use std::sync::Arc;
+
+/// Builds a [`TrafficGuard`] from persisted WAF settings. When `burst_size` is
+/// unset, the burst equals `requests_per_second`.
+pub fn build_guard(settings: &WafSettings) -> Result<TrafficGuard, GuardError> {
+    let blacklist: HashSet<IpAddr> = settings.blacklist_ips.iter().copied().collect();
+    let requests_per_second = settings.rate_limit.requests_per_second;
+    let burst_size = settings
+        .rate_limit
+        .burst_size
+        .unwrap_or(requests_per_second);
+    TrafficGuard::new(blacklist, requests_per_second, burst_size)
+}
+
+#[derive(Debug)]
+pub enum RuntimeError {
+    State(StateError),
+    Store(StoreError),
+    Certs(CertsError),
+    Waf(WafError),
+    Guard(GuardError),
+}
+
+impl fmt::Display for RuntimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RuntimeError::State(err) => write!(f, "{err}"),
+            RuntimeError::Store(err) => write!(f, "{err}"),
+            RuntimeError::Certs(err) => write!(f, "{err}"),
+            RuntimeError::Waf(err) => write!(f, "{err}"),
+            RuntimeError::Guard(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for RuntimeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            RuntimeError::State(err) => Some(err),
+            RuntimeError::Store(err) => Some(err),
+            RuntimeError::Certs(err) => Some(err),
+            RuntimeError::Waf(err) => Some(err),
+            RuntimeError::Guard(err) => Some(err),
+        }
+    }
+}
+
+impl From<StateError> for RuntimeError {
+    fn from(err: StateError) -> Self {
+        RuntimeError::State(err)
+    }
+}
+
+impl From<StoreError> for RuntimeError {
+    fn from(err: StoreError) -> Self {
+        RuntimeError::Store(err)
+    }
+}
+
+impl From<CertsError> for RuntimeError {
+    fn from(err: CertsError) -> Self {
+        RuntimeError::Certs(err)
+    }
+}
+
+impl From<WafError> for RuntimeError {
+    fn from(err: WafError) -> Self {
+        RuntimeError::Waf(err)
+    }
+}
+
+impl From<GuardError> for RuntimeError {
+    fn from(err: GuardError) -> Self {
+        RuntimeError::Guard(err)
+    }
+}
+
+/// Shared runtime snapshot and live configuration holders used by the proxy
+/// and the admin API. Every live component is held behind an `Arc` so it can be
+/// swapped atomically by [`Runtime::apply`].
+pub struct Runtime {
+    pub state: Arc<ArcSwap<AppState>>,
+    pub routes: Arc<ArcSwap<RouteTable>>,
+    pub certs: Arc<ArcSwap<CertStore>>,
+    pub waf: Arc<WafEngine>,
+    pub guard: Arc<DynamicGuard>,
+    pub challenges: Arc<AcmeChallenges>,
+    pub store: Arc<dyn StateStore>,
+}
+
+impl Runtime {
+    /// Loads persisted state from `store` (or uses [`AppState::default`] when
+    /// the store is empty), validates it, and builds all live components.
+    pub fn load(store: Box<dyn StateStore>) -> Result<Self, RuntimeError> {
+        let state = store.load()?.unwrap_or_default();
+        state.validate()?;
+
+        let routes = RouteTable::from_state(&state);
+        let certs = CertStore::from_state(&state)?;
+        let waf = WafEngine::from_settings(&state.settings)?;
+        let guard = build_guard(&state.settings)?;
+        let store: Arc<dyn StateStore> = Arc::from(store);
+
+        Ok(Self {
+            state: Arc::new(ArcSwap::from_pointee(state)),
+            routes: Arc::new(ArcSwap::from_pointee(routes)),
+            certs: Arc::new(ArcSwap::from_pointee(certs)),
+            waf: Arc::new(waf),
+            guard: Arc::new(DynamicGuard::new(guard)),
+            challenges: Arc::new(AcmeChallenges::new()),
+            store,
+        })
+    }
+
+    /// Validates and applies a new state. All derivable components are built
+    /// before the state is persisted so that validation/build failures leave
+    /// both memory and disk unchanged. The persisted state is then swapped into
+    /// the live route table, certificate store, WAF engine, traffic guard, and
+    /// state snapshot.
+    pub fn apply(&self, new_state: AppState) -> Result<(), RuntimeError> {
+        new_state.validate()?;
+
+        let routes = RouteTable::from_state(&new_state);
+        let certs = CertStore::from_state(&new_state)?;
+        // Compile the rule set up front so invalid regex rules fail before the
+        // state is persisted; the live engine is updated after persistence.
+        WafEngine::from_settings(&new_state.settings)?;
+        let guard = build_guard(&new_state.settings)?;
+
+        self.store.save(&new_state)?;
+
+        self.routes.store(Arc::new(routes));
+        self.certs.store(Arc::new(certs));
+        if let Err(err) = self.waf.apply_settings(&new_state.settings) {
+            tracing::error!(
+                error = %err,
+                "waf settings failed to apply after state persistence"
+            );
+            return Err(RuntimeError::Waf(err));
+        }
+        self.guard.replace(guard);
+        self.state.store(Arc::new(new_state));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::certs::{DynamicCertResolver, parse_cert_expiry};
+    use crate::config::{RuleConfig, RuleKind};
+    use crate::ratelimit::TrafficVerdict;
+    use crate::state::{
+        AdminAccount, CertSource, CertStatus, CertificateRecord, ProxyHost, RateLimitSettings,
+        UpstreamScheme,
+    };
+    use crate::store::JsonStore;
+    use pingora::http::RequestHeader;
+    use rcgen::{CertificateParams, KeyPair};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let pid = std::process::id();
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|dur| dur.as_nanos())
+                .unwrap_or(0);
+            let path =
+                std::env::temp_dir().join(format!("rwaf-runtime-{pid}-{nanos}-{id}-{label}"));
+            fs::create_dir_all(&path).expect("create temp dir");
+            Self { path }
+        }
+
+        fn join(&self, name: &str) -> PathBuf {
+            self.path.join(name)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn generate_self_signed(domains: &[&str]) -> (String, String) {
+        let key = KeyPair::generate().expect("generate test key pair");
+        let params =
+            CertificateParams::new(domains.iter().map(|d| d.to_string()).collect::<Vec<_>>())
+                .expect("build certificate params");
+        let cert = params.self_signed(&key).expect("sign self-signed cert");
+        (cert.pem(), key.serialize_pem())
+    }
+
+    fn active_cert(id: &str, domains: &[&str]) -> CertificateRecord {
+        let (cert_pem, key_pem) = generate_self_signed(domains);
+        let not_after_unix = parse_cert_expiry(&cert_pem).expect("parse generated expiry");
+        CertificateRecord {
+            id: id.to_string(),
+            domains: domains.iter().map(|d| d.to_string()).collect(),
+            cert_pem,
+            key_pem,
+            source: CertSource::Custom,
+            not_after_unix: Some(not_after_unix),
+            status: CertStatus::Active,
+            last_error: None,
+        }
+    }
+
+    fn probe_request() -> RequestHeader {
+        let mut req = RequestHeader::build("GET", b"/api", None).expect("build request");
+        req.insert_header("X-Probe", "top-secret")
+            .expect("insert probe header");
+        req
+    }
+
+    fn baseline_state() -> AppState {
+        AppState {
+            admin: None,
+            hosts: vec![ProxyHost {
+                id: "host-1".to_string(),
+                domains: vec!["example.test".to_string()],
+                scheme: UpstreamScheme::Http,
+                upstream_host: "127.0.0.1".to_string(),
+                upstream_port: 8080,
+                certificate_id: None,
+                waf_enabled: true,
+            }],
+            certificates: Vec::new(),
+            settings: WafSettings {
+                rate_limit: RateLimitSettings {
+                    requests_per_second: 50,
+                    burst_size: Some(100),
+                },
+                blacklist_ips: vec!["10.0.0.5".parse().expect("parse blacklist ip")],
+                threshold: 6,
+                rules: vec![RuleConfig {
+                    id: "custom-secret".to_string(),
+                    category: "custom".to_string(),
+                    kind: RuleKind::Literal,
+                    pattern: "top-secret".to_string(),
+                    score: 6,
+                }],
+            },
+            acme_account: None,
+        }
+    }
+
+    fn load_runtime(path: &PathBuf) -> Runtime {
+        Runtime::load(Box::new(JsonStore::new(path))).expect("load runtime")
+    }
+
+    #[test]
+    fn load_empty_store_uses_defaults() {
+        let dir = TempDir::new("empty");
+        let runtime = load_runtime(&dir.join("state.json"));
+
+        assert_eq!(runtime.state.load().as_ref(), &AppState::default());
+        assert!(runtime.routes.load().is_empty());
+        assert!(runtime.certs.load().is_empty());
+
+        let mut req = RequestHeader::build("GET", b"/", None).expect("build request");
+        req.insert_header("X-Probe", "<script")
+            .expect("insert header");
+        let verdict = runtime.waf.inspect(&req);
+        assert_eq!(verdict.score, 5);
+        assert!(verdict.blocked);
+
+        let mut below = RequestHeader::build("GET", b"/search/../x", None).expect("build request");
+        below
+            .insert_header("User-Agent", "Mozilla/5.0")
+            .expect("ua");
+        let verdict = runtime.waf.inspect(&below);
+        assert_eq!(verdict.score, 4);
+        assert!(!verdict.blocked);
+
+        let client = "10.0.0.1".parse::<IpAddr>().expect("parse ip");
+        for _ in 0..200 {
+            assert_eq!(runtime.guard.check(client), TrafficVerdict::Allow);
+        }
+        assert_eq!(runtime.guard.check(client), TrafficVerdict::RateLimited);
+    }
+
+    #[test]
+    fn apply_persists_and_updates_live_components() {
+        let dir = TempDir::new("apply");
+        let path = dir.join("state.json");
+        let runtime = load_runtime(&path);
+        let updated = baseline_state();
+
+        runtime.apply(updated.clone()).expect("apply state");
+
+        let stored = JsonStore::new(&path).load().expect("load stored state");
+        assert_eq!(stored, Some(updated.clone()));
+        let raw = fs::read_to_string(&path).expect("read stored file");
+        assert!(raw.contains("host-1"));
+
+        assert_eq!(runtime.state.load().as_ref(), &updated);
+        let route = runtime
+            .routes
+            .load()
+            .lookup("example.test")
+            .expect("route exists");
+        assert_eq!(route.host_id, "host-1");
+        assert_eq!(route.upstream_port, 8080);
+
+        let blacklisted = "10.0.0.5".parse::<IpAddr>().expect("parse ip");
+        assert_eq!(
+            runtime.guard.check(blacklisted),
+            TrafficVerdict::Blacklisted
+        );
+
+        let verdict = runtime.waf.inspect(&probe_request());
+        assert_eq!(verdict.score, 6);
+        assert!(verdict.blocked);
+
+        let mut higher_threshold = updated.clone();
+        higher_threshold.settings.threshold = 7;
+        runtime
+            .apply(higher_threshold.clone())
+            .expect("apply threshold update");
+        let verdict = runtime.waf.inspect(&probe_request());
+        assert_eq!(verdict.score, 6);
+        assert!(!verdict.blocked);
+        assert_eq!(runtime.state.load().as_ref(), &higher_threshold);
+    }
+
+    #[test]
+    fn failed_apply_leaves_store_and_memory_unchanged() {
+        let dir = TempDir::new("failed-apply");
+        let path = dir.join("state.json");
+        let runtime = load_runtime(&path);
+        let baseline = baseline_state();
+        runtime.apply(baseline.clone()).expect("apply baseline");
+        let baseline_bytes = fs::read(&path).expect("read baseline file");
+
+        let assert_unchanged = || {
+            assert_eq!(fs::read(&path).expect("read state file"), baseline_bytes);
+            assert_eq!(runtime.state.load().as_ref(), &baseline);
+            let route = runtime
+                .routes
+                .load()
+                .lookup("example.test")
+                .expect("route remains");
+            assert_eq!(route.host_id, "host-1");
+            assert_eq!(
+                runtime.guard.check("10.0.0.5".parse().expect("parse ip")),
+                TrafficVerdict::Blacklisted
+            );
+        };
+
+        // Invalid state: duplicate domain across hosts fails before any build.
+        let mut duplicate_domains = baseline.clone();
+        duplicate_domains.hosts.push(ProxyHost {
+            id: "host-2".to_string(),
+            domains: vec!["EXAMPLE.TEST".to_string()],
+            scheme: UpstreamScheme::Http,
+            upstream_host: "127.0.0.1".to_string(),
+            upstream_port: 8081,
+            certificate_id: None,
+            waf_enabled: true,
+        });
+        assert!(matches!(
+            runtime.apply(duplicate_domains),
+            Err(RuntimeError::State(_))
+        ));
+        assert_unchanged();
+
+        // Invalid active certificate PEM fails certificate store build.
+        let mut bad_cert = baseline.clone();
+        bad_cert.certificates.push(CertificateRecord {
+            id: "bad-cert".to_string(),
+            domains: vec!["bad.test".to_string()],
+            cert_pem: "invalid".to_string(),
+            key_pem: "invalid".to_string(),
+            source: CertSource::Custom,
+            not_after_unix: None,
+            status: CertStatus::Active,
+            last_error: None,
+        });
+        assert!(matches!(
+            runtime.apply(bad_cert),
+            Err(RuntimeError::Certs(_))
+        ));
+        assert_unchanged();
+
+        // Invalid regex rule fails WAF validation before persistence.
+        let mut bad_regex = baseline.clone();
+        bad_regex.settings.rules = vec![RuleConfig {
+            id: "bad-regex".to_string(),
+            category: "sqli".to_string(),
+            kind: RuleKind::Regex,
+            pattern: "(".to_string(),
+            score: 5,
+        }];
+        assert!(matches!(
+            runtime.apply(bad_regex),
+            Err(RuntimeError::Waf(_))
+        ));
+        assert_unchanged();
+    }
+
+    #[test]
+    fn load_existing_persisted_state_builds_matching_components() {
+        let dir = TempDir::new("load-existing");
+        let path = dir.join("state.json");
+        let persisted = AppState {
+            admin: Some(AdminAccount {
+                username: "admin".to_string(),
+                password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string(),
+            }),
+            hosts: vec![ProxyHost {
+                id: "host-1".to_string(),
+                domains: vec!["example.test".to_string()],
+                scheme: UpstreamScheme::Http,
+                upstream_host: "127.0.0.1".to_string(),
+                upstream_port: 8080,
+                certificate_id: Some("cert-1".to_string()),
+                waf_enabled: true,
+            }],
+            certificates: vec![active_cert("cert-1", &["example.test"])],
+            settings: baseline_state().settings,
+            acme_account: None,
+        };
+        JsonStore::new(&path)
+            .save(&persisted)
+            .expect("save persisted state");
+
+        let runtime = load_runtime(&path);
+
+        assert_eq!(runtime.state.load().as_ref(), &persisted);
+        assert_eq!(
+            runtime
+                .routes
+                .load()
+                .lookup("example.test")
+                .expect("route exists")
+                .host_id,
+            "host-1"
+        );
+        assert!(runtime.certs.load().get("example.test").is_some());
+        assert_eq!(
+            runtime.guard.check("10.0.0.5".parse().expect("parse ip")),
+            TrafficVerdict::Blacklisted
+        );
+        let verdict = runtime.waf.inspect(&probe_request());
+        assert!(verdict.blocked);
+        assert_eq!(verdict.score, 6);
+    }
+
+    #[test]
+    fn apply_replaces_cert_store_domains() {
+        let dir = TempDir::new("cert-reload");
+        let path = dir.join("state.json");
+        let runtime = load_runtime(&path);
+        let resolver = DynamicCertResolver::new(Arc::clone(&runtime.certs));
+
+        let first = AppState {
+            certificates: vec![active_cert("cert-old", &["old.test"])],
+            ..AppState::default()
+        };
+        runtime.apply(first).expect("apply first certificate");
+        assert!(runtime.certs.load().get("old.test").is_some());
+        assert!(resolver.resolve_name(Some("old.test")).is_some());
+
+        let second = AppState {
+            certificates: vec![active_cert("cert-new", &["new.test"])],
+            ..AppState::default()
+        };
+        runtime
+            .apply(second.clone())
+            .expect("apply second certificate");
+        assert!(runtime.certs.load().get("old.test").is_none());
+        assert!(runtime.certs.load().get("new.test").is_some());
+        assert!(resolver.resolve_name(Some("old.test")).is_none());
+        assert!(resolver.resolve_name(Some("new.test")).is_some());
+        assert_eq!(runtime.state.load().as_ref(), &second);
+        assert_eq!(
+            JsonStore::new(&path).load().expect("load stored state"),
+            Some(second)
+        );
+    }
+}
