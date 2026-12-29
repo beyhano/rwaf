@@ -198,6 +198,9 @@ dashboard statistics.
 | `src/web.rs` | Embedded Axum default router + loopback server lifecycle (bind errors surfaced cleanly) |
 | `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`), compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |
+| `README.md` / `CHANGELOG.md` | User documentation: features, setup, install, release notes |
+| `install.sh` / `install.ps1` | Linux (systemd/user) and Windows (Scheduled Task) release installers |
+| `dev.sh` | Linux source-checkout launcher (build + setcap + run) |
 
 ## GitHub Actions
 

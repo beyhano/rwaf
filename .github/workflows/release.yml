@@ -64,14 +64,14 @@ jobs:
           mkdir -p dist
           tar -czf "dist/rwaf-${{ matrix.target }}.tar.gz" \
             -C "target/${{ matrix.target }}/release" rwaf \
-            -C "$GITHUB_WORKSPACE" config.example.json dev.sh AGENTS.md
+            -C "$GITHUB_WORKSPACE" config.example.json dev.sh AGENTS.md README.md CHANGELOG.md install.sh
 
       - name: Package archive (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "target/${{ matrix.target }}/release/rwaf.exe", "config.example.json", "AGENTS.md" -DestinationPath "dist/rwaf-${{ matrix.target }}.zip"
+          Compress-Archive -Path "target/${{ matrix.target }}/release/rwaf.exe", "config.example.json", "AGENTS.md", "README.md", "CHANGELOG.md", "install.ps1" -DestinationPath "dist/rwaf-${{ matrix.target }}.zip"
 
       - uses: actions/upload-artifact@v4
         with:

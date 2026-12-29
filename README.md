@@ -1,0 +1,276 @@
+# rwaf
+
+[![CI](https://github.com/beyhano/rwaf/actions/workflows/ci.yml/badge.svg)](https://github.com/beyhano/rwaf/actions/workflows/ci.yml)
+
+**rwaf** is a pure-Rust WAF, managed edge proxy, and web server in a single
+binary. It is built on Cloudflare Pingora and does **not** use nginx, caddy, or
+any external reverse proxy. The admin panel, ACME worker, and web application
+all run in the same process, and the admin frontend is embedded into the binary.
+
+## Features
+
+- **Single binary / single process:** Pingora edge (HTTP + HTTPS) + embedded
+  Axum web server + separate admin Axum listener + ACME renewal worker.
+- **Embedded admin SPA:** plain HTML/CSS/JS (`admin-ui/`) compiled in with
+  `include_str!`; no Node/npm build and no external CDN assets.
+- **WAF pipeline:** IP blocklist + GCRA rate limiting (`governor` + `dashmap`),
+  anti-bypass percent-decoding normalization, `aho-corasick` prefilter +
+  linear-time `regex` deep analysis, anomaly scoring with threshold, structured
+  JSON block logs (`request_id`, `client_ip`, `reason`, `risk_score`,
+  `matched_rules`, `X-Request-Id`).
+- **Nginx Proxy Manager-like management:** Proxy Hosts CRUD (domain → upstream
+  HTTP/HTTPS, certificate selection, per-host WAF toggle), WAF/rate-limit/
+  blocklist/rules settings, SSL certificate upload, ACME HTTP-01 issuance and
+  automatic renewal.
+- **Dynamic TLS:** SNI-based rustls certificate resolver over `ArcSwap<CertStore>`
+  (unknown SNI fails closed); HTTP/2 enabled on the HTTPS listener.
+- **Multiple listeners:** `http_listen` (plain HTTP) and/or `https.listen` (TLS)
+  configured together; matched hosts are forwarded, unmatched hosts fall back to
+  the embedded web server.
+- **Persistent state:** JSON or redb backend (`storage.backend`), atomic writes,
+  `0600` permissions on Unix; includes admin account, proxy hosts, certificates
+  (private keys), WAF settings, and ACME account.
+- **Pure Rust policy:** no `openssl-sys`, libpcre, or C crypto beyond `ring`
+  (already used by Pingora rustls); zero `unsafe` (`#![forbid(unsafe_code)]`);
+  no `unwrap`/`expect` in production code.
+- **Multi-arch releases:** x86_64 Linux, 64-bit Raspberry Pi (`aarch64`), 32-bit
+  Raspberry Pi (`armv7`), and x86_64 Windows.
+
+## Quick start
+
+### Prebuilt release
+
+**Linux (including Raspberry Pi):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh -o install.sh
+sudo bash install.sh
+```
+
+The script detects the architecture (`x86_64` / `aarch64` / `armv7l`), downloads
+the matching latest release, installs `/usr/local/bin/rwaf`, creates
+`/etc/rwaf/config.json` (from `config.example.json`) and `/var/lib/rwaf`, creates
+a system `rwaf` user, installs a systemd unit with
+`AmbientCapabilities=CAP_NET_BIND_SERVICE`, and starts the service.
+
+Options: `--version v0.1.0`, `--prefix DIR`, `--config-dir DIR`,
+`--data-dir DIR`, `--no-systemd` (local/user install without a service).
+
+**Windows (x64):**
+
+```powershell
+irm https://raw.githubusercontent.com/beyhano/rwaf/main/install.ps1 -OutFile install.ps1
+.\install.ps1
+```
+
+Run from an elevated PowerShell. The script downloads the Windows release zip,
+installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
+`%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
+creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.1.0` pins a release;
+`-InstallDir`/`-DataDir` override paths).
+
+**Manual archive use:**
+
+```bash
+tar -xzf rwaf-aarch64-unknown-linux-gnu.tar.gz
+cp config.example.json config.json
+sudo setcap cap_net_bind_service=+ep ./rwaf   # required for ports 80/443 on Linux
+./rwaf
+```
+
+### From source
+
+```bash
+cargo build --release
+./target/release/rwaf
+```
+
+On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
+`CAP_NET_BIND_SERVICE` with `setcap`, and runs `rwaf` with `config.json`
+(or `RWAF_CONFIG`). `RWAF_NO_SETCAP=1 ./dev.sh` skips `setcap` for high ports.
+
+## First-run admin setup
+
+1. Open the admin panel: `http://127.0.0.1:9090` (default `admin.listen`).
+2. The first visit shows the **Setup** screen. Create the single admin account
+   (Argon2 password hash stored in state; there is no default password).
+3. Use the screens:
+   - **Dashboard** — host/certificate counts and certificates expiring within 30 days.
+   - **Proxy Hosts** — add domain → upstream mappings (scheme/host/port, certificate,
+     WAF on/off), edit, delete.
+   - **SSL Certificates** — upload PEM certificate/key, request Let's Encrypt
+     (HTTP-01), see status/expiry/last error, delete (blocked while in use).
+   - **Settings** — rate limit, anomaly threshold, IP blocklist, custom WAF rules.
+
+Admin API authentication: `rwaf_session` cookie (`HttpOnly`, `SameSite=Strict`),
+CSRF header `X-CSRF-Token` on mutations, per-IP login rate limit (5/min), and a
+256-byte password cap. Private keys and ACME account credentials are never
+returned by the API or written to logs.
+
+## Configuration
+
+Bootstrap config (`config.json` in the working directory, or `RWAF_CONFIG`
+environment variable):
+
+```json
+{
+  "http_listen": "0.0.0.0:80",
+  "https": { "listen": "0.0.0.0:443" },
+  "web": { "listen": "127.0.0.1:9001" },
+  "admin": { "listen": "127.0.0.1:9090" },
+  "storage": { "backend": "json", "path": "data/state.json" },
+  "acme": { "email": "admin@example.com", "directory_url": null }
+}
+```
+
+- `http_listen` / `https.listen` — public edge listeners (at least one required).
+  `https` uses the dynamic SNI resolver; there are no static cert/key paths.
+- `web.listen` — loopback-only address for the embedded Axum default server.
+- `admin.listen` — separate admin listener (plain HTTP on loopback recommended;
+  for remote access use an SSH tunnel or put a TLS proxy in front).
+- `storage.backend` — `json` or `redb`; `storage.path` — persisted `AppState`.
+  Switching backends does **not** migrate state; each backend starts from its own file.
+- `acme` — optional; `email` required when present, `directory_url` defaults to
+  Let's Encrypt production and must be an `http(s)://` URL. ACME HTTP-01 requires
+  `http_listen` on port 80 reachable from the internet.
+- WAF/rate-limit settings live in persisted state and are edited in the admin
+  Settings screen; defaults on first run: `100 rps`, burst `200`, threshold `5`,
+  empty blocklist/rules (builtin rules).
+
+Config parsing uses `serde(deny_unknown_fields)`; keep `config.example.json` in
+sync with any config schema change (see `AGENTS.md`).
+
+## Certificates and HTTPS
+
+- **Custom PEM upload:** certificate chain + private key are validated (PEM parse,
+  certificate/key match via `keys_match`, expiry in the future, submitted domains
+  covered by DNS SANs), then stored in state (file mode `0600` on Unix, restricted
+  ACL on Windows install).
+- **Let's Encrypt HTTP-01:** `POST /api/certificates/acme` from the UI creates a
+  pending record, serves `/.well-known/acme-challenge/<token>` through Pingora
+  before WAF/rate limiting, finalizes via `instant-acme` + `rcgen` CSR, and stores
+  the issued certificate. Active ACME certificates renew automatically within a
+  30-day window (loop runs 12h after a 60s initial delay); failed renewals keep
+  the existing certificate active and record `last_error`.
+- **HTTPS requires a matching active certificate for the SNI name.** Adding the
+  `https` listener without any certificate makes handshakes fail closed
+  (unknown SNI returns no certificate).
+- Host `certificate_id` must reference a certificate whose domains cover the
+  host's domains (validated on save). SNI selection itself is domain-keyed from
+  active certificates; `certificate_id` is used for consistency checks and
+  delete-in-use protection.
+- DNS-01 (wildcard certificates) is not implemented yet.
+
+## Security notes
+
+- The admin listener is separate from the edge; it is not reachable through the
+  proxy route table. Default is loopback plain HTTP — use SSH tunnel/TLS proxy
+  for remote administration.
+- No default admin credentials; first-run setup creates the account.
+- Session cookies: `HttpOnly; SameSite=Strict`; CSRF token required on mutating
+  API calls; login rate-limited per IP.
+- State files contain certificate private keys and ACME account credentials:
+  `0600` on Unix; Windows installer restricts the data directory ACL to
+  SYSTEM/Administrators.
+- WAF/rate-limit pipeline runs before upstream forwarding; ACME challenge,
+  blocklist, rate-limit, normalization, rules, and structured block logs are
+  described in `AGENTS.md` and `docs/design/2026-12-29-admin-ui-proxy-hosts.md`.
+- Ports below 1024 on Linux require `CAP_NET_BIND_SERVICE` (`setcap`, systemd
+  `AmbientCapabilities`, or root). On Windows use an elevated shell/firewall rule
+  if needed; low ports are not privileged on Windows.
+
+## Install scripts
+
+### Linux — `install.sh`
+
+```bash
+sudo ./install.sh                  # latest release, systemd service
+sudo ./install.sh --version v0.1.0 # pin a release
+sudo ./install.sh --no-systemd     # no user/systemd unit (custom dirs allowed)
+./install.sh --help
+```
+
+Service management:
+
+```bash
+systemctl status rwaf
+journalctl -u rwaf -f
+sudo systemctl restart rwaf   # after editing /etc/rwaf/config.json
+```
+
+Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/rwaf.service /usr/local/bin/rwaf && sudo rm -rf /etc/rwaf /var/lib/rwaf` (keep `/var/lib/rwaf` if you want to preserve admin/settings/certs).
+
+### Windows — `install.ps1`
+
+```powershell
+.\install.ps1              # install x64 release, data in ProgramData, startup task
+.\install.ps1 -Version v0.1.0
+.\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
+```
+
+Task management: `schtasks /Query /TN rwaf`, `schtasks /End /TN rwaf`,
+`schtasks /Run /TN rwaf`. Uninstall: `schtasks /Delete /TN rwaf /F`, remove
+`%ProgramFiles%\rwaf` and `%ProgramData%\rwaf`.
+
+Firewall (Windows, elevated):
+`New-NetFirewallRule -DisplayName "rwaf HTTP/HTTPS" -Direction Inbound -Protocol TCP -LocalPort 80,443 -Action Allow`.
+
+## Development
+
+- Gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test` (145 tests), plus `node --check admin-ui/app.js` for the embedded JS.
+- Run locally: `cargo run` or `./dev.sh`; admin at `http://127.0.0.1:9090`.
+- Embedded frontend: edit `admin-ui/{index.html,app.js,styles.css}` and rebuild;
+  `include_str!` embeds them into the binary.
+- Dependencies are added only via `cargo add`; `Cargo.toml` is not hand-edited.
+- `AGENTS.md` holds the project rules for AI agents (including mandatory memo MCP
+  usage and config.example sync). Design/plan docs live under `docs/`.
+- `dev.sh` is for source checkouts (it runs `cargo build`); release archives run
+  `./rwaf` directly.
+
+## CI / Release
+
+- `.github/workflows/ci.yml`: format, clippy, tests, and admin JS syntax check on
+  pushes to `main` and PRs.
+- `.github/workflows/release.yml`: builds release binaries with `cross` for
+  `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (Raspberry Pi 64-bit),
+  `armv7-unknown-linux-gnueabihf` (Raspberry Pi 32-bit), and native
+  `x86_64-pc-windows-msvc`; uploads artifacts on every push and publishes
+  archives as GitHub Release assets when a `v*` tag is pushed.
+- Create a release: `git tag v0.1.0 && git push origin v0.1.0`.
+
+## Troubleshooting
+
+- **`config load failed ... No such file`** — copy `config.example.json` to
+  `config.json` or set `RWAF_CONFIG`.
+- **Port in use / permission denied** — Linux: free the port or use
+  `CAP_NET_BIND_SERVICE`; `ss -ltnp 'sport = :80'` to find the holder. Windows:
+  `netstat -ano | findstr :80`, check IIS/excluded ranges/firewall.
+- **Admin panel unreachable** — admin listens on `admin.listen` (default
+  `127.0.0.1:9090`), not on the edge port; it is intentionally not routed through
+  Pingora.
+- **HTTPS handshake fails** — the SNI name has no active certificate covering it,
+  or the certificate/domain mismatch was rejected; upload/issue a matching cert
+  first. Unknown tokens on `/.well-known/acme-challenge/` return 404 locally.
+- **ACME request 400** — `acme.email` is missing, `http_listen` is not configured
+  (HTTP-01 needs port 80), or domains are invalid/duplicated.
+- **Rate limit blocks your IP** — change `blacklist_ips`/rate settings in the UI
+  (or wait for the GCRA window); admin listener is separate and unaffected.
+- **Pingora graceful shutdown on Ctrl+C/SIGTERM** — may take up to its grace
+  period; for local quick stop use `kill -9 <pid>` (Linux) or Task Manager/`schtasks /End` (Windows).
+
+## Architecture and docs
+
+- `AGENTS.md` — rules, architecture, module map, CI details, memo MCP protocol.
+- `docs/design/2026-12-29-admin-ui-proxy-hosts.md` — approved design and decision log.
+- `docs/plans/2026-12-29-admin-ui-proxy-hosts.md` — implementation plan.
+- Source modules: `src/{main,lib,config,state,store,certs,routes,challenges,runtime,admin,acme,proxy,waf,ratelimit,normalize,web}.rs`,
+  embedded UI under `admin-ui/`.
+
+## Known non-goals (current phase)
+
+Request body inspection, GeoIP, DNS-01/wildcard automation, TCP/UDP streams,
+access lists, redirect/404-only hosts, multi-user roles, audit log, dashboard
+statistics beyond counts/expiring certificates, periodic rate-limiter state
+eviction, and wildcard domain routing. See `AGENTS.md` for the maintained list.

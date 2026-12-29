@@ -1,0 +1,102 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and the project uses [Semantic Versioning](https://semver.org/) on released tags.
+
+## [Unreleased]
+
+### Added
+
+- Linux installer (`install.sh`): architecture detection (x86_64, aarch64,
+  armv7l), release download, binary/config/data installation, `rwaf` system
+  user, systemd unit with `CAP_NET_BIND_SERVICE`, and `--version`, `--prefix`,
+  `--config-dir`, `--data-dir`, `--no-systemd` options.
+- Windows installer (`install.ps1`): x64 release download, `Program Files` /
+  `ProgramData` installation, `config.json` creation with absolute state path,
+  data directory ACL restricted to SYSTEM/Administrators, `run-rwaf.cmd`
+  launcher, and `rwaf` boot Scheduled Task (`-Version`, `-InstallDir`,
+  `-DataDir`, `-NoTask` options).
+- `README.md` (features, quick start, configuration, admin UI, certificates,
+  security, installers, CI/release, troubleshooting, architecture docs).
+- `CHANGELOG.md`.
+- Release archives now include `README.md`, `CHANGELOG.md`, install scripts and
+  `dev.sh` where applicable.
+
+### Documentation
+
+- `AGENTS.md` updated with GitHub Actions workflow notes.
+
+## [0.1.0] - 2026-12-29
+
+### Added
+
+- Initial pure-Rust WAF + reverse proxy on Cloudflare Pingora:
+  - TLS termination via `rustls`; HTTP/HTTPS edge listeners; HTTP/2 on HTTPS.
+  - IP blocklist and GCRA rate limiting (`governor` + `dashmap`), dynamic
+    rule/rate/blocklist reload.
+  - Anti-bypass normalization (percent-decoding up to 3 rounds, query `+`
+    handling, borrowed fast path).
+  - WAF engine with Aho-Corasick prefilter, linear-time `RegexSet` deep rules,
+    anomaly scoring, threshold blocking, builtin scanner/SQLi/XSS/LFI/RCE rules,
+    structured JSON block logging and `X-Request-Id`.
+- Embedded Axum web server (default loopback upstream) in the same process.
+- Managed edge proxy for Nginx Proxy Manager / Caddy-like administration:
+  - Separate admin Axum listener with first-run admin setup (Argon2 PHC hash),
+    in-memory session cookie (`HttpOnly`, `SameSite=Strict`), CSRF token header,
+    per-IP login rate limit (5/min), 256-byte password cap, embedded SPA admin
+    UI (Dashboard, Proxy Hosts, SSL Certificates, Settings) with no npm build.
+  - Proxy Hosts CRUD (domains, HTTP/HTTPS upstream, certificate selection,
+    per-host WAF toggle), host routing via `Host` header and HTTP/2 `:authority`,
+    default fallback to embedded web server.
+  - SSL certificate management: custom PEM upload with expiry/SAN/key-match
+    validation, Let's Encrypt HTTP-01 issuance via `instant-acme` (ring, no
+    aws-lc) + `rcgen` CSR, ACME challenge path interception before WAF/rate
+    limit (unknown tokens 404), pending/active/error records, automatic renewal
+    (30-day window, 12h loop; failed renewal keeps active cert usable), ACME
+    directory-change account recreation.
+  - Dynamic rustls SNI resolver over `ArcSwap<CertStore>` (fail closed for
+    unknown/empty SNI); host/certificate domain coverage validation.
+  - Live-editable WAF/rate-limit/blacklist/rules settings persisted in
+    `AppState`; `Runtime::mutate` serializes admin and background ACME
+    mutations (validate → build → persist → atomic swap).
+  - JSON and redb persistence backends (`storage.backend`), atomic temp writes
+    with unique names, enforced `0600` permissions on Unix.
+  - Pure Rust dependency set added via `cargo add` (`pingora`, `axum`, `tokio`,
+    `rustls`, `instant-acme`, `rcgen`, `redb`, `argon2`, `getrandom`,
+    `x509-parser`, `rustls-pemfile`, etc.).
+- `dev.sh` launcher: builds, applies `CAP_NET_BIND_SERVICE` with `setcap` and
+  runs with config selection (`--release`, `RWAF_CONFIG`, `RWAF_NO_SETCAP`).
+- `AGENTS.md` project rules for AI agents (hard constraints incl. `cargo add`
+  only, zero `unsafe`, no production `unwrap`/`expect`, pure-Rust policy,
+  mandatory memo MCP, config.example sync rule, architecture/module map).
+- GitHub Actions:
+  - CI workflow (`ci.yml`): fmt, clippy, tests, admin JS syntax check.
+  - Build & Release workflow (`release.yml`): cross-compiled Linux releases for
+    `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+    `armv7-unknown-linux-gnueabihf`, native `x86_64-pc-windows-msvc`; artifacts
+    on every push, GitHub Release assets on `v*` tags.
+- Documentation: design and implementation plan under `docs/`.
+
+### Fixed
+
+- HTTP/2 proxied requests now resolve the proxy host from the `:authority`
+  (`uri.host()`) fallback when the `Host` header is absent.
+- Concurrent admin/ACME state updates are serialized through a Runtime lock;
+  JSON state temp files use unique names and `0600` permissions.
+- Admin login rate limiting is keyed by client IP (not attacker-controlled
+  username); password length capped before Argon2 verification.
+- ACME account credentials are recreated when `acme.directory_url` changes.
+- Certificate upload rejects mismatched cert/key pairs, expired certificates,
+  and SAN/domain mismatches; host certificate references must cover host domains.
+- redb file permissions are enforced on Unix (errors propagated, not silently
+  ignored).
+
+### Security
+
+- No default admin account/password; Argon2 password hashing; CSRF required on
+  mutating admin endpoints; session cookie `HttpOnly; SameSite=Strict`; private
+  keys and ACME credentials excluded from API responses/logs; state files
+  restricted to owner (`0600`) on Unix.
+- `#![forbid(unsafe_code)]` in both crate roots; zero production
+  `unwrap`/`expect`.
