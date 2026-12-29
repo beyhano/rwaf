@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod acme;
 pub mod admin;
 pub mod certs;
@@ -12,5 +14,6 @@ pub mod routes;
 pub mod runtime;
 pub mod state;
 pub mod store;
+pub mod update;
 pub mod waf;
 pub mod web;

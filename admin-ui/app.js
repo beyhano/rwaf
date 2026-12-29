@@ -19,6 +19,7 @@
   const state = {
     csrfToken: "",
     username: "",
+    version: "",
     view: "dashboard",
     renderSeq: 0,
     hosts: [],
@@ -39,6 +40,7 @@
     setupValidation: document.getElementById("setup-validation"),
     loginForm: document.getElementById("login-form"),
     shell: document.getElementById("shell"),
+    versionLabel: document.getElementById("version-label"),
     userLabel: document.getElementById("user-label"),
     logoutBtn: document.getElementById("logout-btn"),
     viewRoot: document.getElementById("view-root"),
@@ -253,6 +255,7 @@
   function handleUnauthenticated() {
     state.csrfToken = "";
     state.username = "";
+    setVersion("");
     state.renderSeq += 1;
     closeActiveModal();
     clear(dom.viewRoot);
@@ -263,6 +266,14 @@
   function adoptSession(data) {
     state.csrfToken = data && typeof data.csrf_token === "string" ? data.csrf_token : "";
     state.username = data && typeof data.username === "string" ? data.username : "";
+  }
+
+  function setVersion(version) {
+    const text = typeof version === "string" ? version.trim() : "";
+    state.version = text;
+    if (dom.versionLabel) {
+      dom.versionLabel.textContent = text ? `rwaf v${text}` : "rwaf";
+    }
   }
 
   /* ---------- Modals ---------- */
@@ -529,6 +540,7 @@
         state.hosts = [];
         state.certs = [];
         state.settings = null;
+        setVersion("");
         state.renderSeq += 1;
         closeActiveModal();
         clear(dom.viewRoot);
@@ -693,6 +705,146 @@
 
   /* ---------- Dashboard ---------- */
 
+  function updatePanel(currentVersion) {
+    const panel = el("section", { class: "panel", "aria-labelledby": "update-title" });
+    panel.appendChild(
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Maintenance" }),
+          el("h2", { id: "update-title", text: "Software update" })
+        )
+      )
+    );
+
+    const currentValue = el("span", {
+      class: "mono",
+      text: currentVersion ? `v${currentVersion}` : "—",
+    });
+    const currentLine = el(
+      "p",
+      { class: "update-current" },
+      el("span", { class: "muted", text: "Current version: " }),
+      currentValue
+    );
+    const feedback = el("div", {
+      class: "alert",
+      role: "status",
+      "aria-live": "polite",
+      hidden: true,
+    });
+    const resultArea = el("div", { class: "update-result", hidden: true });
+    const resultText = el("p", { class: "update-text" });
+    const updateBtn = el("button", {
+      type: "button",
+      class: "btn btn-primary",
+      text: "Update",
+      hidden: true,
+    });
+    resultArea.appendChild(el("div", { class: "update-result-row" }, resultText, updateBtn));
+    const checkBtn = el("button", { type: "button", class: "btn", text: "Check for updates" });
+    const actions = el("div", { class: "form-actions update-actions" }, checkBtn);
+    panel.appendChild(
+      el("div", { class: "form-body update-body" }, currentLine, actions, feedback, resultArea)
+    );
+
+    let updateIdleLabel = "Update";
+
+    function showFeedback(message, tone) {
+      if (!message) {
+        feedback.hidden = true;
+        feedback.textContent = "";
+        feedback.className = "alert";
+        return;
+      }
+      feedback.className = `alert alert-${tone || "info"}`;
+      feedback.textContent = message;
+      feedback.hidden = false;
+    }
+
+    checkBtn.addEventListener("click", async () => {
+      showFeedback("", "info");
+      resultArea.hidden = true;
+      resultText.textContent = "";
+      updateBtn.hidden = true;
+      setPending(checkBtn, true, "Checking…", "Check for updates");
+      try {
+        const info = await api("/api/update/status");
+        if (info && typeof info.current_version === "string" && info.current_version) {
+          setVersion(info.current_version);
+          currentValue.textContent = `v${info.current_version}`;
+        }
+        if (info && info.error) {
+          showFeedback(`Could not check for updates: ${info.error}`, "warn");
+          return;
+        }
+        if (info && info.update_available) {
+          const latest = info.latest_version ? `v${info.latest_version}` : "a newer release";
+          updateIdleLabel = `Update to ${info.latest_version || "latest"}`;
+          resultText.textContent = `Latest version: ${latest}`;
+          updateBtn.textContent = updateIdleLabel;
+          updateBtn.hidden = false;
+          resultArea.hidden = false;
+        } else {
+          resultText.textContent = "You are on the latest version.";
+          resultArea.hidden = false;
+        }
+      } catch (err) {
+        if (err.status === 401) return;
+        showFeedback(`Could not check for updates: ${err.message || "request failed"}`, "warn");
+      } finally {
+        setPending(checkBtn, false, "Checking…", "Check for updates");
+      }
+    });
+
+    updateBtn.addEventListener("click", async () => {
+      const targetLabel = updateIdleLabel.replace(/^Update to /, "");
+      const confirmed = await confirmDialog({
+        title: "Install update",
+        message: `Download and replace the running rwaf binary with ${targetLabel}? The rwaf service must be restarted manually to apply the update.`,
+        confirmLabel: "Update now",
+        danger: false,
+      });
+      if (!confirmed) return;
+      showFeedback("Downloading and applying update…", "info");
+      setPending(updateBtn, true, "Updating…", updateIdleLabel);
+      checkBtn.disabled = true;
+      try {
+        const result = await api("/api/update", { method: "POST" });
+        if (!result) throw new Error("Empty update response.");
+        if (result.updated) {
+          const versionLabel = result.version ? `v${result.version}` : "the new version";
+          let message = `Updated to ${versionLabel}.`;
+          if (result.message) {
+            const detail = String(result.message).trim();
+            message += detail.endsWith(".") ? ` ${detail}` : ` ${detail}.`;
+          }
+          if (result.restart_required) {
+            message +=
+              " Restart rwaf (systemctl restart rwaf / Restart-ScheduledTask rwaf) to apply.";
+          }
+          showFeedback(message, "ok");
+          toast("Update installed — restart rwaf to apply.", "ok");
+        } else {
+          showFeedback(result.message || "Already up to date.", "info");
+          toast("Already up to date.", "ok");
+        }
+        updateBtn.hidden = true;
+      } catch (err) {
+        if (err.status === 401) return;
+        showFeedback(`Update failed: ${err.message || "request failed"}`, "error");
+      } finally {
+        checkBtn.disabled = false;
+        setPending(updateBtn, false, "Updating…", updateIdleLabel);
+      }
+    });
+
+    return panel;
+  }
+
   async function renderDashboard(mount, seq) {
     mount.appendChild(pageHeader("Overview", "Dashboard", "Live edge proxy and certificate status."));
     const body = el("div", { class: "view-body" });
@@ -712,6 +864,10 @@
       return;
     }
     if (seq !== state.renderSeq) return;
+
+    const currentVersion =
+      status && typeof status.version === "string" ? status.version.trim() : "";
+    setVersion(currentVersion);
 
     const certList = Array.isArray(certs) ? certs : [];
     state.certs = certList;
@@ -804,6 +960,7 @@
       panel.appendChild(el("div", { class: "table-wrap" }, table));
     }
     body.appendChild(panel);
+    body.appendChild(updatePanel(currentVersion));
   }
 
   /* ---------- Proxy Hosts ---------- */

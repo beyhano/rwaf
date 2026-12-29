@@ -6,6 +6,7 @@ use crate::state::{
     AdminAccount, CertSource, CertStatus, CertificateRecord, ProxyHost, UpstreamScheme,
     WafSettings, normalize_domain,
 };
+use crate::update::{UpdateError, UpdateResult, UpdateStatus};
 use argon2::{
     Argon2,
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
@@ -40,6 +41,8 @@ const MAX_PASSWORD_BYTES: usize = 256;
 type LoginLimiter = RateLimiter<IpAddr, DashMapStateStore<IpAddr>, DefaultClock>;
 
 type IssuanceSpawner = Arc<dyn Fn(Arc<Runtime>, String) + Send + Sync>;
+type UpdateCheckFn = Arc<dyn Fn() -> UpdateStatus + Send + Sync>;
+type UpdateApplyFn = Arc<dyn Fn() -> Result<UpdateResult, UpdateError> + Send + Sync>;
 
 #[derive(Debug, Clone)]
 pub struct Session {
@@ -71,14 +74,27 @@ pub struct AdminState {
     sessions: Arc<SessionStore>,
     login_limiter: LoginLimiter,
     issuance_spawner: IssuanceSpawner,
+    update_lock: tokio::sync::Mutex<()>,
+    update_check: UpdateCheckFn,
+    update_apply: UpdateApplyFn,
 }
 
 impl AdminState {
     pub fn new(runtime: Arc<Runtime>) -> Self {
-        Self::with_issuance_spawner(runtime, Arc::new(crate::acme::spawn_issuance))
+        Self::with_fns(
+            runtime,
+            Arc::new(crate::acme::spawn_issuance),
+            Arc::new(crate::update::check_status),
+            Arc::new(crate::update::apply_update),
+        )
     }
 
-    fn with_issuance_spawner(runtime: Arc<Runtime>, issuance_spawner: IssuanceSpawner) -> Self {
+    fn with_fns(
+        runtime: Arc<Runtime>,
+        issuance_spawner: IssuanceSpawner,
+        update_check: UpdateCheckFn,
+        update_apply: UpdateApplyFn,
+    ) -> Self {
         let attempts = NonZeroU32::new(LOGIN_ATTEMPTS_PER_MINUTE).unwrap_or(NonZeroU32::MIN);
         let quota = Quota::per_minute(attempts);
         let login_limiter: LoginLimiter = RateLimiter::dashmap(quota);
@@ -87,7 +103,34 @@ impl AdminState {
             sessions: Arc::new(SessionStore::default()),
             login_limiter,
             issuance_spawner,
+            update_lock: tokio::sync::Mutex::new(()),
+            update_check,
+            update_apply,
         }
+    }
+
+    #[cfg(test)]
+    fn with_issuance_spawner(runtime: Arc<Runtime>, issuance_spawner: IssuanceSpawner) -> Self {
+        Self::with_fns(
+            runtime,
+            issuance_spawner,
+            Arc::new(crate::update::check_status),
+            Arc::new(crate::update::apply_update),
+        )
+    }
+
+    #[cfg(test)]
+    fn with_update_fns(
+        runtime: Arc<Runtime>,
+        update_check: UpdateCheckFn,
+        update_apply: UpdateApplyFn,
+    ) -> Self {
+        Self::with_fns(
+            runtime,
+            Arc::new(crate::acme::spawn_issuance),
+            update_check,
+            update_apply,
+        )
     }
 }
 
@@ -334,6 +377,30 @@ fn map_certs_error(err: CertsError) -> ApiError {
     ApiError::bad_request(err.to_string())
 }
 
+fn map_update_error(err: UpdateError) -> ApiError {
+    match err {
+        UpdateError::UnsupportedPlatform(message) | UpdateError::NoAsset(message) => {
+            ApiError::new(StatusCode::BAD_REQUEST, message)
+        }
+        UpdateError::Http(message) | UpdateError::Json(message) => {
+            ApiError::new(StatusCode::BAD_GATEWAY, message)
+        }
+        UpdateError::Archive(message) => {
+            tracing::error!(error = %message, "update archive rejected");
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, message)
+        }
+        UpdateError::Replace(message) => {
+            tracing::error!(error = %message, "update binary replacement failed");
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, message)
+        }
+        UpdateError::CurrentExe(message) => {
+            tracing::error!(error = %message, "update executable resolution failed");
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, message)
+        }
+        UpdateError::Io(err) => ApiError::internal("update filesystem operation failed", err),
+    }
+}
+
 fn require_admin(state: &AdminState, headers: &HeaderMap) -> Result<(), ApiError> {
     let _ = require_session(state, headers)?;
     Ok(())
@@ -545,7 +612,43 @@ async fn admin_status(
     Ok(Json(json!({
         "hosts": snapshot.hosts.len(),
         "certificates": snapshot.certificates.len(),
+        "version": crate::VERSION,
     })))
+}
+
+async fn run_blocking<T, F>(context: &'static str, f: F) -> Result<T, ApiError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    if tokio::runtime::Handle::try_current().is_ok() {
+        tokio::task::spawn_blocking(f)
+            .await
+            .map_err(|err| ApiError::internal(context, err))
+    } else {
+        Ok(f())
+    }
+}
+
+async fn update_status(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<UpdateStatus>, ApiError> {
+    require_admin(&state, &headers)?;
+    let check = Arc::clone(&state.update_check);
+    let status = run_blocking("update status task failed", move || check()).await?;
+    Ok(Json(status))
+}
+
+async fn update_apply(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<UpdateResult>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let _guard = state.update_lock.lock().await;
+    let apply = Arc::clone(&state.update_apply);
+    let result = run_blocking("update apply task failed", move || apply()).await?;
+    result.map(Json).map_err(map_update_error)
 }
 
 async fn list_hosts(
@@ -822,6 +925,8 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
         .route("/api/logout", post(logout))
         .route("/api/session", get(session_status))
         .route("/api/status", get(admin_status))
+        .route("/api/update/status", get(update_status))
+        .route("/api/update", post(update_apply))
         .route("/api/hosts", get(list_hosts).post(create_host))
         .route("/api/hosts/{id}", put(update_host).delete(delete_host))
         .route("/api/certificates", get(list_certificates))
@@ -911,7 +1016,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use tower::ServiceExt;
 
     struct TempDir {
@@ -976,6 +1081,30 @@ mod tests {
             let state = Arc::new(AdminState::with_issuance_spawner(
                 Arc::clone(&runtime),
                 spawner,
+            ));
+            let app = router(state);
+            Self {
+                _dir: dir,
+                path,
+                app,
+                runtime,
+            }
+        }
+
+        fn with_update_fns(
+            label: &str,
+            update_check: UpdateCheckFn,
+            update_apply: UpdateApplyFn,
+        ) -> Self {
+            let dir = TempDir::new(label);
+            let path = dir.join("state.json");
+            let runtime = Arc::new(
+                Runtime::load(Box::new(JsonStore::new(&path)), None).expect("load runtime"),
+            );
+            let state = Arc::new(AdminState::with_update_fns(
+                Arc::clone(&runtime),
+                update_check,
+                update_apply,
             ));
             let app = router(state);
             Self {
@@ -1188,6 +1317,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["hosts"], json!(0));
         assert_eq!(body["certificates"], json!(0));
+        assert_eq!(body["version"], json!(crate::VERSION));
     }
 
     #[tokio::test]
@@ -1242,6 +1372,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["hosts"], json!(0));
         assert_eq!(body["certificates"], json!(0));
+        assert_eq!(body["version"], json!(crate::VERSION));
     }
 
     #[tokio::test]
@@ -2594,6 +2725,231 @@ mod tests {
             spawned_ids.lock().expect("lock spawned ids").as_slice(),
             &[id]
         );
+    }
+
+    fn stub_update_status(update_available: bool, latest: &str) -> UpdateStatus {
+        UpdateStatus {
+            current_version: crate::VERSION.to_string(),
+            latest_version: Some(latest.to_string()),
+            update_available,
+            asset_name: Some("rwaf-x86_64-unknown-linux-gnu.tar.gz".to_string()),
+            download_url: Some("https://example.test/rwaf.tar.gz".to_string()),
+            release_url: Some("https://example.test/release".to_string()),
+            error: None,
+        }
+    }
+
+    fn noop_update_apply() -> UpdateApplyFn {
+        Arc::new(|| {
+            Ok(UpdateResult {
+                updated: false,
+                version: Some(crate::VERSION.to_string()),
+                restart_required: false,
+                message: "unused".to_string(),
+            })
+        })
+    }
+
+    #[tokio::test]
+    async fn update_status_requires_auth_and_returns_injected_status() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_for_check = Arc::clone(&calls);
+        let check: UpdateCheckFn = Arc::new(move || {
+            calls_for_check.fetch_add(1, Ordering::SeqCst);
+            stub_update_status(true, "0.2.0")
+        });
+        let app = TestApp::with_update_fns("update-status", check, noop_update_apply());
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/update/status",
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(body.get("error").is_some());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        let (cookie, _csrf) = app.authenticated().await;
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/update/status",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["current_version"], json!(crate::VERSION));
+        assert_eq!(body["latest_version"], json!("0.2.0"));
+        assert_eq!(body["update_available"], Value::Bool(true));
+        assert_eq!(
+            body["asset_name"],
+            json!("rwaf-x86_64-unknown-linux-gnu.tar.gz")
+        );
+        assert_eq!(
+            body["download_url"],
+            json!("https://example.test/rwaf.tar.gz")
+        );
+        assert_eq!(body["release_url"], json!("https://example.test/release"));
+        assert_eq!(body["error"], Value::Null);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn update_status_reports_latest_when_up_to_date() {
+        let check: UpdateCheckFn = Arc::new(|| stub_update_status(false, crate::VERSION));
+        let app = TestApp::with_update_fns("update-status-current", check, noop_update_apply());
+        let (cookie, _csrf) = app.authenticated().await;
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/update/status",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["update_available"], Value::Bool(false));
+        assert_eq!(body["latest_version"], json!(crate::VERSION));
+    }
+
+    #[tokio::test]
+    async fn update_apply_requires_csrf_and_maps_errors() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_for_apply = Arc::clone(&calls);
+        let apply: UpdateApplyFn = Arc::new(move || {
+            calls_for_apply.fetch_add(1, Ordering::SeqCst);
+            Err(UpdateError::Http("upstream unavailable".to_string()))
+        });
+        let check: UpdateCheckFn = Arc::new(|| stub_update_status(true, "0.2.0"));
+        let app = TestApp::with_update_fns("update-apply-errors", check, apply);
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (status, _, _) = send(&app.app, Method::POST, "/api/update", None, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/update",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.get("error").is_some());
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/update",
+            None,
+            Some(&cookie),
+            Some("wrong-csrf"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/update",
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(body["error"], "upstream unavailable");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn update_apply_returns_injected_success_result() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_for_apply = Arc::clone(&calls);
+        let apply: UpdateApplyFn = Arc::new(move || {
+            calls_for_apply.fetch_add(1, Ordering::SeqCst);
+            Ok(UpdateResult {
+                updated: true,
+                version: Some("0.2.0".to_string()),
+                restart_required: true,
+                message: "binary updated to v0.2.0; restart the rwaf service/task to apply"
+                    .to_string(),
+            })
+        });
+        let check: UpdateCheckFn = Arc::new(|| stub_update_status(true, "0.2.0"));
+        let app = TestApp::with_update_fns("update-apply-ok", check, apply);
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/update",
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["updated"], Value::Bool(true));
+        assert_eq!(body["version"], json!("0.2.0"));
+        assert_eq!(body["restart_required"], Value::Bool(true));
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("restart"))
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn update_error_mapping_uses_expected_statuses() {
+        let cases = [
+            (
+                UpdateError::UnsupportedPlatform("plan9-sparc".to_string()),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                UpdateError::NoAsset("rwaf-missing.tar.gz".to_string()),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                UpdateError::Http("connection refused".to_string()),
+                StatusCode::BAD_GATEWAY,
+            ),
+            (
+                UpdateError::Json("bad json".to_string()),
+                StatusCode::BAD_GATEWAY,
+            ),
+            (
+                UpdateError::Archive("missing binary".to_string()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                UpdateError::CurrentExe("no exe".to_string()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                UpdateError::Replace("cannot rename".to_string()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                UpdateError::Io(std::io::Error::other("disk full")),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(map_update_error(err).status, expected);
+        }
     }
 
     #[tokio::test]

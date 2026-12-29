@@ -41,7 +41,15 @@ fn load_config() -> Result<Config, Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--version" || arg == "-V" || arg == "version")
+    {
+        println!("rwaf {}", rwaf::VERSION);
+        return Ok(());
+    }
     init_tracing()?;
+    tracing::info!(version = rwaf::VERSION, "rwaf starting");
     let config = load_config()?;
 
     let store = open_store(&config.storage).map_err(|err| {
