@@ -1,13 +1,14 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # rwaf installer for Linux (systemd or OpenRC service, or local --no-systemd install).
+# POSIX sh compatible: works on Alpine/BusyBox without bash installed.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | bash
-#   sudo bash install.sh                    # or run directly as root; prompts via sudo automatically
-#   ./install.sh --version v0.2.1           # pin a release tag
+#   curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
+#   sh install.sh                           # or run directly as root; elevates via sudo automatically
+#   ./install.sh --version v0.2.3           # pin a release tag
 #   ./install.sh --no-systemd --prefix ...  # local install without a service
 #   ./install.sh --help
-set -euo pipefail
+set -eu
 
 # Ensure standard sbin paths are visible even for non-root shells (e.g. Alpine),
 # so init-system detection works before the sudo re-exec.
@@ -71,28 +72,40 @@ if [ "$SYSTEMD" -eq 1 ]; then
 fi
 
 if [ "$INIT" != "none" ] && [ "$(id -u)" -ne 0 ]; then
+    ELEVATE=""
     if command -v sudo >/dev/null 2>&1; then
-        SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
-        if [ -n "$SCRIPT_SOURCE" ] && [ -f "$SCRIPT_SOURCE" ]; then
-            echo "[install] service setup needs root; re-running with sudo..."
-            exec sudo bash "$SCRIPT_SOURCE" "$@"
+        ELEVATE="sudo"
+    elif command -v doas >/dev/null 2>&1; then
+        ELEVATE="doas"
+    fi
+    if [ -n "$ELEVATE" ]; then
+        # Detect a real script file (sh install.sh / ./install.sh) vs piped stdin
+        # (curl ... | sh, where $0 is the shell name).
+        SCRIPT_SOURCE=""
+        case "$0" in
+            sh|bash|dash|ash|ksh|zsh|-sh|-bash) ;;
+            *) if [ -f "$0" ]; then SCRIPT_SOURCE="$0"; fi ;;
+        esac
+        if [ -n "$SCRIPT_SOURCE" ]; then
+            echo "[install] service setup needs root; re-running with $ELEVATE..."
+            exec "$ELEVATE" sh "$SCRIPT_SOURCE" "$@"
         fi
-        # Piped invocation (curl ... | bash): fetch the script to a temp file so
-        # sudo can run it, then clean it up afterwards.
+        # Piped invocation: fetch the script to a temp file so elevation can run
+        # it, then clean it up afterwards.
         TMP_SCRIPT="$(mktemp "${TMPDIR:-/tmp}/rwaf-install.XXXXXX")"
         SELF_URL="${RWAF_INSTALL_URL:-https://raw.githubusercontent.com/${REPO}/main/install.sh}"
-        echo "[install] service setup needs root; re-running with sudo..."
+        echo "[install] service setup needs root; re-running with $ELEVATE..."
         if command -v curl >/dev/null 2>&1; then
             curl -fsSL "$SELF_URL" -o "$TMP_SCRIPT"
         elif command -v wget >/dev/null 2>&1; then
             wget -qO "$TMP_SCRIPT" "$SELF_URL"
         else
-            echo "error: curl or wget is required to re-run the installer with sudo" >&2
+            echo "error: curl or wget is required to re-run the installer with $ELEVATE" >&2
             exit 1
         fi
-        exec sudo bash -c 'script="$1"; shift; bash "$script" "$@"; status=$?; rm -f "$script"; exit $status' _ "$TMP_SCRIPT" "$@"
+        exec "$ELEVATE" sh -c 'script="$1"; shift; sh "$script" "$@"; status=$?; rm -f "$script"; exit $status' _ "$TMP_SCRIPT" "$@"
     fi
-    echo "error: installing a system service requires root (and sudo is not available)." >&2
+    echo "error: installing a system service requires root (sudo/doas not available)." >&2
     echo "       Run as root or use --no-systemd for a local install." >&2
     exit 1
 fi
@@ -172,11 +185,12 @@ else
 fi
 
 download() {
-    local url="$1" dest="$2"
+    download_url="$1"
+    download_dest="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$url" -o "$dest"
+        curl -fsSL "$download_url" -o "$download_dest"
     elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$dest" "$url"
+        wget -qO "$download_dest" "$download_url"
     else
         echo "error: curl or wget is required" >&2
         exit 1
@@ -184,7 +198,7 @@ download() {
 }
 
 WORK_DIR="$(mktemp -d)"
-trap 'rm -rf "$WORK_DIR"' EXIT
+trap 'rm -rf "$WORK_DIR"' 0
 
 echo "[install] target: $TRIPLE (libc: $LIBC), release: $VERSION"
 echo "[install] downloading $ASSET_URL"

@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.2.3] - 2026-12-30
+
+### Changed
+
+- `install.sh` is now POSIX `sh` compatible (`#!/bin/sh`): removed bash-only
+  constructs (`pipefail`, `BASH_SOURCE`, `local`, `EXIT` trap, `bash -c`).
+  Alpine/BusyBox default `/bin/sh` runs it without `bash` installed, including
+  the piped `curl ... | sh` one-liner and self-elevation (uses `sudo` or `doas`).
+- README Linux/Alpine one-liners and installer examples use `sh`.
+
 ## [0.2.2] - 2026-12-30
 
 ### Changed
