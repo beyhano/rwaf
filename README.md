@@ -39,7 +39,8 @@ all run in the same process, and the admin frontend is embedded into the binary.
   (already used by Pingora rustls); zero `unsafe` (`#![forbid(unsafe_code)]`);
   no `unwrap`/`expect` in production code.
 - **Multi-arch releases:** x86_64 Linux, 64-bit Raspberry Pi (`aarch64`), 32-bit
-  Raspberry Pi (`armv7`), and x86_64 Windows.
+  Raspberry Pi (`armv7`), Windows x86_64 — each in glibc (`gnu`) and musl
+  (Alpine Linux / static) variants for Linux.
 
 ## Quick start
 
@@ -52,14 +53,19 @@ curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh -o ins
 sudo bash install.sh
 ```
 
-The script detects the architecture (`x86_64` / `aarch64` / `armv7l`), downloads
-the matching latest release, installs `/usr/local/bin/rwaf`, creates
+The script detects the architecture (`x86_64` / `aarch64` / `armv7l`) **and the
+libc** — on Alpine Linux / musl systems it downloads the `*-linux-musl*`
+(static) asset instead of the glibc one — installs `/usr/local/bin/rwaf`, creates
 `/etc/rwaf/config.json` (from `config.example.json`) and `/var/lib/rwaf`, creates
 a system `rwaf` user, installs a systemd unit with
-`AmbientCapabilities=CAP_NET_BIND_SERVICE`, and starts the service.
+`AmbientCapabilities=CAP_NET_BIND_SERVICE`, and starts the service. On systems
+without systemd (e.g. Alpine/OpenRC) it prints a warning and continues with the
+local layout (no service); run the binary manually or provide your own init
+script.
 
 Options: `--version v0.1.0`, `--prefix DIR`, `--config-dir DIR`,
-`--data-dir DIR`, `--no-systemd` (local/user install without a service).
+`--data-dir DIR`, `--no-systemd` (local/user install without a service),
+`--update` (see Version and self-update).
 
 **Windows (x64):**
 
@@ -75,10 +81,26 @@ creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
 at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.1.0` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
+**Alpine Linux (musl):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh -o install.sh
+sudo bash install.sh            # auto-selects *-linux-musl* asset; no systemd -> local layout
+# or directly: wget https://github.com/beyhano/rwaf/releases/latest/download/rwaf-x86_64-unknown-linux-musl.tar.gz
+```
+
+Musl binaries are statically linked; they also run on glibc distros. The
+self-update action selects the musl asset on musl-based systems. Alpine has no
+systemd by default, so `install.sh` falls back to the local layout; run
+`/usr/local/bin/rwaf` as a service/container command yourself (or use `--no-systemd`
+explicitly).
+
 **Manual archive use:**
 
 ```bash
-tar -xzf rwaf-aarch64-unknown-linux-gnu.tar.gz
+# glibc: rwaf-x86_64-unknown-linux-gnu.tar.gz / rwaf-aarch64-unknown-linux-gnu.tar.gz / rwaf-armv7-unknown-linux-gnueabihf.tar.gz
+# musl/Alpine: rwaf-x86_64-unknown-linux-musl.tar.gz / rwaf-aarch64-unknown-linux-musl.tar.gz / rwaf-armv7-unknown-linux-musleabihf.tar.gz
+tar -xzf rwaf-aarch64-unknown-linux-musl.tar.gz
 cp config.example.json config.json
 sudo setcap cap_net_bind_service=+ep ./rwaf   # required for ports 80/443 on Linux
 ./rwaf
@@ -265,10 +287,13 @@ Firewall (Windows, elevated):
 - `.github/workflows/ci.yml`: format, clippy, tests, and admin JS syntax check on
   pushes to `main` and PRs.
 - `.github/workflows/release.yml`: builds release binaries with `cross` for
-  `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (Raspberry Pi 64-bit),
-  `armv7-unknown-linux-gnueabihf` (Raspberry Pi 32-bit), and native
-  `x86_64-pc-windows-msvc`; uploads artifacts on every push and publishes
-  archives as GitHub Release assets when a `v*` tag is pushed.
+  glibc Linux targets (`x86_64-unknown-linux-gnu`,
+  `aarch64-unknown-linux-gnu` — Raspberry Pi 64-bit,
+  `armv7-unknown-linux-gnueabihf` — Raspberry Pi 32-bit), musl/Alpine static
+  targets (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
+  `armv7-unknown-linux-musleabihf`), and native `x86_64-pc-windows-msvc`;
+  uploads artifacts on every push and publishes archives as GitHub Release assets
+  when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
 - Create a release: `git tag v0.1.0 && git push origin v0.1.0`.

@@ -214,8 +214,10 @@ dashboard statistics.
 - `.github/workflows/release.yml` — on pushes to `main`, `v*` tags, and manual dispatch:
   builds release binaries for `x86_64-unknown-linux-gnu`,
   `aarch64-unknown-linux-gnu` (64-bit Raspberry Pi), `armv7-unknown-linux-gnueabihf`
-  (32-bit Raspberry Pi), and `x86_64-pc-windows-msvc`. Linux targets use `cross`
-  (older glibc for Raspberry Pi OS compatibility). Archives contain the binary,
+  (32-bit Raspberry Pi), their musl/Alpine static counterparts
+  (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
+  `armv7-unknown-linux-musleabihf`), and `x86_64-pc-windows-msvc`. Linux targets use
+  `cross` (older glibc for Raspberry Pi OS compatibility). Archives contain the binary,
   `config.example.json`, and docs/scripts; artifacts upload on every run and `v*`
   tags publish them as GitHub Release assets.
 - `.github/workflows/cargo-update.yml` — weekly (Monday 04:00 UTC) and manual

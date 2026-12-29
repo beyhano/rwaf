@@ -54,10 +54,40 @@ if [ "$SYSTEMD" -eq 1 ] && [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+if [ "$SYSTEMD" -eq 1 ] && ! command -v systemctl >/dev/null 2>&1; then
+    echo "[install] systemd not found (e.g. Alpine/OpenRC); falling back to local layout without a service" >&2
+    SYSTEMD=0
+fi
+
+LIBC="gnu"
+if [ -f /etc/alpine-release ] \
+    || (ldd --version 2>&1 | grep -qi musl) \
+    || ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; then
+    LIBC="musl"
+fi
+
 case "$(uname -m)" in
-    x86_64|amd64) TRIPLE="x86_64-unknown-linux-gnu" ;;
-    aarch64|arm64) TRIPLE="aarch64-unknown-linux-gnu" ;;
-    armv7l|armv7*) TRIPLE="armv7-unknown-linux-gnueabihf" ;;
+    x86_64|amd64)
+        if [ "$LIBC" = "musl" ]; then
+            TRIPLE="x86_64-unknown-linux-musl"
+        else
+            TRIPLE="x86_64-unknown-linux-gnu"
+        fi
+        ;;
+    aarch64|arm64)
+        if [ "$LIBC" = "musl" ]; then
+            TRIPLE="aarch64-unknown-linux-musl"
+        else
+            TRIPLE="aarch64-unknown-linux-gnu"
+        fi
+        ;;
+    armv7l|armv7*)
+        if [ "$LIBC" = "musl" ]; then
+            TRIPLE="armv7-unknown-linux-musleabihf"
+        else
+            TRIPLE="armv7-unknown-linux-gnueabihf"
+        fi
+        ;;
     *)
         echo "error: unsupported architecture: $(uname -m)" >&2
         echo "       supported: x86_64, aarch64/arm64, armv7l" >&2
@@ -90,7 +120,7 @@ download() {
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-echo "[install] target: $TRIPLE, release: $VERSION"
+echo "[install] target: $TRIPLE (libc: $LIBC), release: $VERSION"
 echo "[install] downloading $ASSET_URL"
 download "$ASSET_URL" "$WORK_DIR/rwaf.tar.gz"
 tar -xzf "$WORK_DIR/rwaf.tar.gz" -C "$WORK_DIR"

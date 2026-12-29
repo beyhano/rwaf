@@ -20,8 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Linux binaries are built through cross so they link against an
-          # older glibc and run on Raspberry Pi OS / older distros as well.
+          # glibc Linux binaries (Raspberry Pi OS / Debian / Ubuntu) via cross
+          # so they link against an older glibc.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             use_cross: true
@@ -29,6 +29,16 @@ jobs:
             os: ubuntu-latest
             use_cross: true
           - target: armv7-unknown-linux-gnueabihf
+            os: ubuntu-latest
+            use_cross: true
+          # musl Linux (Alpine Linux, fully static binaries).
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            use_cross: true
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            use_cross: true
+          - target: armv7-unknown-linux-musleabihf
             os: ubuntu-latest
             use_cross: true
           - target: x86_64-pc-windows-msvc

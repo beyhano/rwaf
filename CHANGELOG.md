@@ -8,12 +8,14 @@ and the project uses [Semantic Versioning](https://semver.org/) on released tags
 
 ### Added
 
-- Linux installer (`install.sh`): architecture detection (x86_64, aarch64,
-  armv7l), release download, binary/config/data installation, `rwaf` system
-  user, systemd unit with `CAP_NET_BIND_SERVICE`, and `--version`, `--prefix`,
-  `--config-dir`, `--data-dir`, `--no-systemd`, `--update` options. Systemd
-  installs place the real binary under `$PREFIX/lib/rwaf/rwaf` (owned by `rwaf`
-  so admin self-update can replace it) with `$PREFIX/bin/rwaf` symlink.
+- Linux installer (`install.sh`): architecture + libc (`gnu`/`musl`) detection
+  (x86_64, aarch64, armv7l; Alpine/musl selects static musl assets), release
+  download, binary/config/data installation, `rwaf` system user, systemd unit
+  with `CAP_NET_BIND_SERVICE` (falls back to local layout when systemd is
+  absent, e.g. Alpine/OpenRC), and `--version`, `--prefix`, `--config-dir`,
+  `--data-dir`, `--no-systemd`, `--update` options. Systemd installs place the
+  real binary under `$PREFIX/lib/rwaf/rwaf` (owned by `rwaf` so admin
+  self-update can replace it) with `$PREFIX/bin/rwaf` symlink.
 - Windows installer (`install.ps1`): x64 release download, `Program Files` /
   `ProgramData` installation, `config.json` creation with absolute state path,
   data directory ACL restricted to SYSTEM/Administrators, `run-rwaf.cmd`
@@ -29,6 +31,11 @@ and the project uses [Semantic Versioning](https://semver.org/) on released tags
   reports `restart_required`; Dashboard has a Software update card. No automatic
   process restart. `ureq` (rustls-no-provider + ring provider), `tar`,
   `flate2`, and `zip` added via `cargo add`.
+- GitHub Actions `release.yml`: added musl/Alpine static targets
+  (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
+  `armv7-unknown-linux-musleabihf`) alongside the glibc and Windows builds.
+- Self-update asset selection is libc-aware (gnu vs musl on Linux); pure mapping
+  helper tested across all supported combinations.
 - GitHub Actions `cargo-update.yml`: weekly (and manual) `cargo update`, runs
   fmt/clippy/tests, opens a `chore/cargo-update` PR.
 - `README.md` (features, quick start, configuration, admin UI, certificates,

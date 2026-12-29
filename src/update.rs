@@ -68,54 +68,47 @@ pub struct AssetSpec {
     pub format: ArchiveFormat,
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub fn asset_for_current_platform() -> Result<AssetSpec, UpdateError> {
-    Ok(AssetSpec {
-        archive_name: "rwaf-x86_64-unknown-linux-gnu.tar.gz",
+fn linux_tar(archive_name: &'static str) -> AssetSpec {
+    AssetSpec {
+        archive_name,
         binary_name: "rwaf",
         format: ArchiveFormat::TarGz,
-    })
+    }
 }
 
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-pub fn asset_for_current_platform() -> Result<AssetSpec, UpdateError> {
-    Ok(AssetSpec {
-        archive_name: "rwaf-aarch64-unknown-linux-gnu.tar.gz",
-        binary_name: "rwaf",
-        format: ArchiveFormat::TarGz,
-    })
+/// Map an OS/architecture/libc combination to the matching release asset.
+/// `libc` is `"gnu"` or `"musl"` for Linux; ignored on Windows.
+pub fn asset_for_platform(os: &str, arch: &str, libc: &str) -> Result<AssetSpec, UpdateError> {
+    match (os, arch, libc) {
+        ("windows", "x86_64", _) => Ok(AssetSpec {
+            archive_name: "rwaf-x86_64-pc-windows-msvc.zip",
+            binary_name: "rwaf.exe",
+            format: ArchiveFormat::Zip,
+        }),
+        ("linux", "x86_64", "gnu") => Ok(linux_tar("rwaf-x86_64-unknown-linux-gnu.tar.gz")),
+        ("linux", "x86_64", "musl") => Ok(linux_tar("rwaf-x86_64-unknown-linux-musl.tar.gz")),
+        ("linux", "aarch64", "gnu") => Ok(linux_tar("rwaf-aarch64-unknown-linux-gnu.tar.gz")),
+        ("linux", "aarch64", "musl") => Ok(linux_tar("rwaf-aarch64-unknown-linux-musl.tar.gz")),
+        ("linux", "arm", "gnu") => Ok(linux_tar("rwaf-armv7-unknown-linux-gnueabihf.tar.gz")),
+        ("linux", "arm", "musl") => Ok(linux_tar("rwaf-armv7-unknown-linux-musleabihf.tar.gz")),
+        _ => Err(UpdateError::UnsupportedPlatform(format!(
+            "{os}-{arch}-{libc}"
+        ))),
+    }
 }
 
-#[cfg(all(target_os = "linux", target_arch = "arm"))]
-pub fn asset_for_current_platform() -> Result<AssetSpec, UpdateError> {
-    Ok(AssetSpec {
-        archive_name: "rwaf-armv7-unknown-linux-gnueabihf.tar.gz",
-        binary_name: "rwaf",
-        format: ArchiveFormat::TarGz,
-    })
+fn current_libc() -> &'static str {
+    if cfg!(target_env = "musl") {
+        "musl"
+    } else if cfg!(target_env = "gnu") {
+        "gnu"
+    } else {
+        "unknown"
+    }
 }
 
-#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 pub fn asset_for_current_platform() -> Result<AssetSpec, UpdateError> {
-    Ok(AssetSpec {
-        archive_name: "rwaf-x86_64-pc-windows-msvc.zip",
-        binary_name: "rwaf.exe",
-        format: ArchiveFormat::Zip,
-    })
-}
-
-#[cfg(not(any(
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(target_os = "linux", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "arm"),
-    all(target_os = "windows", target_arch = "x86_64"),
-)))]
-pub fn asset_for_current_platform() -> Result<AssetSpec, UpdateError> {
-    Err(UpdateError::UnsupportedPlatform(format!(
-        "{}-{}",
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    )))
+    asset_for_platform(std::env::consts::OS, std::env::consts::ARCH, current_libc())
 }
 
 #[allow(deprecated)]
@@ -561,38 +554,88 @@ mod tests {
     use zip::write::SimpleFileOptions;
 
     #[test]
+    fn asset_for_platform_maps_all_supported_targets() {
+        let cases = [
+            (
+                "linux",
+                "x86_64",
+                "gnu",
+                "rwaf-x86_64-unknown-linux-gnu.tar.gz",
+                ArchiveFormat::TarGz,
+            ),
+            (
+                "linux",
+                "x86_64",
+                "musl",
+                "rwaf-x86_64-unknown-linux-musl.tar.gz",
+                ArchiveFormat::TarGz,
+            ),
+            (
+                "linux",
+                "aarch64",
+                "gnu",
+                "rwaf-aarch64-unknown-linux-gnu.tar.gz",
+                ArchiveFormat::TarGz,
+            ),
+            (
+                "linux",
+                "aarch64",
+                "musl",
+                "rwaf-aarch64-unknown-linux-musl.tar.gz",
+                ArchiveFormat::TarGz,
+            ),
+            (
+                "linux",
+                "arm",
+                "gnu",
+                "rwaf-armv7-unknown-linux-gnueabihf.tar.gz",
+                ArchiveFormat::TarGz,
+            ),
+            (
+                "linux",
+                "arm",
+                "musl",
+                "rwaf-armv7-unknown-linux-musleabihf.tar.gz",
+                ArchiveFormat::TarGz,
+            ),
+        ];
+        for (os, arch, libc, expected, format) in cases {
+            let spec = asset_for_platform(os, arch, libc).expect("supported linux target");
+            assert_eq!(spec.archive_name, expected);
+            assert_eq!(spec.binary_name, "rwaf");
+            assert_eq!(spec.format, format);
+        }
+        let win = asset_for_platform("windows", "x86_64", "msvc").expect("windows supported");
+        assert_eq!(win.archive_name, "rwaf-x86_64-pc-windows-msvc.zip");
+        assert_eq!(win.binary_name, "rwaf.exe");
+        assert_eq!(win.format, ArchiveFormat::Zip);
+        assert!(matches!(
+            asset_for_platform("macos", "aarch64", "unknown"),
+            Err(UpdateError::UnsupportedPlatform(_))
+        ));
+    }
+
+    #[test]
     fn asset_for_current_platform_matches_expected() {
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        {
-            let spec = asset_for_current_platform().expect("linux x86_64 supported");
-            assert_eq!(spec.archive_name, "rwaf-x86_64-unknown-linux-gnu.tar.gz");
-            assert_eq!(spec.binary_name, "rwaf");
-            assert_eq!(spec.format, ArchiveFormat::TarGz);
-        }
-        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-        {
-            let spec = asset_for_current_platform().expect("linux aarch64 supported");
-            assert_eq!(spec.archive_name, "rwaf-aarch64-unknown-linux-gnu.tar.gz");
-            assert_eq!(spec.binary_name, "rwaf");
-            assert_eq!(spec.format, ArchiveFormat::TarGz);
-        }
-        #[cfg(all(target_os = "linux", target_arch = "arm"))]
-        {
-            let spec = asset_for_current_platform().expect("linux arm supported");
-            assert_eq!(
-                spec.archive_name,
-                "rwaf-armv7-unknown-linux-gnueabihf.tar.gz"
-            );
-            assert_eq!(spec.binary_name, "rwaf");
-            assert_eq!(spec.format, ArchiveFormat::TarGz);
-        }
-        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-        {
-            let spec = asset_for_current_platform().expect("windows x86_64 supported");
-            assert_eq!(spec.archive_name, "rwaf-x86_64-pc-windows-msvc.zip");
-            assert_eq!(spec.binary_name, "rwaf.exe");
-            assert_eq!(spec.format, ArchiveFormat::Zip);
-        }
+        let spec = asset_for_current_platform().expect("current platform supported");
+        let expected_libc = if cfg!(target_env = "musl") {
+            "musl"
+        } else {
+            "gnu"
+        };
+        let expected = asset_for_platform(
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            if cfg!(target_os = "windows") {
+                "msvc"
+            } else {
+                expected_libc
+            },
+        )
+        .expect("expected asset");
+        assert_eq!(spec.archive_name, expected.archive_name);
+        assert_eq!(spec.binary_name, expected.binary_name);
+        assert_eq!(spec.format, expected.format);
     }
 
     #[test]
