@@ -224,17 +224,19 @@ impl AppState {
             for domain in &cert.domains {
                 validate_domain(domain, &format!("certificate '{}'", cert.id))?;
             }
-            if cert.cert_pem.trim().is_empty() {
-                return Err(StateError::Invalid(format!(
-                    "certificate '{}' cert_pem must not be empty",
-                    cert.id
-                )));
-            }
-            if cert.key_pem.trim().is_empty() {
-                return Err(StateError::Invalid(format!(
-                    "certificate '{}' key_pem must not be empty",
-                    cert.id
-                )));
+            if cert.status == CertStatus::Active {
+                if cert.cert_pem.trim().is_empty() {
+                    return Err(StateError::Invalid(format!(
+                        "certificate '{}' cert_pem must not be empty",
+                        cert.id
+                    )));
+                }
+                if cert.key_pem.trim().is_empty() {
+                    return Err(StateError::Invalid(format!(
+                        "certificate '{}' key_pem must not be empty",
+                        cert.id
+                    )));
+                }
             }
         }
 
@@ -540,6 +542,23 @@ mod tests {
         state.certificates[0].id = " ".to_string();
         state.hosts[0].certificate_id = None;
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
+    }
+
+    #[test]
+    fn allows_pending_and_error_certificates_without_pem() {
+        for status in [CertStatus::Pending, CertStatus::Error] {
+            let mut state = valid_state();
+            state.certificates[0].status = status;
+            state.certificates[0].cert_pem = String::new();
+            state.certificates[0].key_pem = String::new();
+            state.certificates[0].not_after_unix = None;
+            assert!(state.validate().is_ok());
+        }
+
+        let mut active = valid_state();
+        active.certificates[0].cert_pem = String::new();
+        active.certificates[0].key_pem = String::new();
+        assert!(matches!(active.validate(), Err(StateError::Invalid(_))));
     }
 
     #[test]

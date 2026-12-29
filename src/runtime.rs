@@ -1,5 +1,6 @@
 use crate::certs::{CertStore, CertsError};
 use crate::challenges::AcmeChallenges;
+use crate::config::AcmeConfig;
 use crate::ratelimit::{DynamicGuard, GuardError, TrafficGuard};
 use crate::routes::RouteTable;
 use crate::state::{AppState, StateError, WafSettings};
@@ -97,12 +98,16 @@ pub struct Runtime {
     pub guard: Arc<DynamicGuard>,
     pub challenges: Arc<AcmeChallenges>,
     pub store: Arc<dyn StateStore>,
+    pub acme: Option<AcmeConfig>,
 }
 
 impl Runtime {
     /// Loads persisted state from `store` (or uses [`AppState::default`] when
     /// the store is empty), validates it, and builds all live components.
-    pub fn load(store: Box<dyn StateStore>) -> Result<Self, RuntimeError> {
+    pub fn load(
+        store: Box<dyn StateStore>,
+        acme: Option<AcmeConfig>,
+    ) -> Result<Self, RuntimeError> {
         let state = store.load()?.unwrap_or_default();
         state.validate()?;
 
@@ -120,6 +125,7 @@ impl Runtime {
             guard: Arc::new(DynamicGuard::new(guard)),
             challenges: Arc::new(AcmeChallenges::new()),
             store,
+            acme,
         })
     }
 
@@ -267,7 +273,7 @@ mod tests {
     }
 
     fn load_runtime(path: &PathBuf) -> Runtime {
-        Runtime::load(Box::new(JsonStore::new(path))).expect("load runtime")
+        Runtime::load(Box::new(JsonStore::new(path)), None).expect("load runtime")
     }
 
     #[test]

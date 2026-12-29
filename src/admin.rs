@@ -35,6 +35,8 @@ const MIN_PASSWORD_CHARS: usize = 8;
 
 type LoginLimiter = RateLimiter<String, DashMapStateStore<String>, DefaultClock>;
 
+type IssuanceSpawner = Arc<dyn Fn(Arc<Runtime>, String) + Send + Sync>;
+
 #[derive(Debug, Clone)]
 pub struct Session {
     pub username: String,
@@ -65,10 +67,15 @@ pub struct AdminState {
     sessions: Arc<SessionStore>,
     login_limiter: LoginLimiter,
     mutation_lock: tokio::sync::Mutex<()>,
+    issuance_spawner: IssuanceSpawner,
 }
 
 impl AdminState {
     pub fn new(runtime: Arc<Runtime>) -> Self {
+        Self::with_issuance_spawner(runtime, Arc::new(crate::acme::spawn_issuance))
+    }
+
+    fn with_issuance_spawner(runtime: Arc<Runtime>, issuance_spawner: IssuanceSpawner) -> Self {
         let attempts = NonZeroU32::new(LOGIN_ATTEMPTS_PER_MINUTE).unwrap_or(NonZeroU32::MIN);
         let quota = Quota::per_minute(attempts);
         Self {
@@ -76,6 +83,7 @@ impl AdminState {
             sessions: Arc::new(SessionStore::default()),
             login_limiter: RateLimiter::dashmap(quota),
             mutation_lock: tokio::sync::Mutex::new(()),
+            issuance_spawner,
         }
     }
 }
@@ -653,19 +661,41 @@ async fn delete_certificate(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// ACME issuance stub; Task 7 wires Let's Encrypt HTTP-01 issuance here.
 async fn request_acme_certificate(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
     payload: Result<Json<AcmeCertificateRequest>, JsonRejection>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Response, ApiError> {
     require_admin_mutation(&state, &headers)?;
     let AcmeCertificateRequest { domains } = parse_json(payload)?;
-    let _ = domains;
-    Err(ApiError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        "acme issuance is not available yet",
-    ))
+    if state.runtime.acme.is_none() {
+        return Err(ApiError::bad_request(
+            "acme is not configured (set acme.email in config.json)",
+        ));
+    }
+    let domains = crate::acme::normalize_and_validate_domains(&domains)
+        .map_err(|err| ApiError::bad_request(err.to_string()))?;
+
+    let record = {
+        let _guard = state.mutation_lock.lock().await;
+        let record = CertificateRecord {
+            id: random_id()?,
+            domains,
+            cert_pem: String::new(),
+            key_pem: String::new(),
+            source: CertSource::Acme,
+            not_after_unix: None,
+            status: CertStatus::Pending,
+            last_error: None,
+        };
+        let mut new_state = state.runtime.state.load().as_ref().clone();
+        new_state.certificates.push(record.clone());
+        state.runtime.apply(new_state).map_err(map_runtime_error)?;
+        record
+    };
+
+    (state.issuance_spawner)(Arc::clone(&state.runtime), record.id.clone());
+    Ok((StatusCode::ACCEPTED, Json(CertMeta::from(&record))).into_response())
 }
 
 async fn get_settings(
@@ -801,6 +831,7 @@ pub fn start(listen: SocketAddr, state: Arc<AdminState>) -> Result<AdminHandle, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::AcmeConfig;
     use crate::ratelimit::TrafficVerdict;
     use crate::state::AppState;
     use crate::store::{JsonStore, StateStore};
@@ -856,9 +887,29 @@ mod tests {
         fn new(label: &str) -> Self {
             let dir = TempDir::new(label);
             let path = dir.join("state.json");
-            let runtime =
-                Arc::new(Runtime::load(Box::new(JsonStore::new(&path))).expect("load runtime"));
+            let runtime = Arc::new(
+                Runtime::load(Box::new(JsonStore::new(&path)), None).expect("load runtime"),
+            );
             let state = Arc::new(AdminState::new(Arc::clone(&runtime)));
+            let app = router(state);
+            Self {
+                _dir: dir,
+                path,
+                app,
+                runtime,
+            }
+        }
+
+        fn with_acme(label: &str, acme: AcmeConfig, spawner: IssuanceSpawner) -> Self {
+            let dir = TempDir::new(label);
+            let path = dir.join("state.json");
+            let runtime = Arc::new(
+                Runtime::load(Box::new(JsonStore::new(&path)), Some(acme)).expect("load runtime"),
+            );
+            let state = Arc::new(AdminState::with_issuance_spawner(
+                Arc::clone(&runtime),
+                spawner,
+            ));
             let app = router(state);
             Self {
                 _dir: dir,
@@ -1269,7 +1320,8 @@ mod tests {
         let addr = listener.local_addr().expect("read local addr");
         let dir = TempDir::new("admin-bind");
         let runtime = Arc::new(
-            Runtime::load(Box::new(JsonStore::new(dir.join("state.json")))).expect("load runtime"),
+            Runtime::load(Box::new(JsonStore::new(dir.join("state.json"))), None)
+                .expect("load runtime"),
         );
         let state = Arc::new(AdminState::new(runtime));
         assert!(matches!(start(addr, state), Err(AdminError::Bind(_))));
@@ -2164,8 +2216,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn acme_stub_requires_auth_and_csrf() {
-        let app = TestApp::new("acme-stub");
+    async fn acme_request_requires_auth_csrf_and_config() {
+        let app = TestApp::new("acme-auth");
         let request_body = json!({ "domains": ["acme.test"] });
 
         let (status, _, _) = send(
@@ -2212,10 +2264,89 @@ mod tests {
             Some(&csrf),
         )
         .await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(body["error"], "acme issuance is not available yet");
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body["error"],
+            "acme is not configured (set acme.email in config.json)"
+        );
         assert!(app.runtime.state.load().certificates.is_empty());
         assert!(persisted_state(&app.path).certificates.is_empty());
+    }
+
+    #[tokio::test]
+    async fn acme_request_creates_pending_record_and_spawns_issuance() {
+        let spawned_ids: Arc<std::sync::Mutex<Vec<String>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = Arc::clone(&spawned_ids);
+        let spawner: IssuanceSpawner = Arc::new(move |_runtime, certificate_id| {
+            recorder
+                .lock()
+                .expect("lock spawned ids")
+                .push(certificate_id);
+        });
+        let acme = AcmeConfig {
+            email: "admin@example.com".to_string(),
+            directory_url: Some("http://127.0.0.1:1/directory".to_string()),
+        };
+        let app = TestApp::with_acme("acme-pending", acme, spawner);
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/acme",
+            Some(json!({ "domains": ["*.acme.test"] })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(app.runtime.state.load().certificates.is_empty());
+        assert!(spawned_ids.lock().expect("lock spawned ids").is_empty());
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/acme",
+            Some(json!({ "domains": ["  ACME.Test. "] })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let id = body["id"]
+            .as_str()
+            .expect("pending certificate id")
+            .to_string();
+        assert_eq!(body["domains"], json!(["acme.test"]));
+        assert_eq!(body["source"], "acme");
+        assert_eq!(body["status"], "pending");
+        assert!(body["not_after_unix"].is_null());
+        assert!(body["last_error"].is_null());
+        assert!(body.get("cert_pem").is_none());
+        assert!(body.get("key_pem").is_none());
+
+        let snapshot = app.runtime.state.load();
+        assert_eq!(snapshot.certificates.len(), 1);
+        let record = &snapshot.certificates[0];
+        assert_eq!(record.id, id);
+        assert_eq!(record.domains, vec!["acme.test".to_string()]);
+        assert_eq!(record.source, CertSource::Acme);
+        assert_eq!(record.status, CertStatus::Pending);
+        assert!(record.cert_pem.is_empty());
+        assert!(record.key_pem.is_empty());
+        assert!(record.not_after_unix.is_none());
+        assert!(record.last_error.is_none());
+        drop(snapshot);
+
+        let stored = persisted_state(&app.path);
+        assert_eq!(stored.certificates.len(), 1);
+        assert_eq!(stored.certificates[0].id, id);
+        assert_eq!(stored.certificates[0].status, CertStatus::Pending);
+        assert_eq!(
+            spawned_ids.lock().expect("lock spawned ids").as_slice(),
+            &[id]
+        );
     }
 
     #[tokio::test]
