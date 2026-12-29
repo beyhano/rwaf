@@ -1,5 +1,6 @@
-use crate::config::{Config, RuleConfig, RuleKind as ConfigRuleKind};
+use crate::config::{RuleConfig, RuleKind as ConfigRuleKind};
 use crate::normalize;
+use crate::state::WafSettings;
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use arc_swap::ArcSwap;
 use pingora::http::RequestHeader;
@@ -208,13 +209,13 @@ impl WafEngine {
         Self::new(threshold, builtin_rules())
     }
 
-    pub fn from_config(config: &Config) -> Result<Self, WafError> {
-        let rules = if config.rules.is_empty() {
+    pub fn from_settings(settings: &WafSettings) -> Result<Self, WafError> {
+        let rules = if settings.rules.is_empty() {
             builtin_rules()
         } else {
-            config.rules.iter().map(RuleSpec::from).collect()
+            settings.rules.iter().map(RuleSpec::from).collect()
         };
-        Self::new(config.threshold, rules)
+        Self::new(settings.threshold, rules)
     }
 
     /// Lock-free rule swap: builds the new set first, then atomically stores it.
@@ -328,7 +329,7 @@ pub fn builtin_rules() -> Vec<RuleSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{RateLimitConfig, WebConfig};
+    use crate::state::RateLimitSettings;
     use pingora::http::RequestHeader;
 
     fn engine(threshold: u32, rules: Vec<RuleSpec>) -> WafEngine {
@@ -339,14 +340,9 @@ mod tests {
         RequestHeader::build("GET", path, None).unwrap()
     }
 
-    fn config(threshold: u32, rules: Vec<RuleConfig>) -> Config {
-        Config {
-            http_listen: Some("127.0.0.1:8080".parse().unwrap()),
-            https: None,
-            web: WebConfig {
-                listen: "127.0.0.1:9001".parse().unwrap(),
-            },
-            rate_limit: RateLimitConfig {
+    fn settings(threshold: u32, rules: Vec<RuleConfig>) -> WafSettings {
+        WafSettings {
+            rate_limit: RateLimitSettings {
                 requests_per_second: 10,
                 burst_size: None,
             },
@@ -454,8 +450,8 @@ mod tests {
     }
 
     #[test]
-    fn from_config_maps_custom_rules_and_blocks() {
-        let cfg = config(
+    fn from_settings_maps_custom_rules_and_blocks() {
+        let cfg = settings(
             5,
             vec![RuleConfig {
                 id: "custom-secret".to_string(),
@@ -465,7 +461,7 @@ mod tests {
                 score: 9,
             }],
         );
-        let waf = WafEngine::from_config(&cfg).unwrap();
+        let waf = WafEngine::from_settings(&cfg).unwrap();
         let mut req = get_request(b"/api");
         req.insert_header("X-Probe", "top-secret").unwrap();
         let verdict = waf.inspect(&req);
@@ -476,9 +472,9 @@ mod tests {
     }
 
     #[test]
-    fn from_config_uses_builtin_rules_when_none_configured() {
-        let cfg = config(5, Vec::new());
-        let waf = WafEngine::from_config(&cfg).unwrap();
+    fn from_settings_uses_builtin_rules_when_none_configured() {
+        let cfg = settings(5, Vec::new());
+        let waf = WafEngine::from_settings(&cfg).unwrap();
         let mut req = get_request(b"/");
         req.insert_header("User-Agent", "sqlmap/1.7.2").unwrap();
         let verdict = waf.inspect(&req);
@@ -487,8 +483,8 @@ mod tests {
     }
 
     #[test]
-    fn from_config_rejects_invalid_regex() {
-        let cfg = config(
+    fn from_settings_rejects_invalid_regex() {
+        let cfg = settings(
             5,
             vec![RuleConfig {
                 id: "bad-regex".to_string(),
@@ -499,7 +495,7 @@ mod tests {
             }],
         );
         assert!(matches!(
-            WafEngine::from_config(&cfg),
+            WafEngine::from_settings(&cfg),
             Err(WafError::Regex(_))
         ));
     }

@@ -1,16 +1,16 @@
 #![forbid(unsafe_code)]
 
-use pingora::listeners::tls::TlsSettings;
 use pingora::prelude::*;
-use rwaf::config::{Config, HttpsConfig};
+use rwaf::config::Config;
 use rwaf::proxy::RwafProxy;
 use rwaf::ratelimit::TrafficGuard;
+use rwaf::store::open_store;
 use rwaf::waf::WafEngine;
 use rwaf::web;
 use std::collections::HashSet;
 use std::error::Error;
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
@@ -40,61 +40,66 @@ fn load_config() -> Result<Config, Box<dyn Error>> {
     })
 }
 
-fn preflight_tls_file(label: &str, path: &Path) -> Result<(), Box<dyn Error>> {
-    std::fs::File::open(path).map(|_| ()).map_err(|err| {
-        tracing::error!(
-            tls_file = label,
-            path = %path.display(),
-            error = %err,
-            "tls file preflight failed"
-        );
-        Box::<dyn Error>::from(format!(
-            "tls {label} file {} is not readable: {err}",
-            path.display()
-        ))
-    })
-}
-
-fn preflight_tls(https: &HttpsConfig) -> Result<(), Box<dyn Error>> {
-    preflight_tls_file("cert", &https.cert_path)?;
-    preflight_tls_file("key", &https.key_path)?;
-    Ok(())
-}
-
-fn tls_path_str<'a>(label: &str, path: &'a Path) -> Result<&'a str, Box<dyn Error>> {
-    path.to_str().ok_or_else(|| {
-        tracing::error!(
-            tls_file = label,
-            path = %path.display(),
-            "tls path is not valid UTF-8"
-        );
-        Box::<dyn Error>::from(format!(
-            "tls {label} path {} is not valid UTF-8",
-            path.display()
-        ))
-    })
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
     init_tracing()?;
     let config = load_config()?;
 
-    let engine = Arc::new(WafEngine::from_config(&config).map_err(|err| {
+    if let Some(https) = &config.https {
+        tracing::error!(
+            listen_addr = %https.listen,
+            "https listener requires dynamic certificate resolver (not wired yet)"
+        );
+        return Err("https listener requires dynamic certificate resolver (not wired yet)".into());
+    }
+
+    let store = open_store(&config.storage).map_err(|err| {
+        tracing::error!(
+            storage_path = %config.storage.path.display(),
+            error = %err,
+            "failed to open state store"
+        );
+        format!(
+            "failed to open state store at {}: {err}",
+            config.storage.path.display()
+        )
+    })?;
+    let state = store.load().map_err(|err| {
+        tracing::error!(
+            storage_path = %config.storage.path.display(),
+            error = %err,
+            "failed to load state"
+        );
+        format!(
+            "failed to load state from {}: {err}",
+            config.storage.path.display()
+        )
+    })?;
+    let state = state.unwrap_or_default();
+    state.validate().map_err(|err| {
+        tracing::error!(error = %err, "state validation failed");
+        format!("state validation failed: {err}")
+    })?;
+
+    let engine = Arc::new(WafEngine::from_settings(&state.settings).map_err(|err| {
         tracing::error!(error = %err, "waf init failed");
         format!("waf init failed: {err}")
     })?);
-    let blacklist: HashSet<IpAddr> = config.blacklist_ips.iter().copied().collect();
-    let burst = config
+    let blacklist: HashSet<IpAddr> = state.settings.blacklist_ips.iter().copied().collect();
+    let burst = state
+        .settings
         .rate_limit
         .burst_size
-        .unwrap_or(config.rate_limit.requests_per_second);
+        .unwrap_or(state.settings.rate_limit.requests_per_second);
     let guard = Arc::new(
-        TrafficGuard::new(blacklist, config.rate_limit.requests_per_second, burst).map_err(
-            |err| {
-                tracing::error!(error = %err, "rate limiter init failed");
-                format!("rate limiter init failed: {err}")
-            },
-        )?,
+        TrafficGuard::new(
+            blacklist,
+            state.settings.rate_limit.requests_per_second,
+            burst,
+        )
+        .map_err(|err| {
+            tracing::error!(error = %err, "rate limiter init failed");
+            format!("rate limiter init failed: {err}")
+        })?,
     );
     let proxy = RwafProxy::new(&config, engine, guard);
 
@@ -120,23 +125,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut listener_count = 0usize;
     if let Some(http_listen) = config.http_listen {
         service.add_tcp(&http_listen.to_string());
-        listener_count += 1;
-    }
-    if let Some(https) = &config.https {
-        preflight_tls(https)?;
-        let listen_addr = https.listen.to_string();
-        let cert = tls_path_str("cert", &https.cert_path)?;
-        let key = tls_path_str("key", &https.key_path)?;
-        let mut tls_settings = TlsSettings::intermediate(cert, key).map_err(|err| {
-            tracing::error!(
-                listen_addr = %listen_addr,
-                error = %err,
-                "failed to configure tls listener"
-            );
-            format!("failed to configure tls listener on {listen_addr}: {err}")
-        })?;
-        tls_settings.enable_h2();
-        service.add_tls_with_settings(&listen_addr, None, tls_settings);
         listener_count += 1;
     }
     if listener_count == 0 {

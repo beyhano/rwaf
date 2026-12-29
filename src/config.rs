@@ -1,7 +1,7 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -12,21 +12,16 @@ pub struct Config {
     #[serde(default)]
     pub https: Option<HttpsConfig>,
     pub web: WebConfig,
-    pub rate_limit: RateLimitConfig,
+    pub admin: AdminConfig,
+    pub storage: StorageConfig,
     #[serde(default)]
-    pub blacklist_ips: Vec<IpAddr>,
-    #[serde(default = "default_threshold")]
-    pub threshold: u32,
-    #[serde(default)]
-    pub rules: Vec<RuleConfig>,
+    pub acme: Option<AcmeConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpsConfig {
     pub listen: SocketAddr,
-    pub cert_path: PathBuf,
-    pub key_path: PathBuf,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,14 +32,33 @@ pub struct WebConfig {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RateLimitConfig {
-    pub requests_per_second: u32,
-    #[serde(default)]
-    pub burst_size: Option<u32>,
+pub struct AdminConfig {
+    pub listen: SocketAddr,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct StorageConfig {
+    pub backend: StorageBackend,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StorageBackend {
+    Json,
+    Redb,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcmeConfig {
+    pub email: String,
+    #[serde(default)]
+    pub directory_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RuleConfig {
     pub id: String,
     pub category: String,
@@ -53,15 +67,11 @@ pub struct RuleConfig {
     pub score: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RuleKind {
     Literal,
     Regex,
-}
-
-fn default_threshold() -> u32 {
-    5
 }
 
 impl Config {
@@ -83,61 +93,23 @@ impl Config {
                 "web.listen must be a loopback address".to_string(),
             ));
         }
-        if let Some(https) = &self.https
-            && (https.cert_path.as_os_str().is_empty() || https.key_path.as_os_str().is_empty())
-        {
+        if self.storage.path.as_os_str().is_empty() {
             return Err(ConfigError::Invalid(
-                "https.cert_path and https.key_path are required".to_string(),
+                "storage.path must not be empty".to_string(),
             ));
         }
-        if self.rate_limit.requests_per_second == 0 {
-            return Err(ConfigError::Invalid(
-                "rate_limit.requests_per_second must be greater than 0".to_string(),
-            ));
-        }
-        if let Some(burst) = self.rate_limit.burst_size
-            && burst == 0
-        {
-            return Err(ConfigError::Invalid(
-                "rate_limit.burst_size must be greater than 0 when set".to_string(),
-            ));
-        }
-        if self.threshold == 0 {
-            return Err(ConfigError::Invalid(
-                "threshold must be greater than 0".to_string(),
-            ));
-        }
-        for rule in &self.rules {
-            if rule.id.trim().is_empty() {
+        if let Some(acme) = &self.acme {
+            if acme.email.trim().is_empty() {
                 return Err(ConfigError::Invalid(
-                    "rule id must not be empty".to_string(),
+                    "acme.email must not be empty when acme is configured".to_string(),
                 ));
             }
-            if rule.category.trim().is_empty() {
-                return Err(ConfigError::Invalid(format!(
-                    "rule '{}' category must not be empty",
-                    rule.id
-                )));
-            }
-            if rule.pattern.trim().is_empty() {
-                return Err(ConfigError::Invalid(format!(
-                    "rule '{}' pattern must not be empty",
-                    rule.id
-                )));
-            }
-            if rule.score == 0 {
-                return Err(ConfigError::Invalid(format!(
-                    "rule '{}' score must be greater than 0",
-                    rule.id
-                )));
-            }
-        }
-        for (i, rule) in self.rules.iter().enumerate() {
-            if self.rules[..i].iter().any(|other| other.id == rule.id) {
-                return Err(ConfigError::Invalid(format!(
-                    "duplicate rule id '{}'",
-                    rule.id
-                )));
+            if let Some(directory_url) = &acme.directory_url
+                && directory_url.trim().is_empty()
+            {
+                return Err(ConfigError::Invalid(
+                    "acme.directory_url must not be empty when set".to_string(),
+                ));
             }
         }
         Ok(())
@@ -180,12 +152,12 @@ mod tests {
             "http_listen": "0.0.0.0:8080",
             "https": null,
             "web": { "listen": "127.0.0.1:9001" },
-            "rate_limit": { "requests_per_second": 50, "burst_size": 100 },
-            "blacklist_ips": ["10.0.0.1"],
-            "threshold": 5,
-            "rules": [
-                { "id": "r1", "category": "sqli", "kind": "regex", "pattern": "union select", "score": 5 }
-            ]
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "acme": {
+                "email": "admin@example.com",
+                "directory_url": "https://acme-v02.api.letsencrypt.org/directory"
+            }
         }"#
     }
 
@@ -195,46 +167,40 @@ mod tests {
         assert!(cfg.validate().is_ok());
         assert_eq!(cfg.http_listen.map(|addr| addr.port()), Some(8080));
         assert_eq!(cfg.web.listen.port(), 9001);
+        assert_eq!(cfg.admin.listen.port(), 9090);
         assert!(cfg.https.is_none());
-        assert_eq!(cfg.threshold, 5);
+        assert_eq!(cfg.storage.backend, StorageBackend::Json);
+        assert_eq!(cfg.storage.path, PathBuf::from("data/state.json"));
+        let acme = cfg.acme.expect("acme configured");
+        assert_eq!(acme.email, "admin@example.com");
         assert_eq!(
-            cfg.blacklist_ips,
-            vec!["10.0.0.1".parse::<IpAddr>().unwrap()]
+            acme.directory_url.as_deref(),
+            Some("https://acme-v02.api.letsencrypt.org/directory")
         );
-        assert_eq!(cfg.rules.len(), 1);
-        assert_eq!(cfg.rules[0].kind, RuleKind::Regex);
     }
 
     #[test]
-    fn applies_default_threshold_when_omitted() {
+    fn applies_optional_defaults() {
         let raw = r#"{
-            "http_listen": "0.0.0.0:8080",
+            "https": { "listen": "0.0.0.0:8443" },
             "web": { "listen": "127.0.0.1:9001" },
-            "rate_limit": { "requests_per_second": 50 }
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "redb", "path": "data/state.redb" }
         }"#;
         let cfg: Config = serde_json::from_str(raw).unwrap();
-        assert_eq!(cfg.threshold, 5);
-        assert_eq!(cfg.rate_limit.burst_size, None);
-        assert!(cfg.blacklist_ips.is_empty());
+        assert!(cfg.http_listen.is_none());
+        assert!(cfg.https.is_some());
+        assert!(cfg.acme.is_none());
+        assert_eq!(cfg.storage.backend, StorageBackend::Redb);
         assert!(cfg.validate().is_ok());
-    }
-
-    #[test]
-    fn rejects_zero_rate() {
-        let raw = r#"{
-            "http_listen": "0.0.0.0:8080",
-            "web": { "listen": "127.0.0.1:9001" },
-            "rate_limit": { "requests_per_second": 0 }
-        }"#;
-        let cfg: Config = serde_json::from_str(raw).unwrap();
-        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
     }
 
     #[test]
     fn rejects_no_public_listener() {
         let raw = r#"{
             "web": { "listen": "127.0.0.1:9001" },
-            "rate_limit": { "requests_per_second": 10 }
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" }
         }"#;
         let cfg: Config = serde_json::from_str(raw).unwrap();
         assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
@@ -245,62 +211,97 @@ mod tests {
         let raw = r#"{
             "http_listen": "0.0.0.0:8080",
             "web": { "listen": "0.0.0.0:9001" },
-            "rate_limit": { "requests_per_second": 10 }
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" }
         }"#;
         let cfg: Config = serde_json::from_str(raw).unwrap();
         assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
     }
 
     #[test]
-    fn accepts_https_only_listener() {
-        let raw = r#"{
-            "https": {
-                "listen": "0.0.0.0:8443",
-                "cert_path": "/tmp/cert.pem",
-                "key_path": "/tmp/key.pem"
-            },
-            "web": { "listen": "127.0.0.1:9001" },
-            "rate_limit": { "requests_per_second": 10 }
-        }"#;
-        let cfg: Config = serde_json::from_str(raw).unwrap();
-        assert!(cfg.validate().is_ok());
-        assert!(cfg.http_listen.is_none());
-        assert!(cfg.https.is_some());
-    }
-
-    #[test]
-    fn rejects_empty_https_paths() {
-        for (cert, key) in [("", "/tmp/key.pem"), ("/tmp/cert.pem", "")] {
-            let raw = format!(
-                r#"{{
-                    "http_listen": "0.0.0.0:8080",
-                    "web": {{ "listen": "127.0.0.1:9001" }},
-                    "rate_limit": {{ "requests_per_second": 10 }},
-                    "https": {{
-                        "listen": "0.0.0.0:8443",
-                        "cert_path": "{cert}",
-                        "key_path": "{key}"
-                    }}
-                }}"#
-            );
-            let cfg: Config = serde_json::from_str(&raw).unwrap();
-            assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
-        }
-    }
-
-    #[test]
-    fn rejects_duplicate_rule_ids() {
+    fn rejects_empty_storage_path() {
         let raw = r#"{
             "http_listen": "0.0.0.0:8080",
             "web": { "listen": "127.0.0.1:9001" },
-            "rate_limit": { "requests_per_second": 10 },
-            "rules": [
-                { "id": "dup", "category": "xss", "kind": "literal", "pattern": "<script", "score": 5 },
-                { "id": "dup", "category": "xss", "kind": "literal", "pattern": "onerror=", "score": 5 }
-            ]
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "" }
         }"#;
         let cfg: Config = serde_json::from_str(raw).unwrap();
         assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_empty_acme_email() {
+        let raw = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "acme": { "email": "   " }
+        }"#;
+        let cfg: Config = serde_json::from_str(raw).unwrap();
+        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_empty_acme_directory_url() {
+        let raw = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "acme": { "email": "admin@example.com", "directory_url": " " }
+        }"#;
+        let cfg: Config = serde_json::from_str(raw).unwrap();
+        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_unknown_config_field() {
+        let top_level = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "threshold": 10
+        }"#;
+        assert!(serde_json::from_str::<Config>(top_level).is_err());
+
+        let nested_storage = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json", "extra": true }
+        }"#;
+        assert!(serde_json::from_str::<Config>(nested_storage).is_err());
+
+        let nested_web = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001", "extra": true },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" }
+        }"#;
+        assert!(serde_json::from_str::<Config>(nested_web).is_err());
+
+        let nested_acme = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "acme": { "email": "admin@example.com", "extra": true }
+        }"#;
+        assert!(serde_json::from_str::<Config>(nested_acme).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_storage_backend() {
+        let raw = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "sqlite", "path": "data/state.db" }
+        }"#;
+        assert!(serde_json::from_str::<Config>(raw).is_err());
     }
 
     #[test]
@@ -310,85 +311,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_config_field() {
-        let top_level = r#"{
-            "http_listen": "0.0.0.0:8080",
-            "web": { "listen": "127.0.0.1:9001" },
-            "rate_limit": { "requests_per_second": 10 },
-            "threshhold": 10
-        }"#;
-        assert!(serde_json::from_str::<Config>(top_level).is_err());
-
-        let nested_web = r#"{
-            "http_listen": "0.0.0.0:8080",
-            "web": { "listen": "127.0.0.1:9001", "extra": true },
-            "rate_limit": { "requests_per_second": 10 }
-        }"#;
-        assert!(serde_json::from_str::<Config>(nested_web).is_err());
-
-        let nested_https = r#"{
-            "http_listen": "0.0.0.0:8080",
-            "web": { "listen": "127.0.0.1:9001" },
-            "rate_limit": { "requests_per_second": 10 },
-            "https": {
-                "listen": "0.0.0.0:8443",
-                "cert_path": "/tmp/cert.pem",
-                "key_path": "/tmp/key.pem",
-                "extra": true
-            }
-        }"#;
-        assert!(serde_json::from_str::<Config>(nested_https).is_err());
-    }
-
-    #[test]
-    fn rejects_zero_burst_size() {
-        let raw = r#"{
-            "http_listen": "0.0.0.0:8080",
-            "web": { "listen": "127.0.0.1:9001" },
-            "rate_limit": { "requests_per_second": 10, "burst_size": 0 }
-        }"#;
-        let cfg: Config = serde_json::from_str(raw).unwrap();
-        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
-    }
-
-    #[test]
-    fn rejects_zero_threshold() {
-        let raw = r#"{
-            "http_listen": "0.0.0.0:8080",
-            "web": { "listen": "127.0.0.1:9001" },
-            "rate_limit": { "requests_per_second": 10 },
-            "threshold": 0
-        }"#;
-        let cfg: Config = serde_json::from_str(raw).unwrap();
-        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
-    }
-
-    fn config_with_rule(rule: &str) -> Result<Config, serde_json::Error> {
-        let raw = format!(
-            r#"{{
-                "http_listen": "0.0.0.0:8080",
-                "web": {{ "listen": "127.0.0.1:9001" }},
-                "rate_limit": {{ "requests_per_second": 10 }},
-                "rules": [{rule}]
-            }}"#
-        );
-        serde_json::from_str(&raw)
-    }
-
-    #[test]
-    fn rejects_empty_rule_fields() {
-        let cases = [
-            r#"{ "id": "  ", "category": "xss", "kind": "literal", "pattern": "a", "score": 1 }"#,
-            r#"{ "id": "r1", "category": "  ", "kind": "literal", "pattern": "a", "score": 1 }"#,
-            r#"{ "id": "r1", "category": "xss", "kind": "literal", "pattern": " ", "score": 1 }"#,
-            r#"{ "id": "r1", "category": "xss", "kind": "literal", "pattern": "a", "score": 0 }"#,
-        ];
-        for rule in cases {
-            let cfg = config_with_rule(rule).unwrap();
-            assert!(
-                matches!(cfg.validate(), Err(ConfigError::Invalid(_))),
-                "rule should fail validation: {rule}"
-            );
-        }
+    fn config_example_is_valid() {
+        let cfg: Config = serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        assert!(cfg.validate().is_ok());
     }
 }

@@ -205,7 +205,7 @@ impl ProxyHttp for RwafProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Config, RateLimitConfig, WebConfig};
+    use crate::config::{AdminConfig, Config, StorageBackend, StorageConfig, WebConfig};
     use pingora::proxy::ProxyHttp;
     use std::collections::HashSet;
 
@@ -216,19 +216,20 @@ mod tests {
             web: WebConfig {
                 listen: "127.0.0.1:9001".parse().unwrap(),
             },
-            rate_limit: RateLimitConfig {
-                requests_per_second: 100,
-                burst_size: Some(200),
+            admin: AdminConfig {
+                listen: "127.0.0.1:9090".parse().unwrap(),
             },
-            blacklist_ips: Vec::new(),
-            threshold: 5,
-            rules: Vec::new(),
+            storage: StorageConfig {
+                backend: StorageBackend::Json,
+                path: "data/state.json".into(),
+            },
+            acme: None,
         }
     }
 
     fn test_proxy() -> RwafProxy {
         let config = test_config();
-        let waf = std::sync::Arc::new(WafEngine::builtin(config.threshold).unwrap());
+        let waf = std::sync::Arc::new(WafEngine::builtin(5).unwrap());
         let guard = std::sync::Arc::new(TrafficGuard::new(HashSet::new(), 100, 200).unwrap());
         RwafProxy::new(&config, waf, guard)
     }

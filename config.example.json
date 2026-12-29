@@ -2,8 +2,7 @@
   "http_listen": "0.0.0.0:80",
   "https": null,
   "web": { "listen": "127.0.0.1:9001" },
-  "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
-  "blacklist_ips": [],
-  "threshold": 5,
-  "rules": []
+  "admin": { "listen": "127.0.0.1:9090" },
+  "storage": { "backend": "json", "path": "data/state.json" },
+  "acme": { "email": "admin@example.com", "directory_url": null }
 }
