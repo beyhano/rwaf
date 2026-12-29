@@ -6,10 +6,11 @@ Original rule source: `pure_rust_waf_reverse_proxy_yz_kurallar.md` (kept alongsi
 ## Role
 
 You are a Senior Rust Systems Engineer working on a high-performance, memory-safe,
-security-focused application: a **Pure Rust WAF + web server in one application**
-built on Cloudflare Pingora. In this project the edge proxy/WAF and the web
-application run in the same binary/process; no nginx, caddy, or external reverse
-proxy is used. All work must obey the hard constraints below without exception.
+security-focused application: a **Pure Rust WAF + managed edge proxy + web server
+in one application** built on Cloudflare Pingora. In this project the edge
+proxy/WAF, the embedded web application, the admin server, and the ACME renewal
+worker run in the same binary/process; no nginx, caddy, or external reverse proxy
+is used. All work must obey the hard constraints below without exception.
 
 ## Persistent memory (memo MCP) — mandatory
 
@@ -42,11 +43,16 @@ proxy is used. All work must obey the hard constraints below without exception.
    crypto/matching libraries. TLS must use `rustls` (Pingora's `rustls` feature);
    rule matching uses pure-Rust `regex` and `aho-corasick`. Approved dependency set:
    - `pingora` (features `lb`, `proxy`, `rustls`)
-   - `async-trait`, `axum`, `tokio` (feature `full`)
+   - `async-trait`, `axum`, `tokio` (feature `full`), `bytes`
    - `governor`, `dashmap`
    - `aho-corasick`, `regex`, `percent-encoding`
    - `tracing`, `tracing-subscriber` (features `json`, `env-filter`)
    - `serde` (feature `derive`), `serde_json`, `arc-swap`
+   - `argon2`, `getrandom` (admin password hashing and session/CSRF tokens)
+   - `redb` (pure-Rust embedded storage backend), `x509-parser`, `rustls-pemfile`
+   - `rustls` (features `ring`, `logging`, `std`, `tls12`), `rcgen`
+   - `instant-acme` (features `hyper-rustls`, `ring`; pure-Rust ACME client)
+   - Dev-only: `tower` (feature `util`) for Axum router tests
    - Note: transitive pure-Rust `openssl-probe` (from `rustls-native-certs`) is
      allowed — it does not link OpenSSL. Banned remain `openssl-sys`/libpcre/
      BoringSSL/C-based libraries. Never hand-edit Cargo.toml to remove it.
@@ -74,71 +80,124 @@ proxy is used. All work must obey the hard constraints below without exception.
 
 Single process, single binary:
 
-1. **Pingora edge listeners** — `http_listen` (plain HTTP) and/or `https`
-   (`rustls` TLS termination with cert/key; HTTP/2 enabled) on configurable
-   addresses. Ports 80/443 are privileged: require `CAP_NET_BIND_SERVICE`
-   (systemd `AmbientCapabilities`), `setcap`, root, or a front load balancer.
+1. **Pingora edge listeners** — `http_listen` (plain HTTP) and/or `https.listen`
+   (rustls TLS termination with HTTP/2 enabled) on configurable addresses. HTTPS
+   uses `DynamicCertResolver` (SNI lookup over `ArcSwap<CertStore>`); handshakes
+   fail closed for SNI names with no active matching certificate. There are no
+   static cert/key paths in config. Ports 80/443 are privileged: require
+   `CAP_NET_BIND_SERVICE` (systemd `AmbientCapabilities`), `setcap`, root, or a
+   front load balancer.
 2. **WAF / protection pipeline** — every incoming request is processed in order:
-   - TLS termination (rustls + Pingora).
-   - Client IP blocklist and GCRA rate limiting (`dashmap` + `governor`, no
-     `Mutex<HashMap>`); blocklist → `403 Forbidden`; rate limit → `429 Too Many
-     Requests` (before upstream).
+   - TLS termination (rustls + Pingora dynamic SNI resolver).
+   - ACME HTTP-01 challenge path `/.well-known/acme-challenge/<token>` is
+     intercepted before blacklist/rate-limit/WAF and answered directly from the
+     shared `AcmeChallenges` map (unknown tokens return `404`).
+   - Client IP blocklist and GCRA rate limiting via `DynamicGuard` (`dashmap` +
+     `governor`, no `Mutex<HashMap>`); blocklist → `403 Forbidden`; rate limit →
+     `429 Too Many Requests` (before upstream).
    - Anti-bypass normalization: repeated percent-decoding of URL path, query and
      header values (max 3 rounds), query `+` → space; borrowed fast path when no
      decoding applies.
+   - Host routing: `Host` header lookup in `RouteTable` (port stripped, exact
+     case-insensitive match) selects the upstream host and per-host WAF toggle.
    - Rule engine: `aho-corasick` O(n) prefilter for signatures/forbidden
      user-agents/simple payloads; linear-time `regex` (`RegexSet`) deep analysis
      for SQLi/RCE/XSS/LFI; per-rule anomaly scoring; block when score ≥ threshold.
-   - Allow or block: allowed requests go to the embedded web server; blocked
-     requests return `403` and a structured JSON log containing `request_id`,
-     `client_ip`, `reason`, `risk_score`, `matched_rules`, and `X-Request-Id`.
-   - Rule set is held behind `ArcSwap` for lock-free reads; `WafEngine::reload`
-     exists (no runtime trigger wired yet).
+     WAF settings are reloaded live via `WafEngine::apply_settings`.
+   - Allow or block: matched host routes are forwarded to the configured upstream
+     (HTTP or HTTPS with SNI = upstream host); unmatched hosts fall back to the
+     embedded web server. Blocked requests return `403` and a structured JSON log
+     containing `request_id`, `client_ip`, `reason`, `risk_score`,
+     `matched_rules`, and `X-Request-Id`.
 3. **Embedded Axum web server** — served by `src/web.rs` inside the same process,
-   bound to a loopback address only (`web.listen`, e.g. `127.0.0.1:9001`).
-   Pingora forwards allowed requests to this loopback upstream over plain HTTP.
-4. **Startup order** — initialize JSON tracing → load config (`RWAF_CONFIG` env
-   or `./config.json`) → preflight TLS cert/key files → validate/build WAF and
-   rate limiter → start embedded web server (clean bind error) → start Pingora
-   server (HTTP/HTTPS listeners) → `run_forever`. Startup failures return/log
-   structured errors, not panics.
+   bound to a loopback address only (`web.listen`, e.g. `127.0.0.1:9001`). It is
+   the default upstream for requests with no matching proxy host.
+4. **Separate admin Axum listener** — served by `src/admin.rs` on `admin.listen`
+   with single-admin login (Argon2 password hash, no default password; first-run
+   setup via `/api/setup`), in-memory session cookie (`HttpOnly`, `SameSite=Strict`),
+   CSRF header on mutations, login rate limiting, JSON API for hosts/certificates/
+   settings, and the embedded SPA assets from `admin-ui/`. Plain HTTP on a loopback
+   address is the recommended deployment; remote exposure needs TLS/SSH tunnel or a
+   front proxy.
+5. **Persistent state and live apply** — `AppState` (admin account, proxy hosts,
+   certificates with private keys, WAF/rate-limit settings, ACME account
+   credentials) is persisted through `StateStore` selected by `storage.backend`
+   (`json` or `redb`), written atomically with `0600` permissions. `Runtime::apply`
+   validates and compiles all derived components before persisting, then atomically
+   swaps the state snapshot, `RouteTable`, `CertStore`, `WafEngine` and
+   `DynamicGuard` (`ArcSwap`/live reload) without restart.
+6. **ACME HTTP-01 issuance and renewal** — `src/acme.rs` creates/restores the ACME
+   account, runs HTTP-01 orders using the shared challenge map, stores pending/
+   active/error certificate records, and drives a background renewal loop (initial
+   delay 60s, then every 12h; renews active ACME certs within 30 days). `main`
+   spawns the renewal loop on a dedicated Tokio runtime kept alive for the process.
+7. **Startup order** — initialize JSON tracing → load config (`RWAF_CONFIG` env or
+   `./config.json`) → open state store → `Runtime::load` (state defaults/validate,
+   build routes/certs/WAF/guard) → build proxy → start embedded web server → start
+   admin server → spawn ACME renewal runtime/task → start Pingora server
+   (HTTP/HTTPS listeners) → `run_forever`. Startup failures return/log structured
+   errors, not panics.
 
 ### Configuration schema (`config.json` / `config.example.json`)
 
+Bootstrap-only schema (`serde(deny_unknown_fields)`):
+
 - `http_listen`: optional `SocketAddr` for the plain HTTP edge listener (e.g.
   `0.0.0.0:80` in production, `127.0.0.1:18080` locally).
-- `https`: optional `{ listen, cert_path, key_path }` for the TLS edge listener
-  (e.g. `0.0.0.0:443` in production).
-- `web`: `{ listen }` — loopback address for the embedded Axum server.
-- `rate_limit`: `{ requests_per_second, burst_size? }`.
-- `blacklist_ips`: list of exact IP addresses.
-- `threshold`: anomaly-score threshold (default `5`).
-- `rules`: optional custom rules (`id`, `category`, `kind` = `literal`/`regex`,
-  `pattern`, `score`); empty `rules` uses the builtin starter rule set.
-- Config parsing uses `serde(deny_unknown_fields)`; at least one public listener
-  is required and `web.listen` must be loopback.
+- `https`: optional `{ listen }` for the TLS edge listener (e.g. `0.0.0.0:443` in
+  production). Certificates come from the dynamic resolver (uploaded or ACME).
+- `web`: `{ listen }` — loopback address for the embedded Axum default server.
+- `admin`: `{ listen }` — address for the separate admin Axum listener (plain HTTP
+  on loopback recommended).
+- `storage`: `{ backend: "json" | "redb", path }` — persisted `AppState` location;
+  files are created with `0600` permissions and `data/` is gitignored.
+- `acme`: optional `{ email, directory_url? }`; `email` is required when present,
+  `directory_url` defaults to Let's Encrypt production. Enables automatic HTTP-01
+  issuance/renewal; requires `http_listen` reachable on port 80 for validation.
+- Validation: at least one of `http_listen`/`https` is required, `web.listen` must
+  be loopback, `storage.path` non-empty, ACME email/directory URL non-empty when set.
+- **WAF/rate-limit settings are no longer in config.** Threshold, rules, rate
+  limit and blacklist IPs live in persisted `AppState.settings` and are edited via
+  the admin UI/API; defaults apply on first run (`100 rps`, burst `200`, threshold
+  `5`, empty blacklist/rules → builtin rules).
+- **Admin first-run setup:** there is no default admin account or password; the
+  first visit to the admin UI creates the single admin account (Argon2 hash stored
+  in state).
+- Certificate private keys and ACME account credentials are stored in the state
+  file (`0600`), never returned by the API or logged.
 - **Config example sync rule:** `config.example.json` is tracked in git and is the
   canonical template for every config setting. Whenever a setting/key is added to
   the config schema or local `config.json`, the same setting must also be added to
   `config.example.json` in the same change (keep the example valid and passing
-  `Config::load`). Local `config.json` stays untracked/gitignored.
+  `Config::load`). Local `config.json` and runtime `data/` stay untracked/gitignored.
 
-Known non-goals for v1: request body inspection, GeoIP, automatic reload trigger,
-periodic rate-limiter map eviction, rule tuning for all field contexts.
+Known non-goals for v1: request body inspection, GeoIP, periodic rate-limiter map
+eviction, rule tuning for all field contexts, wildcard domains, DNS-01 (deferred),
+TCP/UDP streams, access lists, redirect/404-only hosts, user roles, audit log,
+dashboard statistics.
 
 ## Module map
 
 | File | Responsibility |
 | --- | --- |
 | `src/lib.rs` | Crate root, `#![forbid(unsafe_code)]`, module declarations |
-| `src/main.rs` | `#![forbid(unsafe_code)]`, tracing JSON init, config load, TLS preflight, embedded web server start, Pingora server + HTTP/HTTPS listeners |
-| `src/config.rs` | JSON config (`serde`, `deny_unknown_fields`), validation, `ConfigError` |
+| `src/main.rs` | `#![forbid(unsafe_code)]`, tracing JSON init, config load, store/runtime init, web + admin server start, ACME renewal runtime spawn, Pingora server + HTTP/HTTPS dynamic SNI listeners |
+| `src/config.rs` | Bootstrap JSON config (`serde`, `deny_unknown_fields`), validation, `ConfigError` |
+| `src/state.rs` | Persisted `AppState` model (admin, hosts, certificates, WAF settings, ACME account), defaults, validation |
+| `src/store.rs` | `StateStore` trait, JSON and redb backends, atomic writes, `0600` permissions, `open_store` |
+| `src/certs.rs` | PEM parsing, expiry parsing, `CertStore`, `DynamicCertResolver` (`rustls::server::ResolvesServerCert`) |
+| `src/challenges.rs` | In-memory ACME HTTP-01 challenge token map |
+| `src/routes.rs` | `RouteTable` derived from proxy hosts, `Host` header lookup |
+| `src/runtime.rs` | `Runtime` snapshot and live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard) |
+| `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, embedded SPA assets |
+| `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
 | `src/normalize.rs` | Percent-decoding, query `+` decoding, repeated-decode anti-bypass, borrowed fast path |
-| `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, `ArcSwap` rule set, builtin rules |
-| `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist |
-| `src/proxy.rs` | Pingora `ProxyHttp` impl: `request_filter` pipeline, short-circuit 403/429, forwarding to embedded web, `X-Request-Id`, structured JSON logs |
-| `src/web.rs` | Embedded Axum router + loopback server lifecycle (bind errors surfaced cleanly) |
-| `config.example.json` | Example runtime configuration |
+| `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
+| `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist, `DynamicGuard` live swap |
+| `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, per-host WAF toggle, upstream selection, short-circuit 403/429, `X-Request-Id`, structured JSON logs |
+| `src/web.rs` | Embedded Axum default router + loopback server lifecycle (bind errors surfaced cleanly) |
+| `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`), compiled in via `include_str!` |
+| `config.example.json` | Example bootstrap configuration |
 
 ## Engineering and verification rules
 

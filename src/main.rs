@@ -1,18 +1,15 @@
 #![forbid(unsafe_code)]
 
-use arc_swap::ArcSwap;
+use pingora::listeners::tls::TlsSettings;
 use pingora::prelude::*;
-use rwaf::challenges::AcmeChallenges;
+use rwaf::admin::{self, AdminState};
+use rwaf::certs::DynamicCertResolver;
 use rwaf::config::Config;
 use rwaf::proxy::RwafProxy;
-use rwaf::ratelimit::{DynamicGuard, TrafficGuard};
-use rwaf::routes::RouteTable;
+use rwaf::runtime::Runtime;
 use rwaf::store::open_store;
-use rwaf::waf::WafEngine;
 use rwaf::web;
-use std::collections::HashSet;
 use std::error::Error;
-use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
@@ -47,14 +44,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     init_tracing()?;
     let config = load_config()?;
 
-    if let Some(https) = &config.https {
-        tracing::error!(
-            listen_addr = %https.listen,
-            "https listener requires dynamic certificate resolver (not wired yet)"
-        );
-        return Err("https listener requires dynamic certificate resolver (not wired yet)".into());
-    }
-
     let store = open_store(&config.storage).map_err(|err| {
         tracing::error!(
             storage_path = %config.storage.path.display(),
@@ -66,47 +55,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             config.storage.path.display()
         )
     })?;
-    let state = store.load().map_err(|err| {
-        tracing::error!(
-            storage_path = %config.storage.path.display(),
-            error = %err,
-            "failed to load state"
-        );
-        format!(
-            "failed to load state from {}: {err}",
-            config.storage.path.display()
-        )
-    })?;
-    let state = state.unwrap_or_default();
-    state.validate().map_err(|err| {
-        tracing::error!(error = %err, "state validation failed");
-        format!("state validation failed: {err}")
-    })?;
-
-    let engine = Arc::new(WafEngine::from_settings(&state.settings).map_err(|err| {
-        tracing::error!(error = %err, "waf init failed");
-        format!("waf init failed: {err}")
+    let runtime = Arc::new(Runtime::load(store, config.acme.clone()).map_err(|err| {
+        tracing::error!(error = %err, "runtime init failed");
+        format!("runtime init failed: {err}")
     })?);
-    let blacklist: HashSet<IpAddr> = state.settings.blacklist_ips.iter().copied().collect();
-    let burst = state
-        .settings
-        .rate_limit
-        .burst_size
-        .unwrap_or(state.settings.rate_limit.requests_per_second);
-    let guard = Arc::new(DynamicGuard::new(
-        TrafficGuard::new(
-            blacklist,
-            state.settings.rate_limit.requests_per_second,
-            burst,
-        )
-        .map_err(|err| {
-            tracing::error!(error = %err, "rate limiter init failed");
-            format!("rate limiter init failed: {err}")
-        })?,
-    ));
-    let routes = Arc::new(ArcSwap::from_pointee(RouteTable::from_state(&state)));
-    let challenges = Arc::new(AcmeChallenges::new());
-    let proxy = RwafProxy::new(engine, guard, routes, challenges, config.web.listen);
+
+    let proxy = RwafProxy::new(
+        Arc::clone(&runtime.waf),
+        Arc::clone(&runtime.guard),
+        Arc::clone(&runtime.routes),
+        Arc::clone(&runtime.challenges),
+        config.web.listen,
+    );
 
     let _web_handle = web::start(config.web.listen).map_err(|err| {
         tracing::error!(
@@ -120,6 +80,28 @@ fn main() -> Result<(), Box<dyn Error>> {
         )
     })?;
 
+    let admin_state = Arc::new(AdminState::new(Arc::clone(&runtime)));
+    let _admin_handle = admin::start(config.admin.listen, admin_state).map_err(|err| {
+        tracing::error!(
+            admin_listen = %config.admin.listen,
+            error = %err,
+            "admin server failed to start"
+        );
+        format!(
+            "admin server failed to start on {}: {err}",
+            config.admin.listen
+        )
+    })?;
+
+    let background_runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| {
+            tracing::error!(error = %err, "background runtime init failed");
+            format!("background runtime init failed: {err}")
+        })?;
+    let _acme_handle = background_runtime.spawn(rwaf::acme::renewal_loop(Arc::clone(&runtime)));
+
     let mut server = Server::new(Some(Opt::parse_args())).map_err(|err| {
         tracing::error!(error = %err, "pingora server init failed");
         format!("pingora server init failed: {err}")
@@ -130,6 +112,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut listener_count = 0usize;
     if let Some(http_listen) = config.http_listen {
         service.add_tcp(&http_listen.to_string());
+        listener_count += 1;
+    }
+    if let Some(https) = &config.https {
+        let mut tls_settings = TlsSettings::intermediate("", "").map_err(|err| {
+            tracing::error!(
+                listen_addr = %https.listen,
+                error = %err,
+                "https tls settings init failed"
+            );
+            format!("https tls settings init failed: {err}")
+        })?;
+        tls_settings.set_cert_resolver(Arc::new(DynamicCertResolver::new(Arc::clone(
+            &runtime.certs,
+        ))));
+        tls_settings.enable_h2();
+        service.add_tls_with_settings(&https.listen.to_string(), None, tls_settings);
         listener_count += 1;
     }
     if listener_count == 0 {
