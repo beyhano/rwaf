@@ -101,9 +101,13 @@ if [ ! -f "$WORK_DIR/rwaf" ]; then
 fi
 
 install -d -m 0755 "$PREFIX/bin"
-install -m 0755 "$WORK_DIR/rwaf" "$PREFIX/bin/.rwaf.new"
-mv -f "$PREFIX/bin/.rwaf.new" "$PREFIX/bin/rwaf"
-echo "[install] binary installed: $PREFIX/bin/rwaf (release: $VERSION)"
+REAL_BIN_DIR="$PREFIX/lib/rwaf"
+REAL_BIN="$REAL_BIN_DIR/rwaf"
+install -d -m 0755 "$REAL_BIN_DIR"
+install -m 0755 "$WORK_DIR/rwaf" "$REAL_BIN_DIR/.rwaf.new"
+mv -f "$REAL_BIN_DIR/.rwaf.new" "$REAL_BIN"
+ln -sfn "../lib/rwaf/rwaf" "$PREFIX/bin/rwaf"
+echo "[install] binary installed: $PREFIX/bin/rwaf -> $REAL_BIN (release: $VERSION)"
 
 install -d -m 0755 "$CONFIG_DIR"
 CONFIG_FILE="$CONFIG_DIR/config.json"
@@ -141,6 +145,10 @@ if [ "$SYSTEMD" -eq 1 ]; then
             echo "error: rwaf systemd service not found at $UNIT_FILE; run install without --update first" >&2
             exit 1
         fi
+        if id -u rwaf >/dev/null 2>&1; then
+            chown -R rwaf:rwaf "$REAL_BIN_DIR"
+            chmod 0755 "$REAL_BIN_DIR" "$REAL_BIN"
+        fi
         systemctl restart rwaf
         echo "[install] updated binary and restarted rwaf service"
         echo "[install] config/state preserved: $CONFIG_FILE | $DATA_DIR"
@@ -156,6 +164,8 @@ if [ "$SYSTEMD" -eq 1 ]; then
 
     chown -R rwaf:rwaf "$DATA_DIR"
     chmod 0700 "$DATA_DIR"
+    chown -R rwaf:rwaf "$REAL_BIN_DIR"
+    chmod 0755 "$REAL_BIN_DIR" "$REAL_BIN"
     if getent group rwaf >/dev/null 2>&1; then
         chown root:rwaf "$CONFIG_FILE"
         chmod 0640 "$CONFIG_FILE"
@@ -208,7 +218,7 @@ else
         echo "[install] run from the data directory so relative state paths resolve:"
         echo "    cd \"$DATA_DIR\" && RWAF_CONFIG=\"$CONFIG_FILE\" \"$PREFIX/bin/rwaf\""
         echo "[install] for ports 80/443 either run as root or grant CAP_NET_BIND_SERVICE:"
-        echo "    sudo setcap cap_net_bind_service=+ep \"$PREFIX/bin/rwaf\""
+        echo "    sudo setcap cap_net_bind_service=+ep \"$REAL_BIN\""
         echo "[install] admin UI: http://127.0.0.1:9090 (first visit: create admin account)"
     fi
 fi

@@ -11,12 +11,26 @@ and the project uses [Semantic Versioning](https://semver.org/) on released tags
 - Linux installer (`install.sh`): architecture detection (x86_64, aarch64,
   armv7l), release download, binary/config/data installation, `rwaf` system
   user, systemd unit with `CAP_NET_BIND_SERVICE`, and `--version`, `--prefix`,
-  `--config-dir`, `--data-dir`, `--no-systemd` options.
+  `--config-dir`, `--data-dir`, `--no-systemd`, `--update` options. Systemd
+  installs place the real binary under `$PREFIX/lib/rwaf/rwaf` (owned by `rwaf`
+  so admin self-update can replace it) with `$PREFIX/bin/rwaf` symlink.
 - Windows installer (`install.ps1`): x64 release download, `Program Files` /
   `ProgramData` installation, `config.json` creation with absolute state path,
   data directory ACL restricted to SYSTEM/Administrators, `run-rwaf.cmd`
   launcher, and `rwaf` boot Scheduled Task (`-Version`, `-InstallDir`,
-  `-DataDir`, `-NoTask` options).
+  `-DataDir`, `-NoTask`, `-Update` options). `-Update` stops the task, replaces
+  the binary, keeps config/state and restarts the task.
+- Version visibility: `rwaf --version` / `-V` / `version` prints the version;
+  `/api/status` includes `version`; admin masthead shows `rwaf v<version>`.
+- Admin self-update action: `GET /api/update/status` checks the latest GitHub
+  release against the running version; `POST /api/update` (auth + CSRF)
+  downloads the platform archive, extracts only the binary with size caps,
+  atomically replaces it (Unix temp+rename, Windows move-aside+replace), and
+  reports `restart_required`; Dashboard has a Software update card. No automatic
+  process restart. `ureq` (rustls-no-provider + ring provider), `tar`,
+  `flate2`, and `zip` added via `cargo add`.
+- GitHub Actions `cargo-update.yml`: weekly (and manual) `cargo update`, runs
+  fmt/clippy/tests, opens a `chore/cargo-update` PR.
 - `README.md` (features, quick start, configuration, admin UI, certificates,
   security, installers, CI/release, troubleshooting, architecture docs).
 - `CHANGELOG.md`.

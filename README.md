@@ -27,6 +27,11 @@ all run in the same process, and the admin frontend is embedded into the binary.
 - **Multiple listeners:** `http_listen` (plain HTTP) and/or `https.listen` (TLS)
   configured together; matched hosts are forwarded, unmatched hosts fall back to
   the embedded web server.
+- **Version & self-update:** `rwaf --version` / `-V`; admin UI shows the running
+  version and a Software update card that checks GitHub releases and can replace
+  the binary (restart required); installers support `--update` / `-Update`.
+- **Automated dependency updates:** scheduled GitHub Actions workflow runs
+  `cargo update`, verifies, and opens a PR.
 - **Persistent state:** JSON or redb backend (`storage.backend`), atomic writes,
   `0600` permissions on Unix; includes admin account, proxy hosts, certificates
   (private keys), WAF settings, and ACME account.
@@ -162,6 +167,30 @@ sync with any config schema change (see `AGENTS.md`).
   delete-in-use protection.
 - DNS-01 (wildcard certificates) is not implemented yet.
 
+## Version and self-update
+
+- `rwaf --version` (also `-V` and `version`) prints `rwaf <version>` from the
+  package version; the admin masthead shows `rwaf v<version>` and the dashboard
+  displays the current version.
+- Dashboard **Software update** card: **Check for updates** calls
+  `GET /api/update/status` (GitHub latest release; current vs latest version,
+  platform asset); **Update** calls `POST /api/update` (auth + CSRF), downloads the
+  matching archive (`tar.gz` for Linux, `zip` for Windows), extracts only the
+  binary with size caps, and atomically replaces it (Unix temp file + rename;
+  Windows move-aside + replace). The process does **not** restart itself:
+  restart the service/task to apply (`sudo systemctl restart rwaf` or
+  `Restart-ScheduledTask rwaf`). The UI shows the restart instruction.
+- `RWAF_UPDATE_API_URL` overrides the latest-release API URL (for a local mirror
+  or testing); default is the GitHub releases API.
+- Installed layouts: systemd installs put the real binary at
+  `/usr/local/lib/rwaf/rwaf` owned by the `rwaf` user (so self-update can replace
+  it) with `/usr/local/bin/rwaf` as a symlink; Windows runs under SYSTEM so it
+  can update `%ProgramFiles%\rwaf\rwaf.exe`.
+- CLI installers can also update: `sudo install.sh --update` (or
+  `sudo ./install.sh --update --version vX.Y.Z`) and
+  `.\install.ps1 -Update` — config and state are preserved and the
+  service/task is restarted.
+
 ## Security notes
 
 - The admin listener is separate from the edge; it is not reachable through the
@@ -185,9 +214,10 @@ sync with any config schema change (see `AGENTS.md`).
 ### Linux — `install.sh`
 
 ```bash
-sudo ./install.sh                  # latest release, systemd service
-sudo ./install.sh --version v0.1.0 # pin a release
-sudo ./install.sh --no-systemd     # no user/systemd unit (custom dirs allowed)
+sudo ./install.sh                     # latest release, systemd service
+sudo ./install.sh --version v0.1.0    # pin a release
+sudo ./install.sh --update            # update binary, keep config/state, restart service
+sudo ./install.sh --no-systemd        # no user/systemd unit (custom dirs allowed)
 ./install.sh --help
 ```
 
@@ -206,6 +236,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
 .\install.ps1 -Version v0.1.0
+.\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
 
@@ -238,6 +269,8 @@ Firewall (Windows, elevated):
   `armv7-unknown-linux-gnueabihf` (Raspberry Pi 32-bit), and native
   `x86_64-pc-windows-msvc`; uploads artifacts on every push and publishes
   archives as GitHub Release assets when a `v*` tag is pushed.
+- `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
+  fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
 - Create a release: `git tag v0.1.0 && git push origin v0.1.0`.
 
 ## Troubleshooting

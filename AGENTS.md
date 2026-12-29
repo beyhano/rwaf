@@ -52,6 +52,9 @@ is used. All work must obey the hard constraints below without exception.
    - `redb` (pure-Rust embedded storage backend), `x509-parser`, `rustls-pemfile`
    - `rustls` (features `ring`, `logging`, `std`, `tls12`), `rcgen`
    - `instant-acme` (features `hyper-rustls`, `ring`; pure-Rust ACME client)
+   - `ureq` (`rustls-no-provider`, `rustls-webpki-roots`, `gzip`; ring provider
+     installed at runtime), `tar`, `flate2` (`zlib-ng`), `zip`
+     (`deflate-flate2`) for the admin self-update downloader/extractor
    - Dev-only: `tower` (feature `util`) for Axum router tests
    - Note: transitive pure-Rust `openssl-probe` (from `rustls-native-certs`) is
      allowed — it does not link OpenSSL. Banned remain `openssl-sys`/libpcre/
@@ -191,6 +194,7 @@ dashboard statistics.
 | `src/runtime.rs` | `Runtime` snapshot and live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard) |
 | `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, embedded SPA assets |
 | `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
+| `src/update.rs` | Version constant usage, GitHub release check, platform asset mapping, archive binary extraction, atomic binary replacement (self-update) |
 | `src/normalize.rs` | Percent-decoding, query `+` decoding, repeated-decode anti-bypass, borrowed fast path |
 | `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
 | `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist, `DynamicGuard` live swap |
@@ -214,6 +218,9 @@ dashboard statistics.
   (older glibc for Raspberry Pi OS compatibility). Archives contain the binary,
   `config.example.json`, and docs/scripts; artifacts upload on every run and `v*`
   tags publish them as GitHub Release assets.
+- `.github/workflows/cargo-update.yml` — weekly (Monday 04:00 UTC) and manual
+  `cargo update` on `ubuntu-latest`; verifies fmt/clippy/tests and opens a
+  `chore/cargo-update` PR (Cargo.lock only).
 - Adding a new deploy target: add it to the release matrix; keep ARM Linux
   compatibility (do not switch ARM builds to bleeding-edge native distro glibc
   without checking Raspberry Pi OS).
