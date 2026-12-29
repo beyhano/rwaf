@@ -99,6 +99,11 @@ Single process, single binary:
   `pattern`, `score`); empty `rules` uses the builtin starter rule set.
 - Config parsing uses `serde(deny_unknown_fields)`; at least one public listener
   is required and `web.listen` must be loopback.
+- **Config example sync rule:** `config.example.json` is tracked in git and is the
+  canonical template for every config setting. Whenever a setting/key is added to
+  the config schema or local `config.json`, the same setting must also be added to
+  `config.example.json` in the same change (keep the example valid and passing
+  `Config::load`). Local `config.json` stays untracked/gitignored.
 
 Known non-goals for v1: request body inspection, GeoIP, automatic reload trigger,
 periodic rate-limiter map eviction, rule tuning for all field contexts.
