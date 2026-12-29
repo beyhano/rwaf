@@ -19,6 +19,7 @@ param(
     [string]$InstallDir = "$env:ProgramFiles\rwaf",
     [string]$DataDir = "$env:ProgramData\rwaf",
     [switch]$NoTask,
+    [switch]$Update,
     [switch]$Help
 )
 
@@ -26,12 +27,13 @@ $ErrorActionPreference = "Stop"
 
 if ($Help) {
     Write-Host @"
-Install rwaf on Windows (x86_64).
+Install or update rwaf on Windows (x86_64).
 
 Options:
-  -Version <tag|latest>   Release version to install (default: latest)
+  -Version <tag|latest>   Release version to install/update to (default: latest)
   -InstallDir <dir>       Binary/docs directory (default: %ProgramFiles%\rwaf)
   -DataDir <dir>          Config/state directory (default: %ProgramData%\rwaf)
+  -Update                 Update an existing installation, keeping config/state
   -NoTask                 Do not register/start a Scheduled Task
   -Help                   Show this help
 "@
@@ -60,6 +62,11 @@ if ($Version -eq "latest") {
     $url = "https://github.com/beyhano/rwaf/releases/download/$Version/$asset"
 }
 
+$configPath = Join-Path $DataDir "config.json"
+if ($Update -and -not (Test-Path $configPath)) {
+    throw "No existing config at $configPath; run install without -Update first."
+}
+
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rwaf-install-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 
@@ -78,9 +85,31 @@ try {
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 
-    Copy-Item $exe (Join-Path $InstallDir "rwaf.exe") -Force
-    Copy-Item $example (Join-Path $InstallDir "config.example.json") -Force
-    Write-Host "[install] binary installed: $InstallDir\rwaf.exe"
+    $destExe = Join-Path $InstallDir "rwaf.exe"
+    if ($Update) {
+        $existingTask = Get-ScheduledTask -TaskName "rwaf" -ErrorAction SilentlyContinue
+        if ($existingTask) {
+            Stop-ScheduledTask -TaskName "rwaf" -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 500
+        }
+        $copied = $false
+        for ($i = 0; $i -lt 20; $i++) {
+            try {
+                Copy-Item $exe $destExe -Force -ErrorAction Stop
+                $copied = $true
+                break
+            } catch {
+                Start-Sleep -Milliseconds 250
+            }
+        }
+        if (-not $copied) { throw "Could not replace $destExe (is another rwaf.exe still running?)" }
+        Copy-Item $example (Join-Path $InstallDir "config.example.json") -Force
+        Write-Host "[install] binary updated: $destExe (release: $Version)"
+    } else {
+        Copy-Item $exe $destExe -Force
+        Copy-Item $example (Join-Path $InstallDir "config.example.json") -Force
+        Write-Host "[install] binary installed: $destExe (release: $Version)"
+    }
 
     foreach ($name in @("README.md", "CHANGELOG.md", "AGENTS.md", "install.ps1")) {
         $src = Join-Path $tmp $name

@@ -1,0 +1,49 @@
+name: Update Cargo Dependencies
+
+on:
+  schedule:
+    # Every Monday at 04:00 UTC
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cargo-update:
+    name: cargo update + pull request
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Update dependencies (Cargo.lock)
+        run: cargo update
+
+      - name: Verify updated dependency set
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+      - name: Create pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "chore: update cargo dependencies"
+          title: "chore: update cargo dependencies"
+          body: |
+            Weekly automated `cargo update` (Cargo.lock only) verified with
+            `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`,
+            and `cargo test --locked`.
+          branch: chore/cargo-update
+          delete-branch: true
+          add-paths: Cargo.lock
