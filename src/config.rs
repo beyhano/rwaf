@@ -5,6 +5,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub listen: SocketAddr,
     pub upstream: UpstreamConfig,
@@ -20,6 +21,7 @@ pub struct Config {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpstreamConfig {
     pub address: SocketAddr,
     #[serde(default)]
@@ -29,6 +31,7 @@ pub struct UpstreamConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RateLimitConfig {
     pub requests_per_second: u32,
     #[serde(default)]
@@ -36,12 +39,14 @@ pub struct RateLimitConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TlsConfig {
     pub cert_path: PathBuf,
     pub key_path: PathBuf,
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuleConfig {
     pub id: String,
     pub category: String,
@@ -75,33 +80,41 @@ impl Config {
                 "rate_limit.requests_per_second must be greater than 0".to_string(),
             ));
         }
-        if let Some(burst) = self.rate_limit.burst_size {
-            if burst == 0 {
-                return Err(ConfigError::Invalid(
-                    "rate_limit.burst_size must be greater than 0 when set".to_string(),
-                ));
-            }
+        if let Some(burst) = self.rate_limit.burst_size
+            && burst == 0
+        {
+            return Err(ConfigError::Invalid(
+                "rate_limit.burst_size must be greater than 0 when set".to_string(),
+            ));
         }
         if self.threshold == 0 {
             return Err(ConfigError::Invalid(
                 "threshold must be greater than 0".to_string(),
             ));
         }
-        if self.upstream.tls && self.upstream.sni.is_empty() {
+        if self.upstream.tls && self.upstream.sni.trim().is_empty() {
             return Err(ConfigError::Invalid(
                 "upstream.sni is required when upstream.tls is true".to_string(),
             ));
         }
-        if let Some(tls) = &self.tls {
-            if tls.cert_path.as_os_str().is_empty() || tls.key_path.as_os_str().is_empty() {
-                return Err(ConfigError::Invalid(
-                    "tls.cert_path and tls.key_path are required".to_string(),
-                ));
-            }
+        if let Some(tls) = &self.tls
+            && (tls.cert_path.as_os_str().is_empty() || tls.key_path.as_os_str().is_empty())
+        {
+            return Err(ConfigError::Invalid(
+                "tls.cert_path and tls.key_path are required".to_string(),
+            ));
         }
         for rule in &self.rules {
             if rule.id.trim().is_empty() {
-                return Err(ConfigError::Invalid("rule id must not be empty".to_string()));
+                return Err(ConfigError::Invalid(
+                    "rule id must not be empty".to_string(),
+                ));
+            }
+            if rule.category.trim().is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "rule '{}' category must not be empty",
+                    rule.id
+                )));
             }
             if rule.pattern.trim().is_empty() {
                 return Err(ConfigError::Invalid(format!(
@@ -178,7 +191,10 @@ mod tests {
         assert!(cfg.validate().is_ok());
         assert_eq!(cfg.listen.port(), 8080);
         assert_eq!(cfg.threshold, 5);
-        assert_eq!(cfg.blacklist_ips, vec!["10.0.0.1".parse::<IpAddr>().unwrap()]);
+        assert_eq!(
+            cfg.blacklist_ips,
+            vec!["10.0.0.1".parse::<IpAddr>().unwrap()]
+        );
         assert_eq!(cfg.rules.len(), 1);
         assert_eq!(cfg.rules[0].kind, RuleKind::Regex);
     }
@@ -238,5 +254,102 @@ mod tests {
     fn missing_file_returns_io_error() {
         let err = Config::load(Path::new("/nonexistent/rwaf-config.json")).unwrap_err();
         assert!(matches!(err, ConfigError::Io(_)));
+    }
+
+    #[test]
+    fn rejects_unknown_config_field() {
+        let top_level = r#"{
+            "listen": "0.0.0.0:8080",
+            "upstream": { "address": "127.0.0.1:9000" },
+            "rate_limit": { "requests_per_second": 10 },
+            "threshhold": 10
+        }"#;
+        assert!(serde_json::from_str::<Config>(top_level).is_err());
+
+        let nested = r#"{
+            "listen": "0.0.0.0:8080",
+            "upstream": { "address": "127.0.0.1:9000", "tsl": true },
+            "rate_limit": { "requests_per_second": 10 }
+        }"#;
+        assert!(serde_json::from_str::<Config>(nested).is_err());
+    }
+
+    #[test]
+    fn rejects_whitespace_only_sni() {
+        let raw = r#"{
+            "listen": "0.0.0.0:8080",
+            "upstream": { "address": "127.0.0.1:9443", "tls": true, "sni": "   " },
+            "rate_limit": { "requests_per_second": 10 }
+        }"#;
+        let cfg: Config = serde_json::from_str(raw).unwrap();
+        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_zero_burst_size() {
+        let raw = r#"{
+            "listen": "0.0.0.0:8080",
+            "upstream": { "address": "127.0.0.1:9000" },
+            "rate_limit": { "requests_per_second": 10, "burst_size": 0 }
+        }"#;
+        let cfg: Config = serde_json::from_str(raw).unwrap();
+        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_zero_threshold() {
+        let raw = r#"{
+            "listen": "0.0.0.0:8080",
+            "upstream": { "address": "127.0.0.1:9000" },
+            "rate_limit": { "requests_per_second": 10 },
+            "threshold": 0
+        }"#;
+        let cfg: Config = serde_json::from_str(raw).unwrap();
+        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_empty_tls_paths() {
+        for (cert, key) in [("", "/tmp/key.pem"), ("/tmp/cert.pem", "")] {
+            let raw = format!(
+                r#"{{
+                    "listen": "0.0.0.0:8080",
+                    "upstream": {{ "address": "127.0.0.1:9000" }},
+                    "rate_limit": {{ "requests_per_second": 10 }},
+                    "tls": {{ "cert_path": "{cert}", "key_path": "{key}" }}
+                }}"#
+            );
+            let cfg: Config = serde_json::from_str(&raw).unwrap();
+            assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+        }
+    }
+
+    fn config_with_rule(rule: &str) -> Result<Config, serde_json::Error> {
+        let raw = format!(
+            r#"{{
+                "listen": "0.0.0.0:8080",
+                "upstream": {{ "address": "127.0.0.1:9000" }},
+                "rate_limit": {{ "requests_per_second": 10 }},
+                "rules": [{rule}]
+            }}"#
+        );
+        serde_json::from_str(&raw)
+    }
+
+    #[test]
+    fn rejects_empty_rule_fields() {
+        let cases = [
+            r#"{ "id": "  ", "category": "xss", "kind": "literal", "pattern": "a", "score": 1 }"#,
+            r#"{ "id": "r1", "category": "  ", "kind": "literal", "pattern": "a", "score": 1 }"#,
+            r#"{ "id": "r1", "category": "xss", "kind": "literal", "pattern": " ", "score": 1 }"#,
+            r#"{ "id": "r1", "category": "xss", "kind": "literal", "pattern": "a", "score": 0 }"#,
+        ];
+        for rule in cases {
+            let cfg = config_with_rule(rule).unwrap();
+            assert!(
+                matches!(cfg.validate(), Err(ConfigError::Invalid(_))),
+                "rule should fail validation: {rule}"
+            );
+        }
     }
 }
