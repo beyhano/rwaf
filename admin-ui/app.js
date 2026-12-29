@@ -1290,7 +1290,7 @@
       "form",
       { class: "form-body", novalidate: true },
       field("Domains", domainsInput, "HTTP-01 validation requires a reachable HTTP listener on port 80."),
-      el("p", { class: "hint", text: "Automated issuance becomes available once the ACME manager is enabled. Custom upload works now." }),
+      el("p", { class: "hint", text: "Automated issuance is available when ACME is configured on the server. Custom upload works now." }),
       feedback,
       el("div", { class: "form-actions" }, submit)
     );
@@ -1324,7 +1324,7 @@
         if (err.status === 401) return;
         if (err.status === 501) {
           showAcmeFeedback(
-            `Automatic issuance is not available yet (${err.message}). Upload a custom certificate in the meantime.`,
+            `Automatic issuance is not available (${err.message}). Upload a custom certificate in the meantime.`,
             "info"
           );
         } else {

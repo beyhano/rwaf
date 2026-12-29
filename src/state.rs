@@ -1,6 +1,7 @@
+use crate::certs::domain_covered;
 use crate::config::RuleConfig;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
 
@@ -202,14 +203,14 @@ impl AppState {
             }
         }
 
-        let mut certificate_ids = HashSet::new();
+        let mut certificates_by_id: HashMap<&str, &CertificateRecord> = HashMap::new();
         for cert in &self.certificates {
             if cert.id.trim().is_empty() {
                 return Err(StateError::Invalid(
                     "certificate id must not be empty".to_string(),
                 ));
             }
-            if !certificate_ids.insert(cert.id.clone()) {
+            if certificates_by_id.insert(cert.id.as_str(), cert).is_some() {
                 return Err(StateError::Invalid(format!(
                     "duplicate certificate id '{}'",
                     cert.id
@@ -278,13 +279,25 @@ impl AppState {
                     host.id
                 )));
             }
-            if let Some(certificate_id) = &host.certificate_id
-                && !certificate_ids.contains(certificate_id)
-            {
-                return Err(StateError::Invalid(format!(
-                    "host '{}' references unknown certificate '{certificate_id}'",
-                    host.id
-                )));
+            if let Some(certificate_id) = &host.certificate_id {
+                let Some(certificate) = certificates_by_id.get(certificate_id.as_str()) else {
+                    return Err(StateError::Invalid(format!(
+                        "host '{}' references unknown certificate '{certificate_id}'",
+                        host.id
+                    )));
+                };
+                // SNI resolution serves active certificates by domain, so a
+                // host referencing a certificate must only claim domains that
+                // the referenced certificate actually covers.
+                for domain in &host.domains {
+                    if !domain_covered(&certificate.domains, domain) {
+                        return Err(StateError::Invalid(format!(
+                            "host '{}' domain '{}' is not covered by certificate '{certificate_id}'",
+                            host.id,
+                            normalize_domain(domain)
+                        )));
+                    }
+                }
             }
         }
 
@@ -514,6 +527,17 @@ mod tests {
         let mut state = valid_state();
         state.hosts[0].certificate_id = Some("missing".to_string());
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_host_domain_not_covered_by_referenced_certificate() {
+        let mut state = valid_state();
+        state.hosts[0].domains = vec!["example.com".to_string(), "other.example.com".to_string()];
+        state.hosts[0].certificate_id = Some("cert-1".to_string());
+        assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
+
+        state.hosts[0].domains = vec!["example.com".to_string()];
+        assert!(state.validate().is_ok());
     }
 
     #[test]

@@ -1,4 +1,6 @@
-use crate::certs::{CertsError, build_certified_key, parse_cert_expiry};
+use crate::certs::{
+    CertsError, build_certified_key, domain_covered, parse_cert_domains, parse_cert_expiry,
+};
 use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
     AdminAccount, CertSource, CertStatus, CertificateRecord, ProxyHost, UpstreamScheme,
@@ -10,7 +12,7 @@ use argon2::{
 };
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -23,17 +25,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fmt;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const SESSION_COOKIE: &str = "rwaf_session";
 const CSRF_HEADER: &str = "x-csrf-token";
 const LOGIN_ATTEMPTS_PER_MINUTE: u32 = 5;
 const MIN_PASSWORD_CHARS: usize = 8;
+const MAX_PASSWORD_BYTES: usize = 256;
 
-type LoginLimiter = RateLimiter<String, DashMapStateStore<String>, DefaultClock>;
+type LoginLimiter = RateLimiter<IpAddr, DashMapStateStore<IpAddr>, DefaultClock>;
 
 type IssuanceSpawner = Arc<dyn Fn(Arc<Runtime>, String) + Send + Sync>;
 
@@ -66,7 +70,6 @@ pub struct AdminState {
     pub runtime: Arc<Runtime>,
     sessions: Arc<SessionStore>,
     login_limiter: LoginLimiter,
-    mutation_lock: tokio::sync::Mutex<()>,
     issuance_spawner: IssuanceSpawner,
 }
 
@@ -78,11 +81,11 @@ impl AdminState {
     fn with_issuance_spawner(runtime: Arc<Runtime>, issuance_spawner: IssuanceSpawner) -> Self {
         let attempts = NonZeroU32::new(LOGIN_ATTEMPTS_PER_MINUTE).unwrap_or(NonZeroU32::MIN);
         let quota = Quota::per_minute(attempts);
+        let login_limiter: LoginLimiter = RateLimiter::dashmap(quota);
         Self {
             runtime,
             sessions: Arc::new(SessionStore::default()),
-            login_limiter: RateLimiter::dashmap(quota),
-            mutation_lock: tokio::sync::Mutex::new(()),
+            login_limiter,
             issuance_spawner,
         }
     }
@@ -186,10 +189,6 @@ fn constant_time_eq(left: &str, right: &str) -> bool {
         diff |= a ^ b;
     }
     diff == 0
-}
-
-fn normalize_username(username: &str) -> String {
-    username.trim().to_ascii_lowercase()
 }
 
 /// Hashes an admin password with Argon2 default parameters and returns its PHC
@@ -323,6 +322,8 @@ fn map_runtime_error(err: RuntimeError) -> ApiError {
         RuntimeError::Certs(certs_err) => ApiError::bad_request(certs_err.to_string()),
         RuntimeError::Waf(waf_err) => ApiError::bad_request(waf_err.to_string()),
         RuntimeError::Guard(guard_err) => ApiError::bad_request(guard_err.to_string()),
+        RuntimeError::NotFound(message) => ApiError::not_found(message),
+        RuntimeError::Conflict(message) => ApiError::conflict(message),
         RuntimeError::Store(store_err) => {
             ApiError::internal("failed to persist runtime state", store_err)
         }
@@ -442,6 +443,9 @@ async fn setup(
     if username.is_empty() {
         return Err(ApiError::bad_request("username must not be empty"));
     }
+    if payload.password.len() > MAX_PASSWORD_BYTES {
+        return Err(ApiError::bad_request("password must not exceed 256 bytes"));
+    }
     if payload.password.chars().count() < MIN_PASSWORD_CHARS {
         return Err(ApiError::bad_request(
             "password must be at least 8 characters",
@@ -449,29 +453,43 @@ async fn setup(
     }
 
     let username = username.to_string();
-    let _guard = state.mutation_lock.lock().await;
-    let mut new_state = state.runtime.state.load().as_ref().clone();
-    if new_state.admin.is_some() {
+    if state.runtime.state.load().admin.is_some() {
         return Err(ApiError::conflict("admin account already exists"));
     }
 
     let password_hash = hash_password(&payload.password)?;
-    new_state.admin = Some(AdminAccount {
-        username: username.clone(),
-        password_hash,
-    });
-    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    let username_for_mutation = username.clone();
+    state
+        .runtime
+        .mutate(move |current| {
+            if current.admin.is_some() {
+                return Err(RuntimeError::Conflict(
+                    "admin account already exists".to_string(),
+                ));
+            }
+            let mut next = current.clone();
+            next.admin = Some(AdminAccount {
+                username: username_for_mutation,
+                password_hash,
+            });
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
     session_json_response(&state, username, StatusCode::CREATED)
 }
 
 async fn login(
     State(state): State<Arc<AdminState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     payload: Result<Json<LoginRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let payload = parse_json(payload)?;
-    let rate_key = normalize_username(&payload.username);
-    if state.login_limiter.check_key(&rate_key).is_err() {
+    state.login_limiter.retain_recent();
+    if state.login_limiter.check_key(&addr.ip()).is_err() {
         return Err(ApiError::too_many_requests());
+    }
+    if payload.password.len() > MAX_PASSWORD_BYTES {
+        return Err(ApiError::bad_request("password must not exceed 256 bytes"));
     }
 
     let admin = state.runtime.state.load().admin.clone();
@@ -546,12 +564,17 @@ async fn create_host(
 ) -> Result<Response, ApiError> {
     require_admin_mutation(&state, &headers)?;
     let input = parse_json(payload)?;
-    let _guard = state.mutation_lock.lock().await;
     let id = random_id()?;
     let host = input.into_host(id);
-    let mut new_state = state.runtime.state.load().as_ref().clone();
-    new_state.hosts.push(host.clone());
-    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    let host_for_mutation = host.clone();
+    state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            next.hosts.push(host_for_mutation);
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
     Ok((StatusCode::CREATED, Json(host)).into_response())
 }
 
@@ -563,14 +586,23 @@ async fn update_host(
 ) -> Result<Json<ProxyHost>, ApiError> {
     require_admin_mutation(&state, &headers)?;
     let input = parse_json(payload)?;
-    let _guard = state.mutation_lock.lock().await;
-    let mut new_state = state.runtime.state.load().as_ref().clone();
-    let Some(index) = new_state.hosts.iter().position(|host| host.id == id) else {
-        return Err(ApiError::not_found("host not found"));
-    };
     let updated = input.into_host(id);
-    new_state.hosts[index] = updated.clone();
-    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    let updated_for_mutation = updated.clone();
+    state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            let Some(index) = next
+                .hosts
+                .iter()
+                .position(|host| host.id == updated_for_mutation.id)
+            else {
+                return Err(RuntimeError::NotFound("host not found".to_string()));
+            };
+            next.hosts[index] = updated_for_mutation;
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
     Ok(Json(updated))
 }
 
@@ -580,13 +612,17 @@ async fn delete_host(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin_mutation(&state, &headers)?;
-    let _guard = state.mutation_lock.lock().await;
-    let mut new_state = state.runtime.state.load().as_ref().clone();
-    let Some(index) = new_state.hosts.iter().position(|host| host.id == id) else {
-        return Err(ApiError::not_found("host not found"));
-    };
-    new_state.hosts.remove(index);
-    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            let Some(index) = next.hosts.iter().position(|host| host.id == id) else {
+                return Err(RuntimeError::NotFound("host not found".to_string()));
+            };
+            next.hosts.remove(index);
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -607,12 +643,26 @@ async fn upload_certificate(
 ) -> Result<Response, ApiError> {
     require_admin_mutation(&state, &headers)?;
     let request = parse_json(payload)?;
-    let _guard = state.mutation_lock.lock().await;
     let domains = normalize_domains(request.domains);
     if domains.is_empty() {
         return Err(ApiError::bad_request("domains must not be empty"));
     }
     let not_after_unix = parse_cert_expiry(&request.cert_pem).map_err(map_certs_error)?;
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|err| ApiError::internal("system clock is before unix epoch", err))?
+        .as_secs() as i64;
+    if not_after_unix <= now_unix {
+        return Err(ApiError::bad_request("certificate has expired"));
+    }
+    let sans = parse_cert_domains(&request.cert_pem).map_err(map_certs_error)?;
+    for domain in &domains {
+        if !domain_covered(&sans, domain) {
+            return Err(ApiError::bad_request(format!(
+                "certificate does not cover domain '{domain}'"
+            )));
+        }
+    }
     build_certified_key(&request.cert_pem, &request.key_pem).map_err(map_certs_error)?;
     let id = random_id()?;
     let record = CertificateRecord {
@@ -625,9 +675,15 @@ async fn upload_certificate(
         status: CertStatus::Active,
         last_error: None,
     };
-    let mut new_state = state.runtime.state.load().as_ref().clone();
-    new_state.certificates.push(record.clone());
-    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    let record_for_mutation = record.clone();
+    state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            next.certificates.push(record_for_mutation);
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
     Ok((StatusCode::CREATED, Json(CertMeta::from(&record))).into_response())
 }
 
@@ -637,27 +693,27 @@ async fn delete_certificate(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin_mutation(&state, &headers)?;
-    let _guard = state.mutation_lock.lock().await;
-    let mut new_state = state.runtime.state.load().as_ref().clone();
-    let Some(index) = new_state
-        .certificates
-        .iter()
-        .position(|record| record.id == id)
-    else {
-        return Err(ApiError::not_found("certificate not found"));
-    };
-    if let Some(host) = new_state
-        .hosts
-        .iter()
-        .find(|host| host.certificate_id.as_deref() == Some(id.as_str()))
-    {
-        return Err(ApiError::conflict(format!(
-            "certificate is in use by host '{}'",
-            host.id
-        )));
-    }
-    new_state.certificates.remove(index);
-    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            let Some(index) = next.certificates.iter().position(|record| record.id == id) else {
+                return Err(RuntimeError::NotFound("certificate not found".to_string()));
+            };
+            if let Some(host) = next
+                .hosts
+                .iter()
+                .find(|host| host.certificate_id.as_deref() == Some(id.as_str()))
+            {
+                return Err(RuntimeError::Conflict(format!(
+                    "certificate is in use by host '{}'",
+                    host.id
+                )));
+            }
+            next.certificates.remove(index);
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -676,23 +732,25 @@ async fn request_acme_certificate(
     let domains = crate::acme::normalize_and_validate_domains(&domains)
         .map_err(|err| ApiError::bad_request(err.to_string()))?;
 
-    let record = {
-        let _guard = state.mutation_lock.lock().await;
-        let record = CertificateRecord {
-            id: random_id()?,
-            domains,
-            cert_pem: String::new(),
-            key_pem: String::new(),
-            source: CertSource::Acme,
-            not_after_unix: None,
-            status: CertStatus::Pending,
-            last_error: None,
-        };
-        let mut new_state = state.runtime.state.load().as_ref().clone();
-        new_state.certificates.push(record.clone());
-        state.runtime.apply(new_state).map_err(map_runtime_error)?;
-        record
+    let record = CertificateRecord {
+        id: random_id()?,
+        domains,
+        cert_pem: String::new(),
+        key_pem: String::new(),
+        source: CertSource::Acme,
+        not_after_unix: None,
+        status: CertStatus::Pending,
+        last_error: None,
     };
+    let record_for_mutation = record.clone();
+    state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            next.certificates.push(record_for_mutation);
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
 
     (state.issuance_spawner)(Arc::clone(&state.runtime), record.id.clone());
     Ok((StatusCode::ACCEPTED, Json(CertMeta::from(&record))).into_response())
@@ -714,10 +772,15 @@ async fn update_settings(
 ) -> Result<Json<WafSettings>, ApiError> {
     require_admin_mutation(&state, &headers)?;
     let settings = parse_json(payload)?;
-    let _guard = state.mutation_lock.lock().await;
-    let mut new_state = state.runtime.state.load().as_ref().clone();
-    new_state.settings = settings.clone();
-    state.runtime.apply(new_state).map_err(map_runtime_error)?;
+    let settings_for_mutation = settings.clone();
+    state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            next.settings = settings_for_mutation;
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
     Ok(Json(settings))
 }
 
@@ -814,7 +877,12 @@ pub fn start(listen: SocketAddr, state: Arc<AdminState>) -> Result<AdminHandle, 
                 match tokio::net::TcpListener::from_std(std_listener) {
                     Ok(listener) => {
                         tracing::info!(listen = %listen, "admin server started");
-                        if let Err(err) = axum::serve(listener, router(state)).await {
+                        if let Err(err) = axum::serve(
+                            listener,
+                            router(state).into_make_service_with_connect_info::<SocketAddr>(),
+                        )
+                        .await
+                        {
                             tracing::error!(error = %err, "admin server stopped");
                         }
                     }
@@ -844,7 +912,6 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
     use tower::ServiceExt;
 
     struct TempDir {
@@ -933,6 +1000,17 @@ mod tests {
         (cert.pem(), key.serialize_pem())
     }
 
+    fn generate_expired_self_signed(domains: &[&str]) -> (String, String) {
+        let key = KeyPair::generate().expect("generate test key pair");
+        let mut params =
+            CertificateParams::new(domains.iter().map(|d| d.to_string()).collect::<Vec<_>>())
+                .expect("build certificate params");
+        params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2020, 1, 2);
+        let cert = params.self_signed(&key).expect("sign self-signed cert");
+        (cert.pem(), key.serialize_pem())
+    }
+
     async fn send(
         app: &Router,
         method: Method,
@@ -941,7 +1019,23 @@ mod tests {
         cookie: Option<&str>,
         csrf: Option<&str>,
     ) -> (StatusCode, Option<String>, Value) {
-        let mut builder = Request::builder().method(method).uri(uri);
+        let default_ip = "127.0.0.1".parse::<IpAddr>().expect("parse loopback ip");
+        send_from(app, default_ip, method, uri, body, cookie, csrf).await
+    }
+
+    async fn send_from(
+        app: &Router,
+        ip: IpAddr,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+        cookie: Option<&str>,
+        csrf: Option<&str>,
+    ) -> (StatusCode, Option<String>, Value) {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .extension(ConnectInfo(SocketAddr::new(ip, 12345)));
         if let Some(cookie) = cookie {
             builder = builder.header(COOKIE, cookie);
         }
@@ -1179,6 +1273,93 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(body.get("error").is_some());
+    }
+
+    #[tokio::test]
+    async fn login_rate_limit_is_per_ip_and_cannot_be_bypassed_by_username() {
+        let app = TestApp::new("login-rate-ip");
+        let _ = setup_admin(&app.app).await;
+        let blocked_ip = "127.0.0.1".parse::<IpAddr>().expect("parse blocked ip");
+        let other_ip = "192.0.2.10".parse::<IpAddr>().expect("parse other ip");
+
+        for attempt in 0..LOGIN_ATTEMPTS_PER_MINUTE {
+            let (status, _, body) = send_from(
+                &app.app,
+                blocked_ip,
+                Method::POST,
+                "/api/login",
+                Some(json!({
+                    "username": format!("rotating-{attempt}"),
+                    "password": "wrong-password",
+                })),
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "attempt {attempt}");
+            assert_eq!(body["error"], "invalid credentials");
+        }
+
+        // Same IP with the correct credentials is still rate limited.
+        let (status, _, _) = send_from(
+            &app.app,
+            blocked_ip,
+            Method::POST,
+            "/api/login",
+            Some(json!({ "username": "admin", "password": "password123" })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+        // A different client IP is not affected by the blocked IP's attempts.
+        let (status, _, body) = send_from(
+            &app.app,
+            other_ip,
+            Method::POST,
+            "/api/login",
+            Some(json!({ "username": "admin", "password": "password123" })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["username"], "admin");
+    }
+
+    #[tokio::test]
+    async fn rejects_overlong_passwords_for_setup_and_login() {
+        let app = TestApp::new("password-cap");
+        let long_password = "a".repeat(MAX_PASSWORD_BYTES + 1);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/setup",
+            Some(json!({ "username": "admin", "password": long_password })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.get("error").is_some());
+        let (_, _, status_body) =
+            send(&app.app, Method::GET, "/api/setup/status", None, None, None).await;
+        assert_eq!(status_body["needs_setup"], Value::Bool(true));
+
+        let _ = setup_admin(&app.app).await;
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/login",
+            Some(json!({ "username": "admin", "password": long_password })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body.get("error").is_some());
     }
 
@@ -1826,6 +2007,72 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn certificate_upload_rejects_mismatched_key_san_mismatch_and_expired() {
+        let app = TestApp::new("cert-validation");
+        let (cookie, csrf) = app.authenticated().await;
+        let (cert_pem, key_pem) = generate_self_signed(&["example.test"]);
+        let (_, other_key_pem) = generate_self_signed(&["example.test"]);
+
+        let cases = [
+            (
+                json!({
+                    "domains": ["example.test"],
+                    "cert_pem": cert_pem.clone(),
+                    "key_pem": other_key_pem,
+                }),
+                "do not match",
+            ),
+            (
+                json!({
+                    "domains": ["other.test"],
+                    "cert_pem": cert_pem,
+                    "key_pem": key_pem,
+                }),
+                "does not cover",
+            ),
+        ];
+        for (case, expected_error) in cases {
+            let (status, _, body) = send(
+                &app.app,
+                Method::POST,
+                "/api/certificates/upload",
+                Some(case),
+                Some(&cookie),
+                Some(&csrf),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            let message = body["error"].as_str().unwrap_or_default();
+            assert!(
+                message.contains(expected_error),
+                "unexpected error: {message}"
+            );
+        }
+
+        let (expired_cert, expired_key) = generate_expired_self_signed(&["example.test"]);
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/upload",
+            Some(json!({
+                "domains": ["example.test"],
+                "cert_pem": expired_cert,
+                "key_pem": expired_key,
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let message = body["error"].as_str().unwrap_or_default();
+        assert!(message.contains("expired"), "unexpected error: {message}");
+
+        assert!(app.runtime.state.load().certificates.is_empty());
+        assert!(app.runtime.certs.load().is_empty());
+        assert!(persisted_state(&app.path).certificates.is_empty());
     }
 
     #[tokio::test]

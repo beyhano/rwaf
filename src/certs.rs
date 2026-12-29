@@ -66,12 +66,71 @@ pub fn parse_cert_expiry(cert_pem: &str) -> Result<i64, CertsError> {
     Ok(cert.validity().not_after.timestamp())
 }
 
+pub fn parse_cert_domains(cert_pem: &str) -> Result<Vec<String>, CertsError> {
+    let (_, pem) = x509_parser::pem::parse_x509_pem(cert_pem.as_bytes())
+        .map_err(|err| CertsError::CertPem(format!("failed to parse PEM: {err}")))?;
+    let (_, cert) = x509_parser::parse_x509_certificate(&pem.contents)
+        .map_err(|err| CertsError::CertPem(format!("failed to parse X.509 certificate: {err}")))?;
+    let Some(extension) = cert
+        .subject_alternative_name()
+        .map_err(|err| CertsError::CertPem(format!("failed to parse subjectAltName: {err}")))?
+    else {
+        return Ok(Vec::new());
+    };
+    let mut domains = Vec::new();
+    for name in &extension.value.general_names {
+        if let x509_parser::extensions::GeneralName::DNSName(dns) = name {
+            let normalized = normalize_domain(dns);
+            if !normalized.is_empty() && !domains.contains(&normalized) {
+                domains.push(normalized);
+            }
+        }
+    }
+    Ok(domains)
+}
+
+/// Returns true when `domain` is covered by one of `patterns` under exact
+/// normalized matching or a single-prefix wildcard (`*.example.com`).
+pub fn domain_covered(patterns: &[String], domain: &str) -> bool {
+    let normalized_domain = normalize_domain(domain);
+    if normalized_domain.is_empty() {
+        return false;
+    }
+    patterns.iter().any(|pattern| {
+        let normalized_pattern = normalize_domain(pattern);
+        if normalized_pattern.is_empty() {
+            return false;
+        }
+        if normalized_pattern == normalized_domain {
+            return true;
+        }
+        let Some(suffix) = normalized_pattern.strip_prefix("*.") else {
+            return false;
+        };
+        if suffix.is_empty() {
+            return false;
+        }
+        let marker = format!(".{suffix}");
+        let Some(prefix) = normalized_domain.strip_suffix(&marker) else {
+            return false;
+        };
+        !prefix.is_empty()
+            && !prefix.starts_with('.')
+            && !prefix.ends_with('.')
+            && !prefix.contains("..")
+    })
+}
+
 pub fn build_certified_key(cert_pem: &str, key_pem: &str) -> Result<Arc<CertifiedKey>, CertsError> {
     let chain = parse_cert_chain(cert_pem)?;
     let key = parse_private_key(key_pem)?;
     let signing_key = rustls::crypto::ring::sign::any_supported_type(&key)
         .map_err(|err| CertsError::Build(format!("unsupported private key: {err}")))?;
-    Ok(Arc::new(CertifiedKey::new(chain, signing_key)))
+    let certified_key = CertifiedKey::new(chain, signing_key);
+    certified_key.keys_match().map_err(|err| {
+        CertsError::Build(format!("certificate and private key do not match: {err}"))
+    })?;
+    Ok(Arc::new(certified_key))
 }
 
 #[derive(Debug, Default)]
@@ -231,6 +290,43 @@ mod tests {
         let certified = build_certified_key(&cert_pem, &key_pem).expect("build certified key");
         assert_eq!(certified.cert.len(), 1);
         assert!(certified.key.public_key().is_some());
+    }
+
+    #[test]
+    fn rejects_certificate_with_mismatched_private_key() {
+        let (cert_pem, _) = generate_self_signed(&["example.test"]);
+        let (_, other_key_pem) = generate_self_signed(&["example.test"]);
+        let err = build_certified_key(&cert_pem, &other_key_pem)
+            .expect_err("mismatched key must be rejected");
+        assert!(matches!(err, CertsError::Build(message) if message.contains("do not match")));
+    }
+
+    #[test]
+    fn parses_dns_sans_from_certificate() {
+        let (cert_pem, _) =
+            generate_self_signed(&["Example.TEST.", "www.example.test", "example.test"]);
+        let domains = parse_cert_domains(&cert_pem).expect("parse SAN domains");
+        assert_eq!(domains, vec!["example.test", "www.example.test"]);
+
+        assert!(matches!(
+            parse_cert_domains("invalid"),
+            Err(CertsError::CertPem(_))
+        ));
+    }
+
+    #[test]
+    fn domain_covered_handles_exact_and_wildcard_patterns() {
+        let patterns = vec!["Example.TEST.".to_string(), "*.wild.test".to_string()];
+        assert!(domain_covered(&patterns, "example.test"));
+        assert!(domain_covered(&patterns, "EXAMPLE.test."));
+        assert!(domain_covered(&patterns, "a.wild.test"));
+        assert!(domain_covered(&patterns, "a.b.wild.test"));
+        assert!(!domain_covered(&patterns, "wild.test"));
+        assert!(!domain_covered(&patterns, "badexample.test"));
+        assert!(!domain_covered(&patterns, "a.wild.test.evil"));
+        assert!(!domain_covered(&patterns, ""));
+        assert!(!domain_covered(&[], "example.test"));
+        assert!(!domain_covered(&["*.".to_string()], "example.test"));
     }
 
     #[test]

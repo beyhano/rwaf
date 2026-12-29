@@ -53,15 +53,24 @@ fn create_parent_dir(path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn temp_path_for(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(".tmp");
-    PathBuf::from(name)
+fn unique_temp_path(path: &Path) -> PathBuf {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut name = std::ffi::OsString::from(".");
+    match path.file_name() {
+        Some(file_name) => name.push(file_name),
+        None => name.push("state"),
+    }
+    name.push(format!(".{}.{}.tmp", std::process::id(), id));
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(name),
+        _ => PathBuf::from(name),
+    }
 }
 
 fn write_private_temp_file(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -79,16 +88,30 @@ fn write_private_temp_file(path: &Path, bytes: &[u8]) -> Result<(), StoreError> 
     Ok(())
 }
 
-fn restrict_permissions_best_effort(path: &Path) {
+fn restrict_permissions(path: &Path) -> Result<(), StoreError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(StoreError::Io)?;
     }
     #[cfg(not(unix))]
     {
         let _ = path;
     }
+    Ok(())
+}
+
+fn ensure_private_file(path: &Path) -> Result<(), StoreError> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path).map_err(StoreError::Io)?;
+    drop(file);
+    restrict_permissions(path)
 }
 
 #[derive(Debug, Clone)]
@@ -122,7 +145,7 @@ impl StateStore for JsonStore {
     fn save(&self, state: &AppState) -> Result<(), StoreError> {
         let bytes = serde_json::to_vec_pretty(state).map_err(StoreError::Serde)?;
         create_parent_dir(&self.path)?;
-        let tmp = temp_path_for(&self.path);
+        let tmp = unique_temp_path(&self.path);
         if let Err(err) = write_private_temp_file(&tmp, &bytes) {
             let _ = fs::remove_file(&tmp);
             return Err(err);
@@ -153,10 +176,13 @@ impl RedbStore {
             ));
         }
         create_parent_dir(&path)?;
+        // Pre-create with 0600 so the database is never observable with broader
+        // permissions, then enforce 0600 after redb opens it.
+        ensure_private_file(&path)?;
         // `Database::create` opens an existing valid database and initializes a
         // new one when the file is missing or empty.
         let db = Database::create(&path).map_err(redb_error)?;
-        restrict_permissions_best_effort(&path);
+        restrict_permissions(&path)?;
         let write_txn = db.begin_write().map_err(redb_error)?;
         {
             let _table = write_txn.open_table(STATE_TABLE).map_err(redb_error)?;
@@ -221,6 +247,7 @@ mod tests {
         UpstreamScheme, WafSettings,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Barrier};
 
     struct TempDir {
         path: PathBuf,
@@ -339,6 +366,53 @@ mod tests {
     }
 
     #[test]
+    fn json_store_concurrent_saves_do_not_corrupt_file() {
+        let dir = TempDir::new("json-concurrent");
+        let path = dir.join("state.json");
+        let store = JsonStore::new(&path);
+        let states: Vec<AppState> = (0..8)
+            .map(|index| {
+                let mut state = sample_state();
+                state.settings.threshold = 10 + index;
+                if let Some(admin) = state.admin.as_mut() {
+                    admin.username = format!("admin-{index}");
+                }
+                state
+            })
+            .collect();
+        let barrier = Arc::new(Barrier::new(states.len()));
+        let mut handles = Vec::new();
+        for state in states.clone() {
+            let store = store.clone();
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                store.save(&state).expect("save concurrent state");
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("join save worker");
+        }
+
+        let loaded = store
+            .load()
+            .expect("load final state")
+            .expect("file exists");
+        assert!(
+            states.contains(&loaded),
+            "loaded state must equal one of the concurrently saved states"
+        );
+        let entries = fs::read_dir(&dir.path)
+            .expect("read temp dir")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("list temp dir")
+            .into_iter()
+            .map(|entry| entry.file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(entries, vec![std::ffi::OsString::from("state.json")]);
+    }
+
+    #[test]
     fn redb_store_roundtrip() {
         let dir = TempDir::new("redb-roundtrip");
         let path = dir.join("nested/state.redb");
@@ -348,6 +422,22 @@ mod tests {
         store.save(&state).unwrap();
         let loaded = store.load().unwrap();
         assert_eq!(loaded, Some(state));
+    }
+
+    #[test]
+    fn redb_store_enforces_private_file_permissions() {
+        let dir = TempDir::new("redb-perms");
+        let path = dir.join("state.redb");
+        let store = RedbStore::new(&path).unwrap();
+        store.save(&sample_state()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = &store;
     }
 
     #[test]

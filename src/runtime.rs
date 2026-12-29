@@ -10,7 +10,7 @@ use arc_swap::ArcSwap;
 use std::collections::HashSet;
 use std::fmt;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Builds a [`TrafficGuard`] from persisted WAF settings. When `burst_size` is
 /// unset, the burst equals `requests_per_second`.
@@ -31,6 +31,8 @@ pub enum RuntimeError {
     Certs(CertsError),
     Waf(WafError),
     Guard(GuardError),
+    NotFound(String),
+    Conflict(String),
 }
 
 impl fmt::Display for RuntimeError {
@@ -41,6 +43,8 @@ impl fmt::Display for RuntimeError {
             RuntimeError::Certs(err) => write!(f, "{err}"),
             RuntimeError::Waf(err) => write!(f, "{err}"),
             RuntimeError::Guard(err) => write!(f, "{err}"),
+            RuntimeError::NotFound(message) => write!(f, "{message}"),
+            RuntimeError::Conflict(message) => write!(f, "{message}"),
         }
     }
 }
@@ -53,6 +57,7 @@ impl std::error::Error for RuntimeError {
             RuntimeError::Certs(err) => Some(err),
             RuntimeError::Waf(err) => Some(err),
             RuntimeError::Guard(err) => Some(err),
+            RuntimeError::NotFound(_) | RuntimeError::Conflict(_) => None,
         }
     }
 }
@@ -99,6 +104,7 @@ pub struct Runtime {
     pub challenges: Arc<AcmeChallenges>,
     pub store: Arc<dyn StateStore>,
     pub acme: Option<AcmeConfig>,
+    write_lock: Mutex<()>,
 }
 
 impl Runtime {
@@ -126,7 +132,36 @@ impl Runtime {
             challenges: Arc::new(AcmeChallenges::new()),
             store,
             acme,
+            write_lock: Mutex::new(()),
         })
+    }
+
+    /// Validates and applies a complete replacement state. State mutations are
+    /// serialized so concurrent writers cannot lose each other's changes.
+    pub fn apply(&self, new_state: AppState) -> Result<(), RuntimeError> {
+        let _guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.apply_locked(new_state)
+    }
+
+    /// Runs a read-modify-write transaction against the latest runtime state.
+    /// The runtime lock is held while `f` builds the next state and while the
+    /// resulting state is validated, persisted, and swapped into the live
+    /// components. Callers must not hold this lock across async waits.
+    pub fn mutate<F>(&self, f: F) -> Result<AppState, RuntimeError>
+    where
+        F: FnOnce(&AppState) -> Result<AppState, RuntimeError>,
+    {
+        let _guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let current = self.state.load().as_ref().clone();
+        let next = f(&current)?;
+        self.apply_locked(next.clone())?;
+        Ok(next)
     }
 
     /// Validates and applies a new state. All derivable components are built
@@ -134,7 +169,7 @@ impl Runtime {
     /// both memory and disk unchanged. The persisted state is then swapped into
     /// the live route table, certificate store, WAF engine, traffic guard, and
     /// state snapshot.
-    pub fn apply(&self, new_state: AppState) -> Result<(), RuntimeError> {
+    fn apply_locked(&self, new_state: AppState) -> Result<(), RuntimeError> {
         new_state.validate()?;
 
         let routes = RouteTable::from_state(&new_state);
@@ -505,5 +540,79 @@ mod tests {
             JsonStore::new(&path).load().expect("load stored state"),
             Some(second)
         );
+    }
+
+    #[test]
+    fn concurrent_mutations_preserve_every_update() {
+        use std::sync::Barrier;
+
+        let dir = TempDir::new("concurrent-mutate");
+        let path = dir.join("state.json");
+        let runtime = Arc::new(load_runtime(&path));
+        let workers = 3;
+        let barrier = Arc::new(Barrier::new(workers));
+        let mut handles = Vec::new();
+
+        for index in 0..2 {
+            let runtime = Arc::clone(&runtime);
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                let domain = format!("host-{index}.test");
+                let host = ProxyHost {
+                    id: format!("host-{index}"),
+                    domains: vec![domain],
+                    scheme: UpstreamScheme::Http,
+                    upstream_host: "127.0.0.1".to_string(),
+                    upstream_port: 8080,
+                    certificate_id: None,
+                    waf_enabled: true,
+                };
+                barrier.wait();
+                runtime
+                    .mutate(move |current| {
+                        let mut next = current.clone();
+                        next.hosts.push(host);
+                        Ok(next)
+                    })
+                    .expect("mutate host");
+            }));
+        }
+
+        let runtime_for_settings = Arc::clone(&runtime);
+        let barrier_for_settings = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            barrier_for_settings.wait();
+            runtime_for_settings
+                .mutate(|current| {
+                    let mut next = current.clone();
+                    next.settings.threshold = 9;
+                    Ok(next)
+                })
+                .expect("mutate settings");
+        }));
+
+        for handle in handles {
+            handle.join().expect("join mutation worker");
+        }
+
+        let snapshot = runtime.state.load();
+        assert_eq!(snapshot.hosts.len(), 2);
+        let domains: HashSet<&str> = snapshot
+            .hosts
+            .iter()
+            .flat_map(|host| host.domains.iter().map(String::as_str))
+            .collect();
+        assert!(domains.contains("host-0.test"));
+        assert!(domains.contains("host-1.test"));
+        assert_eq!(snapshot.settings.threshold, 9);
+        drop(snapshot);
+
+        let persisted = JsonStore::new(&path)
+            .load()
+            .expect("load persisted state")
+            .expect("state persisted");
+        assert_eq!(persisted, runtime.state.load().as_ref().clone());
+        assert_eq!(persisted.hosts.len(), 2);
+        assert_eq!(persisted.settings.threshold, 9);
     }
 }

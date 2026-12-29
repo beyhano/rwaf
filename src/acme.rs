@@ -112,6 +112,33 @@ pub fn directory_url(acme: &AcmeConfig) -> String {
         .unwrap_or_else(|| DEFAULT_DIRECTORY_URL.to_string())
 }
 
+/// Reads the ACME directory URL embedded in persisted account credentials.
+/// Returns `None` when the JSON is invalid or has no string `directory` field.
+pub fn stored_directory(credentials_json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(credentials_json).ok()?;
+    value
+        .get("directory")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+}
+
+/// Returns true when persisted credentials are compatible with the configured
+/// directory. Credentials without a stored directory are treated as legacy and
+/// still accepted.
+pub fn directory_matches(stored: Option<&str>, configured: &str) -> bool {
+    match stored {
+        None => true,
+        Some(stored) => stored == configured,
+    }
+}
+
+fn map_mutation_error(err: RuntimeError) -> AcmeError {
+    match err {
+        RuntimeError::NotFound(certificate_id) => AcmeError::CertificateNotFound(certificate_id),
+        other => AcmeError::Runtime(other),
+    }
+}
+
 /// Converts domain names into ACME DNS identifiers.
 pub fn identifiers(domains: &[String]) -> Vec<Identifier> {
     domains
@@ -192,15 +219,24 @@ fn normalize_single_domain(domain: &str) -> Result<String, AcmeError> {
 /// a new account using `acme.email`.
 async fn ensure_account(runtime: &Arc<Runtime>, acme: &AcmeConfig) -> Result<Account, AcmeError> {
     let _guard = ACCOUNT_LOCK.lock().await;
+    let configured_url = directory_url(acme);
     let stored = runtime.state.load().acme_account.clone();
     if let Some(raw) = stored {
         let credentials: AccountCredentials =
             serde_json::from_str(&raw).map_err(AcmeError::Json)?;
-        let builder = Account::builder().map_err(AcmeError::Acme)?;
-        return builder
-            .from_credentials(credentials)
-            .await
-            .map_err(AcmeError::Acme);
+        let stored_dir = stored_directory(&raw);
+        if directory_matches(stored_dir.as_deref(), &configured_url) {
+            let builder = Account::builder().map_err(AcmeError::Acme)?;
+            return builder
+                .from_credentials(credentials)
+                .await
+                .map_err(AcmeError::Acme);
+        }
+        tracing::warn!(
+            stored_directory = ?stored_dir,
+            configured_directory = %configured_url,
+            "acme directory changed; creating a new account for the configured directory"
+        );
     }
 
     let contact = format!("mailto:{}", acme.email.trim());
@@ -212,13 +248,17 @@ async fn ensure_account(runtime: &Arc<Runtime>, acme: &AcmeConfig) -> Result<Acc
     };
     let builder = Account::builder().map_err(AcmeError::Acme)?;
     let (account, credentials) = builder
-        .create(&new_account, directory_url(acme), None)
+        .create(&new_account, configured_url, None)
         .await
         .map_err(AcmeError::Acme)?;
     let raw = serde_json::to_string(&credentials).map_err(AcmeError::Json)?;
-    let mut new_state = runtime.state.load().as_ref().clone();
-    new_state.acme_account = Some(raw);
-    runtime.apply(new_state).map_err(AcmeError::Runtime)?;
+    runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            next.acme_account = Some(raw);
+            Ok(next)
+        })
+        .map_err(AcmeError::Runtime)?;
     Ok(account)
 }
 
@@ -320,19 +360,24 @@ pub fn apply_issued_certificate(
     certificate_id: &str,
     issued: &IssuedCertificate,
 ) -> Result<(), AcmeError> {
-    let mut new_state = runtime.state.load().as_ref().clone();
-    let record = new_state
-        .certificates
-        .iter_mut()
-        .find(|record| record.id == certificate_id)
-        .ok_or_else(|| AcmeError::CertificateNotFound(certificate_id.to_string()))?;
-    record.cert_pem = issued.cert_pem.clone();
-    record.key_pem = issued.key_pem.clone();
-    record.source = CertSource::Acme;
-    record.status = CertStatus::Active;
-    record.not_after_unix = Some(issued.not_after_unix);
-    record.last_error = None;
-    runtime.apply(new_state).map_err(AcmeError::Runtime)
+    runtime
+        .mutate(|current| {
+            let mut next = current.clone();
+            let record = next
+                .certificates
+                .iter_mut()
+                .find(|record| record.id == certificate_id)
+                .ok_or_else(|| RuntimeError::NotFound(certificate_id.to_string()))?;
+            record.cert_pem = issued.cert_pem.clone();
+            record.key_pem = issued.key_pem.clone();
+            record.source = CertSource::Acme;
+            record.status = CertStatus::Active;
+            record.not_after_unix = Some(issued.not_after_unix);
+            record.last_error = None;
+            Ok(next)
+        })
+        .map_err(map_mutation_error)?;
+    Ok(())
 }
 
 /// Marks a pending issuance as failed with a safe error message and empty PEM
@@ -342,18 +387,23 @@ pub fn mark_certificate_error(
     certificate_id: &str,
     error_message: &str,
 ) -> Result<(), AcmeError> {
-    let mut new_state = runtime.state.load().as_ref().clone();
-    let record = new_state
-        .certificates
-        .iter_mut()
-        .find(|record| record.id == certificate_id)
-        .ok_or_else(|| AcmeError::CertificateNotFound(certificate_id.to_string()))?;
-    record.cert_pem.clear();
-    record.key_pem.clear();
-    record.not_after_unix = None;
-    record.status = CertStatus::Error;
-    record.last_error = Some(error_message.to_string());
-    runtime.apply(new_state).map_err(AcmeError::Runtime)
+    runtime
+        .mutate(|current| {
+            let mut next = current.clone();
+            let record = next
+                .certificates
+                .iter_mut()
+                .find(|record| record.id == certificate_id)
+                .ok_or_else(|| RuntimeError::NotFound(certificate_id.to_string()))?;
+            record.cert_pem.clear();
+            record.key_pem.clear();
+            record.not_after_unix = None;
+            record.status = CertStatus::Error;
+            record.last_error = Some(error_message.to_string());
+            Ok(next)
+        })
+        .map_err(map_mutation_error)?;
+    Ok(())
 }
 
 /// Records a renewal failure without disturbing the existing active
@@ -363,14 +413,19 @@ pub fn mark_renewal_failed(
     certificate_id: &str,
     error_message: &str,
 ) -> Result<(), AcmeError> {
-    let mut new_state = runtime.state.load().as_ref().clone();
-    let record = new_state
-        .certificates
-        .iter_mut()
-        .find(|record| record.id == certificate_id)
-        .ok_or_else(|| AcmeError::CertificateNotFound(certificate_id.to_string()))?;
-    record.last_error = Some(error_message.to_string());
-    runtime.apply(new_state).map_err(AcmeError::Runtime)
+    runtime
+        .mutate(|current| {
+            let mut next = current.clone();
+            let record = next
+                .certificates
+                .iter_mut()
+                .find(|record| record.id == certificate_id)
+                .ok_or_else(|| RuntimeError::NotFound(certificate_id.to_string()))?;
+            record.last_error = Some(error_message.to_string());
+            Ok(next)
+        })
+        .map_err(map_mutation_error)?;
+    Ok(())
 }
 
 /// Runs issuance for the certificate record identified by `certificate_id`,
@@ -691,6 +746,27 @@ mod tests {
             directory_url(&staging),
             "https://acme-staging-v02.api.letsencrypt.org/directory"
         );
+    }
+
+    #[test]
+    fn stored_directory_and_directory_matches_handle_credentials() {
+        assert_eq!(
+            stored_directory(r#"{"directory":"https://acme.example/directory"}"#),
+            Some("https://acme.example/directory".to_string())
+        );
+        assert_eq!(stored_directory(r#"{"directory":123}"#), None);
+        assert_eq!(stored_directory(r#"{"account":"secret"}"#), None);
+        assert_eq!(stored_directory("not json"), None);
+
+        assert!(directory_matches(None, "https://acme.example/directory"));
+        assert!(directory_matches(
+            Some("https://acme.example/directory"),
+            "https://acme.example/directory"
+        ));
+        assert!(!directory_matches(
+            Some("https://acme.example/directory"),
+            "https://other.example/directory"
+        ));
     }
 
     #[test]

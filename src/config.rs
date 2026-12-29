@@ -99,17 +99,29 @@ impl Config {
             ));
         }
         if let Some(acme) = &self.acme {
+            if self.http_listen.is_none() {
+                return Err(ConfigError::Invalid(
+                    "acme HTTP-01 requires http_listen".to_string(),
+                ));
+            }
             if acme.email.trim().is_empty() {
                 return Err(ConfigError::Invalid(
                     "acme.email must not be empty when acme is configured".to_string(),
                 ));
             }
-            if let Some(directory_url) = &acme.directory_url
-                && directory_url.trim().is_empty()
-            {
-                return Err(ConfigError::Invalid(
-                    "acme.directory_url must not be empty when set".to_string(),
-                ));
+            if let Some(directory_url) = &acme.directory_url {
+                let directory_url = directory_url.trim();
+                if directory_url.is_empty() {
+                    return Err(ConfigError::Invalid(
+                        "acme.directory_url must not be empty when set".to_string(),
+                    ));
+                }
+                if !(directory_url.starts_with("https://") || directory_url.starts_with("http://"))
+                {
+                    return Err(ConfigError::Invalid(
+                        "acme.directory_url must start with https:// or http://".to_string(),
+                    ));
+                }
             }
         }
         Ok(())
@@ -251,6 +263,32 @@ mod tests {
             "admin": { "listen": "127.0.0.1:9090" },
             "storage": { "backend": "json", "path": "data/state.json" },
             "acme": { "email": "admin@example.com", "directory_url": " " }
+        }"#;
+        let cfg: Config = serde_json::from_str(raw).unwrap();
+        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_acme_without_http_listener() {
+        let raw = r#"{
+            "https": { "listen": "0.0.0.0:8443" },
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "acme": { "email": "admin@example.com" }
+        }"#;
+        let cfg: Config = serde_json::from_str(raw).unwrap();
+        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_acme_directory_url_without_http_scheme() {
+        let raw = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "acme": { "email": "admin@example.com", "directory_url": "ftp://example.com/directory" }
         }"#;
         let cfg: Config = serde_json::from_str(raw).unwrap();
         assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
