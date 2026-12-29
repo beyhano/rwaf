@@ -2,11 +2,17 @@
 # rwaf installer for Linux (systemd or OpenRC service, or local --no-systemd install).
 #
 # Usage:
-#   sudo ./install.sh                       # latest release + service (systemd/OpenRC)
-#   sudo ./install.sh --version v0.2.0      # pin a release tag
+#   curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | bash
+#   sudo bash install.sh                    # or run directly as root; prompts via sudo automatically
+#   ./install.sh --version v0.2.1           # pin a release tag
 #   ./install.sh --no-systemd --prefix ...  # local install without a service
 #   ./install.sh --help
 set -euo pipefail
+
+# Ensure standard sbin paths are visible even for non-root shells (e.g. Alpine),
+# so init-system detection works before the sudo re-exec.
+PATH="${PATH:-}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH
 
 REPO="beyhano/rwaf"
 VERSION="latest"
@@ -65,8 +71,28 @@ if [ "$SYSTEMD" -eq 1 ]; then
 fi
 
 if [ "$INIT" != "none" ] && [ "$(id -u)" -ne 0 ]; then
-    echo "error: installing a system service requires root. Use: sudo $0 $*" >&2
-    echo "       (for a user-level install without a service use --no-systemd)" >&2
+    if command -v sudo >/dev/null 2>&1; then
+        SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
+        if [ -n "$SCRIPT_SOURCE" ] && [ -f "$SCRIPT_SOURCE" ]; then
+            echo "[install] service setup needs root; re-running with sudo..."
+            exec sudo bash "$SCRIPT_SOURCE" "$@"
+        fi
+        # Piped invocation (curl ... | bash): fetch the script to a temp file so
+        # sudo can run it, then clean it up afterwards.
+        TMP_SCRIPT="$(mktemp "${TMPDIR:-/tmp}/rwaf-install.XXXXXX.sh")"
+        echo "[install] service setup needs root; re-running with sudo..."
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/install.sh" -o "$TMP_SCRIPT"
+        elif command -v wget >/dev/null 2>&1; then
+            wget -qO "$TMP_SCRIPT" "https://raw.githubusercontent.com/${REPO}/main/install.sh"
+        else
+            echo "error: curl or wget is required to re-run the installer with sudo" >&2
+            exit 1
+        fi
+        exec sudo bash -c 'script="$1"; shift; bash "$script" "$@"; status=$?; rm -f "$script"; exit $status' _ "$TMP_SCRIPT" "$@"
+    fi
+    echo "error: installing a system service requires root (and sudo is not available)." >&2
+    echo "       Run as root or use --no-systemd for a local install." >&2
     exit 1
 fi
 

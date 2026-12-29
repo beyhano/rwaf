@@ -49,11 +49,12 @@ all run in the same process, and the admin frontend is embedded into the binary.
 **Linux (including Raspberry Pi):**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh -o install.sh
-sudo bash install.sh
+curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | bash
 ```
 
-The script detects the architecture (`x86_64` / `aarch64` / `armv7l`) **and the
+No `sudo` prefix needed: when a service setup requires root, the script
+re-runs itself with `sudo` (for local saved copies `bash install.sh` and
+`./install.sh` work the same way). The script detects the architecture (`x86_64` / `aarch64` / `armv7l`) **and the
 libc** — on Alpine Linux / musl systems it downloads the `*-linux-musl*`
 (static) asset instead of the glibc one — installs `/usr/local/bin/rwaf`, creates
 `/etc/rwaf/config.json` (from `config.example.json`) and `/var/lib/rwaf`, creates
@@ -65,7 +66,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.2.1`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.2.2`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -80,14 +81,14 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.2.1` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.2.2` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh -o install.sh
-sudo bash install.sh            # auto-selects *-linux-musl* asset; installs OpenRC service
+curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | bash
+# auto-selects *-linux-musl* asset, installs the OpenRC service, and asks sudo itself when needed
 # or directly: wget https://github.com/beyhano/rwaf/releases/latest/download/rwaf-x86_64-unknown-linux-musl.tar.gz
 ```
 
@@ -243,10 +244,11 @@ sync with any config schema change (see `AGENTS.md`).
 ### Linux — `install.sh`
 
 ```bash
-sudo ./install.sh                     # latest release, service (systemd or OpenRC)
-sudo ./install.sh --version v0.2.1    # pin a release
-sudo ./install.sh --update            # update binary, keep config/state, restart service
-sudo ./install.sh --no-systemd        # no user/service (custom dirs allowed)
+curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | bash
+bash ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
+bash ./install.sh --version v0.2.2    # pin a release
+bash ./install.sh --update            # update binary, keep config/state, restart service
+bash ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
 ```
 
@@ -271,7 +273,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.2.1
+.\install.ps1 -Version v0.2.2
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -310,7 +312,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.2.1 && git push origin v0.2.1`.
+- Create a release: `git tag v0.2.2 && git push origin v0.2.2`.
 
 ## Troubleshooting
 

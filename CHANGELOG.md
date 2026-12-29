@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.2.2] - 2026-12-30
+
+### Changed
+
+- `install.sh` now self-elevates: when a service setup needs root it re-runs
+  itself via `sudo` (`bash install.sh`, `./install.sh`, and piped
+  `curl ... | bash`; piped mode fetches itself to a temporary file and removes
+  it afterwards). Local `--no-systemd` installs still never require root.
+- `install.sh` appends standard sbin directories to `PATH` so OpenRC/systemd
+  detection and service commands work from non-root login shells (Alpine's
+  default user `PATH` excludes `/sbin`).
+- README quick start now recommends a single `curl ... | bash` line for Linux
+  and Alpine without a `sudo` prefix.
+
 ## [0.2.1] - 2026-12-30
 
 ### Added
