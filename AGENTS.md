@@ -113,15 +113,16 @@ Single process, single binary:
      containing `request_id`, `client_ip`, `reason`, `risk_score`,
      `matched_rules`, and `X-Request-Id`.
 3. **Embedded Axum web server** — served by `src/web.rs` inside the same process,
-   bound to a loopback address only (`web.listen`, e.g. `127.0.0.1:9001`). It is
-   the default upstream for requests with no matching proxy host.
+   bound to `web.listen` (e.g. `0.0.0.0:9001` or `127.0.0.1:9001`; any bind
+   address is allowed). It is the default upstream for requests with no matching
+   proxy host.
 4. **Separate admin Axum listener** — served by `src/admin.rs` on `admin.listen`
    with single-admin login (Argon2 password hash, no default password; first-run
    setup via `/api/setup`), in-memory session cookie (`HttpOnly`, `SameSite=Strict`),
    CSRF header on mutations, login rate limiting, JSON API for hosts/certificates/
-   settings, and the embedded SPA assets from `admin-ui/`. Plain HTTP on a loopback
-   address is the recommended deployment; remote exposure needs TLS/SSH tunnel or a
-   front proxy.
+   settings, and the embedded SPA assets from `admin-ui/`. Plain HTTP on any bind
+   address is allowed (login + CSRF protected); with `0.0.0.0` exposure restrict
+   access via firewall and use TLS/SSH tunnel or a front proxy for remote admin.
 5. **Persistent state and live apply** — `AppState` (admin account, proxy hosts,
    certificates with private keys, WAF/rate-limit settings, ACME account
    credentials) is persisted through `StateStore` selected by `storage.backend`
@@ -149,16 +150,17 @@ Bootstrap-only schema (`serde(deny_unknown_fields)`):
   `0.0.0.0:80` in production, `127.0.0.1:18080` locally).
 - `https`: optional `{ listen }` for the TLS edge listener (e.g. `0.0.0.0:443` in
   production). Certificates come from the dynamic resolver (uploaded or ACME).
-- `web`: `{ listen }` — loopback address for the embedded Axum default server.
-- `admin`: `{ listen }` — address for the separate admin Axum listener (plain HTTP
-  on loopback recommended).
+- `web`: `{ listen }` — bind address for the embedded Axum default server (loopback
+  or `0.0.0.0`).
+- `admin`: `{ listen }` — address for the separate admin Axum listener (loopback or
+  `0.0.0.0`; plain HTTP exposure on `0.0.0.0` should be firewall/TLS protected).
 - `storage`: `{ backend: "json" | "redb", path }` — persisted `AppState` location;
   files are created with `0600` permissions and `data/` is gitignored.
 - `acme`: optional `{ email, directory_url? }`; `email` is required when present,
   `directory_url` defaults to Let's Encrypt production. Enables automatic HTTP-01
   issuance/renewal; requires `http_listen` reachable on port 80 for validation.
-- Validation: at least one of `http_listen`/`https` is required, `web.listen` must
-  be loopback, `storage.path` non-empty, ACME email/directory URL non-empty when set.
+- Validation: at least one of `http_listen`/`https` is required, `storage.path`
+  non-empty, ACME email/directory URL non-empty when set.
 - **WAF/rate-limit settings are no longer in config.** Threshold, rules, rate
   limit and blacklist IPs live in persisted `AppState.settings` and are edited via
   the admin UI/API; defaults apply on first run (`100 rps`, burst `200`, threshold
@@ -199,7 +201,7 @@ dashboard statistics.
 | `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
 | `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist, `DynamicGuard` live swap |
 | `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, per-host WAF toggle, upstream selection, short-circuit 403/429, `X-Request-Id`, structured JSON logs |
-| `src/web.rs` | Embedded Axum default router + loopback server lifecycle (bind errors surfaced cleanly) |
+| `src/web.rs` | Embedded Axum default router + server lifecycle (bind errors surfaced cleanly) |
 | `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`), compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |
 | `README.md` / `CHANGELOG.md` | User documentation: features, setup, install, release notes |

@@ -67,7 +67,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.2.3`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.2.4`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -82,7 +82,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.2.3` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.2.4` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -151,8 +151,8 @@ environment variable):
 {
   "http_listen": "0.0.0.0:80",
   "https": { "listen": "0.0.0.0:443" },
-  "web": { "listen": "127.0.0.1:9001" },
-  "admin": { "listen": "127.0.0.1:9090" },
+  "web": { "listen": "0.0.0.0:9001" },
+  "admin": { "listen": "0.0.0.0:9090" },
   "storage": { "backend": "json", "path": "data/state.json" },
   "acme": { "email": "admin@example.com", "directory_url": null }
 }
@@ -160,9 +160,11 @@ environment variable):
 
 - `http_listen` / `https.listen` — public edge listeners (at least one required).
   `https` uses the dynamic SNI resolver; there are no static cert/key paths.
-- `web.listen` — loopback-only address for the embedded Axum default server.
-- `admin.listen` — separate admin listener (plain HTTP on loopback recommended;
-  for remote access use an SSH tunnel or put a TLS proxy in front).
+- `web.listen` — bind address for the embedded Axum default server (e.g.
+  `0.0.0.0:9001` to expose it on all interfaces, or `127.0.0.1:9001` for local only).
+- `admin.listen` — separate admin listener (login + CSRF protected). Binding
+  `0.0.0.0` exposes the admin UI/API on the network in plain HTTP; restrict it
+  with a firewall and put a TLS proxy/SSH tunnel in front for remote access.
 - `storage.backend` — `json` or `redb`; `storage.path` — persisted `AppState`.
   Switching backends does **not** migrate state; each backend starts from its own file.
 - `acme` — optional; `email` required when present, `directory_url` defaults to
@@ -224,8 +226,9 @@ sync with any config schema change (see `AGENTS.md`).
 ## Security notes
 
 - The admin listener is separate from the edge; it is not reachable through the
-  proxy route table. Default is loopback plain HTTP — use SSH tunnel/TLS proxy
-  for remote administration.
+  proxy route table. The example config binds it to `0.0.0.0:9090` in plain HTTP
+  (login + CSRF protected) — restrict it with a firewall and use a TLS proxy or
+  SSH tunnel for remote administration, or bind `127.0.0.1:9090` to keep it local.
 - No default admin credentials; first-run setup creates the account.
 - Session cookies: `HttpOnly; SameSite=Strict`; CSRF token required on mutating
   API calls; login rate-limited per IP.
@@ -247,7 +250,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.2.3    # pin a release
+sh ./install.sh --version v0.2.4    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -274,7 +277,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.2.3
+.\install.ps1 -Version v0.2.4
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -313,7 +316,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.2.3 && git push origin v0.2.3`.
+- Create a release: `git tag v0.2.4 && git push origin v0.2.4`.
 
 ## Troubleshooting
 

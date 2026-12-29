@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.2.4] - 2026-12-30
+
+### Changed
+
+- `web.listen` is no longer restricted to loopback addresses (removed the
+  validation and `src/web.rs` startup check, matching `admin.listen`). Both the
+  embedded web server and the admin listener can bind `0.0.0.0` (e.g.
+  `0.0.0.0:9001` / `0.0.0.0:9090`) or any interface address.
+- `config.example.json` and local `config.json` now bind `web.listen` to
+  `0.0.0.0:9001` and `admin.listen` to `0.0.0.0:9090`; README/AGENTS note that
+  exposing plain HTTP admin on `0.0.0.0` should be firewall/TLS protected.
+- Config/web tests updated for non-loopback listeners.
+
 ## [0.2.3] - 2026-12-30
 
 ### Changed

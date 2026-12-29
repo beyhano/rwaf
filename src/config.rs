@@ -88,11 +88,6 @@ impl Config {
                 "at least one of http_listen or https must be configured".to_string(),
             ));
         }
-        if !self.web.listen.ip().is_loopback() {
-            return Err(ConfigError::Invalid(
-                "web.listen must be a loopback address".to_string(),
-            ));
-        }
         if self.storage.path.as_os_str().is_empty() {
             return Err(ConfigError::Invalid(
                 "storage.path must not be empty".to_string(),
@@ -219,15 +214,17 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_loopback_web_listen() {
+    fn allows_non_loopback_web_and_admin_listen() {
         let raw = r#"{
             "http_listen": "0.0.0.0:8080",
             "web": { "listen": "0.0.0.0:9001" },
-            "admin": { "listen": "127.0.0.1:9090" },
+            "admin": { "listen": "0.0.0.0:9090" },
             "storage": { "backend": "json", "path": "data/state.json" }
         }"#;
         let cfg: Config = serde_json::from_str(raw).unwrap();
-        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+        assert!(cfg.validate().is_ok());
+        assert_eq!(cfg.web.listen.to_string(), "0.0.0.0:9001");
+        assert_eq!(cfg.admin.listen.to_string(), "0.0.0.0:9090");
     }
 
     #[test]

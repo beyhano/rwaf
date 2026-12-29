@@ -1,8 +1,8 @@
 {
   "http_listen": "0.0.0.0:80",
   "https": null,
-  "web": { "listen": "127.0.0.1:9001" },
-  "admin": { "listen": "127.0.0.1:9090" },
+  "web": { "listen": "0.0.0.0:9001" },
+  "admin": { "listen": "0.0.0.0:9090" },
   "storage": { "backend": "json", "path": "data/state.json" },
   "acme": { "email": "admin@example.com", "directory_url": null }
 }

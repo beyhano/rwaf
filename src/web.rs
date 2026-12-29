@@ -25,7 +25,6 @@ pub struct WebHandle {
 
 #[derive(Debug)]
 pub enum WebError {
-    NonLoopback(String),
     Bind(std::io::Error),
     Runtime(std::io::Error),
     Thread(std::io::Error),
@@ -34,9 +33,6 @@ pub enum WebError {
 impl fmt::Display for WebError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            WebError::NonLoopback(addr) => {
-                write!(f, "web server listen address must be loopback: {addr}")
-            }
             WebError::Bind(err) => write!(f, "failed to bind web server listener: {err}"),
             WebError::Runtime(err) => write!(f, "failed to build web server runtime: {err}"),
             WebError::Thread(err) => write!(f, "failed to spawn web server thread: {err}"),
@@ -47,16 +43,12 @@ impl fmt::Display for WebError {
 impl std::error::Error for WebError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            WebError::NonLoopback(_) => None,
             WebError::Bind(err) | WebError::Runtime(err) | WebError::Thread(err) => Some(err),
         }
     }
 }
 
 pub fn start(listen: SocketAddr) -> Result<WebHandle, WebError> {
-    if !listen.ip().is_loopback() {
-        return Err(WebError::NonLoopback(listen.to_string()));
-    }
     let std_listener = std::net::TcpListener::bind(listen).map_err(WebError::Bind)?;
     std_listener.set_nonblocking(true).map_err(WebError::Bind)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -89,9 +81,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn start_rejects_non_loopback() {
-        let addr: SocketAddr = "0.0.0.0:9001".parse().unwrap();
-        assert!(matches!(start(addr), Err(WebError::NonLoopback(_))));
+    fn start_accepts_non_loopback() {
+        let addr: SocketAddr = "0.0.0.0:0".parse().unwrap();
+        assert!(start(addr).is_ok());
     }
 
     #[test]
