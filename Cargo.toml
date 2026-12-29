@@ -4,3 +4,16 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+aho-corasick = "1.1.5"
+arc-swap = "1.9.5"
+async-trait = "0.1.95"
+dashmap = "6.2.1"
+governor = "0.10.4"
+percent-encoding = "2.3.2"
+pingora = { version = "0.9.1", features = ["lb", "proxy", "rustls"] }
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.1", features = ["full"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["json", "env-filter"] }
