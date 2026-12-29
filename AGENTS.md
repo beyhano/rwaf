@@ -11,6 +11,24 @@ built on Cloudflare Pingora. In this project the edge proxy/WAF and the web
 application run in the same binary/process; no nginx, caddy, or external reverse
 proxy is used. All work must obey the hard constraints below without exception.
 
+## Persistent memory (memo MCP) — mandatory
+
+- Always use the **memo MCP server** (`memo_*` tools) as the primary persistent memory:
+  `memo_mem_save`, `memo_mem_search`, `memo_mem_context`, `memo_mem_session_summary`,
+  `memo_rag_search`, `memo_rag_query`, `memo_rag_ingest`.
+- Before architecture, design, or non-trivial code decisions, consult the knowledge
+  base: `memo_rag_search` / `memo_rag_query`, then `memo_mem_search` / `memo_mem_context`.
+- Proactively call `memo_mem_save` (without waiting to be asked) after decisions,
+  conventions, bugfixes, feature work, discoveries, config/environment changes, or
+  user confirmations/preferences. Use stable `topic_key` values for evolving topics
+  and resolve `judgment_required` conflicts with `memo_mem_judge`.
+- Ingest durable knowledge (architecture decisions, rules, conventions, bugfixes)
+  into RAG with `memo_rag_ingest` using a stable `doc_id`.
+- Before ending a session (or saying "done"), call `memo_mem_session_summary` with
+  goal, instructions, discoveries, accomplished, next steps, and relevant files.
+- If memo MCP tools are unavailable in a session, fall back to Engram (`mem_*`) and
+  note the fallback explicitly. Never skip persistence silently.
+
 ## Non-negotiable hard constraints
 
 ### A. Dependency management (`Cargo.toml`)
