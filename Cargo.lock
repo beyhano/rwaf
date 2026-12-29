@@ -2355,6 +2355,7 @@ dependencies = [
  "argon2",
  "async-trait",
  "axum",
+ "bytes",
  "dashmap 6.2.1",
  "getrandom 0.4.4",
  "governor",
