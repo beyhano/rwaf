@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod certs;
 pub mod config;
 pub mod normalize;
 pub mod proxy;
