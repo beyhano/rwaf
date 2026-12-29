@@ -1,0 +1,9 @@
+{
+  "listen": "0.0.0.0:8080",
+  "upstream": { "address": "127.0.0.1:9000", "tls": false, "sni": "" },
+  "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+  "tls": null,
+  "blacklist_ips": [],
+  "threshold": 5,
+  "rules": []
+}
