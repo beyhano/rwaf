@@ -1,6 +1,9 @@
-use crate::config::{RuleConfig, RuleKind as ConfigRuleKind};
+use crate::config::{RuleConfig, RuleKind as ConfigRuleKind, RuleTarget};
 use crate::normalize;
-use crate::state::WafSettings;
+use crate::state::{
+    DEFAULT_BODY_INSPECTION_LIMIT_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES, SecurityHeadersSettings,
+    WafMode, WafSettings,
+};
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use arc_swap::ArcSwap;
 use pingora::http::RequestHeader;
@@ -19,6 +22,7 @@ pub struct RuleSpec {
     pub id: Arc<str>,
     pub category: Arc<str>,
     pub kind: RuleKind,
+    pub target: RuleTarget,
     pub pattern: String,
     pub score: u32,
 }
@@ -29,6 +33,7 @@ impl RuleSpec {
             id: Arc::from(id),
             category: Arc::from(category),
             kind: RuleKind::Literal,
+            target: RuleTarget::Any,
             pattern: pattern.to_owned(),
             score,
         }
@@ -39,9 +44,15 @@ impl RuleSpec {
             id: Arc::from(id),
             category: Arc::from(category),
             kind: RuleKind::Regex,
+            target: RuleTarget::Any,
             pattern: pattern.to_owned(),
             score,
         }
+    }
+
+    pub fn with_target(mut self, target: RuleTarget) -> Self {
+        self.target = target;
+        self
     }
 }
 
@@ -55,10 +66,72 @@ impl From<&RuleConfig> for RuleSpec {
             id: Arc::from(cfg.id.as_str()),
             category: Arc::from(cfg.category.as_str()),
             kind,
+            target: cfg.target,
             pattern: cfg.pattern.clone(),
             score: cfg.score,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FieldContext {
+    Path,
+    Query,
+    UserAgent,
+    Referer,
+    Cookie,
+    OtherHeader,
+    Body,
+}
+
+fn matches_target(target: RuleTarget, ctx: FieldContext) -> bool {
+    match target {
+        RuleTarget::Any => true,
+        RuleTarget::Path => ctx == FieldContext::Path,
+        RuleTarget::Query => ctx == FieldContext::Query,
+        RuleTarget::Headers => matches!(
+            ctx,
+            FieldContext::UserAgent
+                | FieldContext::Referer
+                | FieldContext::Cookie
+                | FieldContext::OtherHeader
+        ),
+        RuleTarget::UserAgent => ctx == FieldContext::UserAgent,
+        RuleTarget::Referer => ctx == FieldContext::Referer,
+        RuleTarget::Cookie => ctx == FieldContext::Cookie,
+        RuleTarget::Body => ctx == FieldContext::Body,
+    }
+}
+
+/// Returns `(should_inspect, is_form_urlencoded)` for a request `Content-Type`.
+/// Inspects JSON, XML, form-urlencoded, GraphQL, JS, text/*, and missing headers;
+/// skips binary/multipart payloads.
+pub fn is_inspectable_content_type(content_type: Option<&str>) -> (bool, bool) {
+    let Some(raw) = content_type else {
+        return (true, false);
+    };
+    let media_type = raw
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if media_type.is_empty() {
+        return (true, false);
+    }
+    if media_type == "application/x-www-form-urlencoded" {
+        return (true, true);
+    }
+    if matches!(
+        media_type.as_str(),
+        "application/json" | "application/xml" | "application/graphql" | "application/javascript"
+    ) || media_type.starts_with("text/")
+        || media_type.ends_with("+json")
+        || media_type.ends_with("+xml")
+    {
+        return (true, false);
+    }
+    (false, false)
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +145,8 @@ pub struct MatchedRule {
 pub struct Verdict {
     pub score: u32,
     pub matched: Vec<MatchedRule>,
+    pub mode: WafMode,
+    pub would_block: bool,
     pub blocked: bool,
 }
 
@@ -104,6 +179,10 @@ impl std::error::Error for WafError {
 
 struct RuleSet {
     threshold: u32,
+    mode: WafMode,
+    max_request_body_bytes: Option<u64>,
+    body_inspection_limit_bytes: Option<u64>,
+    security_headers: Arc<SecurityHeadersSettings>,
     prefilter: AhoCorasick,
     prefilter_rules: Vec<RuleSpec>,
     deep: regex::RegexSet,
@@ -111,7 +190,14 @@ struct RuleSet {
 }
 
 impl RuleSet {
-    fn build(threshold: u32, rules: &[RuleSpec]) -> Result<Self, WafError> {
+    fn build(
+        threshold: u32,
+        rules: &[RuleSpec],
+        mode: WafMode,
+        max_request_body_bytes: Option<u64>,
+        body_inspection_limit_bytes: Option<u64>,
+        security_headers: Arc<SecurityHeadersSettings>,
+    ) -> Result<Self, WafError> {
         if threshold == 0 {
             return Err(WafError::Invalid(
                 "threshold must be greater than 0".to_string(),
@@ -157,6 +243,10 @@ impl RuleSet {
 
         Ok(Self {
             threshold,
+            mode,
+            max_request_body_bytes,
+            body_inspection_limit_bytes,
+            security_headers,
             prefilter,
             prefilter_rules,
             deep,
@@ -176,17 +266,21 @@ impl RuleSet {
         });
     }
 
-    fn scan_field(&self, field: &str, verdict: &mut Verdict) {
+    fn scan_field(&self, field: &str, ctx: FieldContext, verdict: &mut Verdict) {
         if field.is_empty() {
             return;
         }
         for found in self.prefilter.find_overlapping_iter(field) {
-            if let Some(rule) = self.prefilter_rules.get(found.pattern().as_usize()) {
+            if let Some(rule) = self.prefilter_rules.get(found.pattern().as_usize())
+                && matches_target(rule.target, ctx)
+            {
                 Self::record(verdict, rule);
             }
         }
         for index in self.deep.matches(field).iter() {
-            if let Some(rule) = self.deep_rules.get(index) {
+            if let Some(rule) = self.deep_rules.get(index)
+                && matches_target(rule.target, ctx)
+            {
                 Self::record(verdict, rule);
             }
         }
@@ -199,7 +293,14 @@ fn build_rule_set(settings: &WafSettings) -> Result<RuleSet, WafError> {
     } else {
         settings.rules.iter().map(RuleSpec::from).collect()
     };
-    RuleSet::build(settings.threshold, &rules)
+    RuleSet::build(
+        settings.threshold,
+        &rules,
+        settings.mode,
+        settings.max_request_body_bytes,
+        settings.body_inspection_limit_bytes,
+        Arc::new(settings.security_headers.clone()),
+    )
 }
 
 pub struct WafEngine {
@@ -208,7 +309,14 @@ pub struct WafEngine {
 
 impl WafEngine {
     pub fn new(threshold: u32, rules: Vec<RuleSpec>) -> Result<Self, WafError> {
-        let set = RuleSet::build(threshold, &rules)?;
+        let set = RuleSet::build(
+            threshold,
+            &rules,
+            WafMode::Block,
+            Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
+            Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
+            Arc::new(SecurityHeadersSettings::default()),
+        )?;
         Ok(Self {
             rules: ArcSwap::from_pointee(set),
         })
@@ -225,9 +333,34 @@ impl WafEngine {
         })
     }
 
+    pub fn mode(&self) -> WafMode {
+        self.rules.load().mode
+    }
+
+    pub fn max_request_body_bytes(&self) -> Option<u64> {
+        self.rules.load().max_request_body_bytes
+    }
+
+    pub fn body_inspection_limit_bytes(&self) -> Option<u64> {
+        self.rules.load().body_inspection_limit_bytes
+    }
+
+    pub fn security_headers(&self) -> Arc<SecurityHeadersSettings> {
+        Arc::clone(&self.rules.load().security_headers)
+    }
+
     /// Lock-free rule swap: builds the new set first, then atomically stores it.
+    /// Preserves the currently active WAF mode, body limits, and security headers.
     pub fn reload(&self, threshold: u32, rules: Vec<RuleSpec>) -> Result<(), WafError> {
-        let set = RuleSet::build(threshold, &rules)?;
+        let current = self.rules.load();
+        let set = RuleSet::build(
+            threshold,
+            &rules,
+            current.mode,
+            current.max_request_body_bytes,
+            current.body_inspection_limit_bytes,
+            Arc::clone(&current.security_headers),
+        )?;
         self.rules.store(Arc::new(set));
         Ok(())
     }
@@ -246,20 +379,60 @@ impl WafEngine {
         let mut verdict = Verdict::default();
 
         let path = normalize::decode_percent(req.uri.path());
-        set.scan_field(&path, &mut verdict);
+        set.scan_field(&path, FieldContext::Path, &mut verdict);
 
         if let Some(query) = req.uri.query() {
             let decoded_query = normalize::decode_query(query);
-            set.scan_field(&decoded_query, &mut verdict);
+            set.scan_field(&decoded_query, FieldContext::Query, &mut verdict);
         }
 
-        for (_name, value) in req.headers.iter() {
+        for (name, value) in req.headers.iter() {
+            let ctx = if name.as_str().eq_ignore_ascii_case("user-agent") {
+                FieldContext::UserAgent
+            } else if name.as_str().eq_ignore_ascii_case("referer") {
+                FieldContext::Referer
+            } else if name.as_str().eq_ignore_ascii_case("cookie") {
+                FieldContext::Cookie
+            } else {
+                FieldContext::OtherHeader
+            };
             let raw = String::from_utf8_lossy(value.as_bytes());
             let decoded = normalize::decode_percent(raw.as_ref());
-            set.scan_field(&decoded, &mut verdict);
+            set.scan_field(&decoded, ctx, &mut verdict);
         }
 
-        verdict.blocked = verdict.score >= set.threshold;
+        verdict.mode = set.mode;
+        verdict.would_block = verdict.score >= set.threshold;
+        verdict.blocked = verdict.would_block && set.mode == WafMode::Block;
+        verdict
+    }
+
+    /// Inspect a bounded request body buffer and combine/dedupe matches with
+    /// the prior header/path/query verdict.
+    pub fn inspect_body(
+        &self,
+        body: &[u8],
+        form_urlencoded: bool,
+        existing_score: u32,
+        existing_matched: &[MatchedRule],
+    ) -> Verdict {
+        let set = self.rules.load();
+        let mut verdict = Verdict {
+            score: existing_score,
+            matched: existing_matched.to_vec(),
+            mode: set.mode,
+            would_block: false,
+            blocked: false,
+        };
+        let raw = String::from_utf8_lossy(body);
+        let decoded = if form_urlencoded {
+            normalize::decode_query(raw.as_ref())
+        } else {
+            normalize::decode_percent(raw.as_ref())
+        };
+        set.scan_field(&decoded, FieldContext::Body, &mut verdict);
+        verdict.would_block = verdict.score >= set.threshold;
+        verdict.blocked = verdict.would_block && set.mode == WafMode::Block;
         verdict
     }
 }
@@ -268,15 +441,18 @@ impl WafEngine {
 /// payloads, regex deep analysis for SQLi/XSS/LFI/RCE, anomaly-scored.
 pub fn builtin_rules() -> Vec<RuleSpec> {
     vec![
-        // Literal rules (Aho-Corasick, O(n) single pass)
-        RuleSpec::literal("ua-sqlmap", "scanner", "sqlmap", 10),
-        RuleSpec::literal("ua-nikto", "scanner", "nikto", 10),
-        RuleSpec::literal("ua-nmap", "scanner", "nmap", 8),
-        RuleSpec::literal("ua-masscan", "scanner", "masscan", 10),
-        RuleSpec::literal("ua-nuclei", "scanner", "nuclei", 10),
-        RuleSpec::literal("ua-gobuster", "scanner", "gobuster", 8),
-        RuleSpec::literal("ua-dirbuster", "scanner", "dirbuster", 8),
-        RuleSpec::literal("ua-wpscan", "scanner", "wpscan", 10),
+        // Scanner User-Agent rules (scoped to User-Agent to avoid path/body FPs)
+        RuleSpec::literal("ua-sqlmap", "scanner", "sqlmap", 10).with_target(RuleTarget::UserAgent),
+        RuleSpec::literal("ua-nikto", "scanner", "nikto", 10).with_target(RuleTarget::UserAgent),
+        RuleSpec::literal("ua-nmap", "scanner", "nmap", 8).with_target(RuleTarget::UserAgent),
+        RuleSpec::literal("ua-masscan", "scanner", "masscan", 10)
+            .with_target(RuleTarget::UserAgent),
+        RuleSpec::literal("ua-nuclei", "scanner", "nuclei", 10).with_target(RuleTarget::UserAgent),
+        RuleSpec::literal("ua-gobuster", "scanner", "gobuster", 8)
+            .with_target(RuleTarget::UserAgent),
+        RuleSpec::literal("ua-dirbuster", "scanner", "dirbuster", 8)
+            .with_target(RuleTarget::UserAgent),
+        RuleSpec::literal("ua-wpscan", "scanner", "wpscan", 10).with_target(RuleTarget::UserAgent),
         RuleSpec::literal("xss-script-tag", "xss", "<script", 5),
         RuleSpec::literal("xss-javascript-uri", "xss", "javascript:", 5),
         RuleSpec::literal("xss-onerror", "xss", "onerror=", 5),
@@ -360,10 +536,18 @@ mod tests {
             rate_limit: RateLimitSettings {
                 requests_per_second: 10,
                 burst_size: None,
+                uri_requests_per_second: None,
+                uri_burst_size: None,
             },
             blacklist_ips: Vec::new(),
+            allowlist_ips: Vec::new(),
+            trusted_proxies: Vec::new(),
             threshold,
             rules,
+            mode: WafMode::Block,
+            max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
+            body_inspection_limit_bytes: Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
+            security_headers: SecurityHeadersSettings::default(),
         }
     }
 
@@ -472,6 +656,7 @@ mod tests {
                 id: "custom-secret".to_string(),
                 category: "custom".to_string(),
                 kind: ConfigRuleKind::Literal,
+                target: RuleTarget::Any,
                 pattern: "top-secret".to_string(),
                 score: 9,
             }],
@@ -505,6 +690,7 @@ mod tests {
                 id: "bad-regex".to_string(),
                 category: "sqli".to_string(),
                 kind: ConfigRuleKind::Regex,
+                target: RuleTarget::Any,
                 pattern: "(".to_string(),
                 score: 5,
             }],
@@ -528,6 +714,7 @@ mod tests {
                 id: "custom-secret".to_string(),
                 category: "custom".to_string(),
                 kind: ConfigRuleKind::Literal,
+                target: RuleTarget::Any,
                 pattern: "top-secret".to_string(),
                 score: 6,
             }],
@@ -566,6 +753,7 @@ mod tests {
                 id: "bad-regex".to_string(),
                 category: "sqli".to_string(),
                 kind: ConfigRuleKind::Regex,
+                target: RuleTarget::Any,
                 pattern: "(".to_string(),
                 score: 5,
             }],
@@ -691,5 +879,211 @@ mod tests {
             Err(WafError::Invalid(_))
         ));
         assert!(WafEngine::new(5, vec![RuleSpec::literal("r3", "xss", "abc", 5)]).is_ok());
+    }
+
+    #[test]
+    fn monitor_mode_flags_without_blocking_and_swaps_live() {
+        let mut cfg = settings(
+            5,
+            vec![RuleConfig {
+                id: "xss-script".to_string(),
+                category: "xss".to_string(),
+                kind: ConfigRuleKind::Literal,
+                target: RuleTarget::Any,
+                pattern: "<script".to_string(),
+                score: 5,
+            }],
+        );
+        cfg.mode = WafMode::Monitor;
+        cfg.max_request_body_bytes = Some(1024);
+
+        let waf = WafEngine::from_settings(&cfg).unwrap();
+        assert_eq!(waf.mode(), WafMode::Monitor);
+        assert_eq!(waf.max_request_body_bytes(), Some(1024));
+
+        let req = get_request(b"/search?q=%3Cscript");
+        let verdict = waf.inspect(&req);
+        assert_eq!(verdict.mode, WafMode::Monitor);
+        assert!(verdict.would_block);
+        assert!(!verdict.blocked);
+
+        cfg.mode = WafMode::Block;
+        cfg.max_request_body_bytes = None;
+        waf.apply_settings(&cfg).unwrap();
+        assert_eq!(waf.mode(), WafMode::Block);
+        assert_eq!(waf.max_request_body_bytes(), None);
+
+        let verdict = waf.inspect(&req);
+        assert_eq!(verdict.mode, WafMode::Block);
+        assert!(verdict.would_block);
+        assert!(verdict.blocked);
+    }
+
+    #[test]
+    fn targeted_rules_only_match_designated_fields() {
+        let waf = engine(
+            5,
+            vec![
+                RuleSpec::literal("ua-only", "scanner", "sqlmap", 10)
+                    .with_target(RuleTarget::UserAgent),
+                RuleSpec::literal("path-only", "path", "secret-admin", 6)
+                    .with_target(RuleTarget::Path),
+                RuleSpec::literal("query-only", "query", "drop_table", 6)
+                    .with_target(RuleTarget::Query),
+                RuleSpec::literal("referer-only", "referer", "evil.test", 6)
+                    .with_target(RuleTarget::Referer),
+                RuleSpec::literal("cookie-only", "cookie", "forged=1", 6)
+                    .with_target(RuleTarget::Cookie),
+                RuleSpec::literal("headers-only", "header", "x-bad", 6)
+                    .with_target(RuleTarget::Headers),
+                RuleSpec::literal("body-only", "body", "payload-bad", 6)
+                    .with_target(RuleTarget::Body),
+            ],
+        );
+
+        let mut clean = get_request(b"/docs/sqlmap?q=secret-admin&r=evil.test&c=forged=1");
+        clean.insert_header("User-Agent", "Mozilla/5.0").unwrap();
+        clean
+            .insert_header("Referer", "https://example.test/payload-bad")
+            .unwrap();
+        assert!(!waf.inspect(&clean).blocked);
+
+        let mut ua = get_request(b"/");
+        ua.insert_header("User-Agent", "sqlmap/1.7").unwrap();
+        assert_eq!(waf.inspect(&ua).matched[0].id.as_ref(), "ua-only");
+
+        assert_eq!(
+            waf.inspect(&get_request(b"/secret-admin")).matched[0]
+                .id
+                .as_ref(),
+            "path-only"
+        );
+        assert_eq!(
+            waf.inspect(&get_request(b"/?x=drop_table")).matched[0]
+                .id
+                .as_ref(),
+            "query-only"
+        );
+
+        let mut referer = get_request(b"/");
+        referer
+            .insert_header("Referer", "https://evil.test/")
+            .unwrap();
+        assert_eq!(waf.inspect(&referer).matched[0].id.as_ref(), "referer-only");
+
+        let mut cookie = get_request(b"/");
+        cookie.insert_header("Cookie", "a=1; forged=1").unwrap();
+        assert_eq!(waf.inspect(&cookie).matched[0].id.as_ref(), "cookie-only");
+
+        let mut header = get_request(b"/");
+        header.insert_header("X-Custom", "x-bad").unwrap();
+        assert_eq!(waf.inspect(&header).matched[0].id.as_ref(), "headers-only");
+
+        let body_verdict = waf.inspect_body(b"payload-bad", false, 0, &[]);
+        assert!(body_verdict.blocked);
+        assert_eq!(body_verdict.matched[0].id.as_ref(), "body-only");
+    }
+
+    #[test]
+    fn builtin_scanner_ua_does_not_false_positive_on_path() {
+        let waf = WafEngine::builtin(5).unwrap();
+        let mut req = get_request(b"/docs/sqlmap");
+        req.insert_header("User-Agent", "Mozilla/5.0").unwrap();
+        assert!(!waf.inspect(&req).blocked);
+
+        let mut scanner = get_request(b"/");
+        scanner.insert_header("User-Agent", "sqlmap/1.7").unwrap();
+        assert!(waf.inspect(&scanner).blocked);
+    }
+
+    #[test]
+    fn inspect_body_decodes_dedupes_and_respects_monitor_mode() {
+        let mut cfg = settings(
+            6,
+            vec![
+                RuleConfig {
+                    id: "sqli-or".to_string(),
+                    category: "sqli".to_string(),
+                    kind: ConfigRuleKind::Regex,
+                    target: RuleTarget::Body,
+                    pattern: r"union\s+select".to_string(),
+                    score: 4,
+                },
+                RuleConfig {
+                    id: "hdr-flag".to_string(),
+                    category: "custom".to_string(),
+                    kind: ConfigRuleKind::Literal,
+                    target: RuleTarget::Any,
+                    pattern: "flagged".to_string(),
+                    score: 3,
+                },
+            ],
+        );
+        let waf = WafEngine::from_settings(&cfg).unwrap();
+
+        let mut req = get_request(b"/api");
+        req.insert_header("X-Test", "flagged").unwrap();
+        let hdr_verdict = waf.inspect(&req);
+        assert_eq!(hdr_verdict.score, 3);
+        assert!(!hdr_verdict.blocked);
+
+        let combined = waf.inspect_body(
+            b"q=union+select+1&x=flagged",
+            true,
+            hdr_verdict.score,
+            &hdr_verdict.matched,
+        );
+        assert_eq!(combined.score, 7);
+        assert_eq!(combined.matched.len(), 2);
+        assert!(combined.blocked);
+
+        cfg.mode = WafMode::Monitor;
+        waf.apply_settings(&cfg).unwrap();
+        let monitored = waf.inspect_body(
+            br#"{"q":"union select 1"}"#,
+            false,
+            hdr_verdict.score,
+            &hdr_verdict.matched,
+        );
+        assert_eq!(monitored.score, 7);
+        assert!(monitored.would_block);
+        assert!(!monitored.blocked);
+    }
+
+    #[test]
+    fn is_inspectable_content_type_filters_binary_and_multipart() {
+        assert_eq!(is_inspectable_content_type(None), (true, false));
+        assert_eq!(
+            is_inspectable_content_type(Some("application/json; charset=utf-8")),
+            (true, false)
+        );
+        assert_eq!(
+            is_inspectable_content_type(Some("application/problem+json")),
+            (true, false)
+        );
+        assert_eq!(
+            is_inspectable_content_type(Some("application/x-www-form-urlencoded")),
+            (true, true)
+        );
+        assert_eq!(
+            is_inspectable_content_type(Some("text/plain")),
+            (true, false)
+        );
+        assert_eq!(
+            is_inspectable_content_type(Some("application/xml")),
+            (true, false)
+        );
+        assert_eq!(
+            is_inspectable_content_type(Some("application/octet-stream")),
+            (false, false)
+        );
+        assert_eq!(
+            is_inspectable_content_type(Some("multipart/form-data; boundary=abc")),
+            (false, false)
+        );
+        assert_eq!(
+            is_inspectable_content_type(Some("image/png")),
+            (false, false)
+        );
     }
 }

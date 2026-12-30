@@ -281,7 +281,71 @@
       "Update available": "Güncelleme mevcut",
       "Check failed": "Kontrol başarısız",
       "Checking for updates…": "Güncellemeler kontrol ediliyor…",
-      "No newer release available.": "Daha yeni bir sürüm yok."
+      "No newer release available.": "Daha yeni bir sürüm yok.",
+      "WAF mode": "WAF modu",
+      "Block": "Engelle",
+      "Monitor (log only)": "İzle (yalnızca log)",
+      "Enforce WAF rule blocks (403) or log detections without blocking. Rate limits, IP blacklist and size limits stay active.": "WAF kural engellemelerini (403) uygula veya engellemeden yalnızca logla. Hız sınırı, IP kara listesi ve boyut sınırları aktif kalır.",
+      "Max request body (bytes)": "Maks. istek gövdesi (bayt)",
+      "Optional (default 10485760 = 10 MiB). Leave empty for unlimited.": "İsteğe bağlı (varsayılan 10485760 = 10 MiB). Sınırsız için boş bırakın.",
+      "Unlimited": "Sınırsız",
+      "Max request body must be a positive integer or left empty.": "Maks. istek gövdesi pozitif bir tam sayı olmalı veya boş bırakılmalıdır.",
+      "Inherit global": "Genel ayarı kullan",
+      "Optional per-host override in bytes. Leave empty to use global setting.": "Bayt cinsinden isteğe bağlı host sınırı. Genel ayarı kullanmak için boş bırakın.",
+      "Blacklisted IPs / CIDRs": "Kara liste IP / CIDR",
+      "One IP address or CIDR range per line (e.g. 203.0.113.10 or 198.51.100.0/24).": "Her satıra bir IP veya CIDR aralığı (örn. 203.0.113.10 veya 198.51.100.0/24).",
+      "Allowlisted IPs / CIDRs": "İzin listesi IP / CIDR",
+      "Trusted IPs or CIDRs that bypass blacklist, rate limiting and WAF rules.": "Kara liste, hız sınırı ve WAF kurallarını atlayan güvenilir IP/CIDR'ler.",
+      "Trusted proxies (CIDRs)": "Güvenilir proxy'ler (CIDR)",
+      "Upstream proxy/LB IPs or CIDRs trusted for X-Forwarded-For / X-Real-IP headers.": "X-Forwarded-For / X-Real-IP başlıkları için güvenilen ön proxy/LB IP veya CIDR'leri.",
+      "Per-URI requests/sec": "URI başına istek/sn",
+      "Optional limit per client IP + host + path. Leave empty to disable.": "İstemci IP + host + yol başına isteğe bağlı limit. Kapatmak için boş bırakın.",
+      "Per-URI burst size": "URI başına burst",
+      "Optional burst for per-URI limit (defaults to per-URI RPS).": "URI limiti için isteğe bağlı burst (varsayılan: URI RPS).",
+      "Disabled": "Kapalı",
+      "Per-URI requests per second must be a positive integer or left empty.": "URI başına saniyedeki istek pozitif bir tam sayı olmalı veya boş bırakılmalıdır.",
+      "Per-URI burst size must be a positive integer or left empty.": "URI başına burst boyutu pozitif bir tam sayı olmalı veya boş bırakılmalıdır.",
+      "Per-URI burst size requires per-URI requests per second.": "URI burst boyutu için URI başına saniyedeki istek girilmelidir.",
+      "Target": "Hedef",
+      "Rule target": "Kural hedefi",
+      "any": "tümü",
+      "path": "yol",
+      "query": "sorgu",
+      "headers": "başlıklar",
+      "user_agent": "user_agent",
+      "referer": "referer",
+      "cookie": "çerez",
+      "body": "gövde",
+      "Body inspection limit (bytes)": "Gövde tarama sınırı (bayt)",
+      "Inspect up to N bytes of JSON/form/text request bodies (default 65536 = 64 KiB, max 10 MiB). Leave empty to disable.": "JSON/form/metin istek gövdelerinin ilk N baytını tara (varsayılan 65536 = 64 KiB, maks 10 MiB). Kapatmak için boş bırakın.",
+      "Body inspection limit must be between 1 and 10485760 bytes or left empty.": "Gövde tarama sınırı 1 ile 10485760 bayt arasında olmalı veya boş bırakılmalıdır.",
+      "Response security headers": "Yanıt güvenlik başlıkları",
+      "Enable security headers": "Güvenlik başlıklarını etkinleştir",
+      "Strip leaky server headers (Server, X-Powered-By, etc.) and inject security headers on proxied responses.": "Proxy yanıtlarında sızdırılan sunucu başlıklarını (Server, X-Powered-By vb.) temizle ve güvenlik başlıklarını ekle.",
+      "Strip Server / X-Powered-By headers": "Server / X-Powered-By başlıklarını temizle",
+      "Remove Server, X-Powered-By, X-AspNet-Version, and X-AspNetMvc-Version from upstream responses.": "Üst kaynak yanıtlarından Server, X-Powered-By, X-AspNet-Version ve X-AspNetMvc-Version başlıklarını kaldır.",
+      "Send X-Content-Type-Options: nosniff": "X-Content-Type-Options: nosniff gönder",
+      "Prevent MIME-type sniffing by browsers.": "Tarayıcıların MIME türü tahmin etmesini engelle.",
+      "X-Frame-Options": "X-Frame-Options",
+      "e.g. SAMEORIGIN or DENY. Leave empty to omit.": "Örn. SAMEORIGIN veya DENY. Göndermemek için boş bırakın.",
+      "Referrer-Policy": "Referrer-Policy",
+      "e.g. strict-origin-when-cross-origin. Leave empty to omit.": "Örn. strict-origin-when-cross-origin. Göndermemek için boş bırakın.",
+      "Strict-Transport-Security (HSTS)": "Strict-Transport-Security (HSTS)",
+      "Sent on HTTPS responses only. Leave empty to omit.": "Yalnızca HTTPS yanıtlarında gönderilir. Göndermemek için boş bırakın.",
+      "Content-Security-Policy": "Content-Security-Policy",
+      "Optional CSP header value. Leave empty to omit.": "İsteğe bağlı CSP başlık değeri. Göndermemek için boş bırakın.",
+      "Header value must not contain CR or LF characters.": "Başlık değeri CR veya LF karakteri içermemelidir.",
+      "Additional upstreams (host:port)": "Ek üst kaynaklar (host:port)",
+      "Optional backup/load-balanced targets, one host:port per line (round-robin with failover).": "İsteğe bağlı yedek/yük dengeleme hedefleri, satır başına bir host:port (round-robin + failover).",
+      "Connect timeout (ms)": "Bağlantı zaman aşımı (ms)",
+      "Default 5000 ms.": "Varsayılan 5000 ms.",
+      "Read timeout (ms)": "Okuma zaman aşımı (ms)",
+      "Default 30000 ms.": "Varsayılan 30000 ms.",
+      "Write timeout (ms)": "Yazma zaman aşımı (ms)",
+      "Health check interval (s)": "Sağlık kontrolü aralığı (sn)",
+      "Optional TCP probe interval (defaults to 10s when multiple upstreams are set).": "İsteğe bağlı TCP kontrol aralığı (çoklu üst kaynakta varsayılan 10 sn).",
+      "Additional upstream '{line}' must be in host:port format with port 1–65535.": "Ek üst kaynak '{line}' 1–65535 arası port ile host:port biçiminde olmalıdır.",
+      "Timeout and health check values must be positive integers or left empty.": "Zaman aşımı ve sağlık kontrolü değerleri pozitif tam sayı olmalı veya boş bırakılmalıdır."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -547,7 +611,71 @@
       "Update available": "Update verfügbar",
       "Check failed": "Prüfung fehlgeschlagen",
       "Checking for updates…": "Suche nach Updates…",
-      "No newer release available.": "Keine neuere Version verfügbar."
+      "No newer release available.": "Keine neuere Version verfügbar.",
+      "WAF mode": "WAF-Modus",
+      "Block": "Blockieren",
+      "Monitor (log only)": "Überwachen (nur Protokoll)",
+      "Enforce WAF rule blocks (403) or log detections without blocking. Rate limits, IP blacklist and size limits stay active.": "WAF-Regelblockierungen (403) durchsetzen oder Treffer nur protokollieren. Ratenlimits, IP-Sperrliste und Größenlimits bleiben aktiv.",
+      "Max request body (bytes)": "Max. Anfragetext (Bytes)",
+      "Optional (default 10485760 = 10 MiB). Leave empty for unlimited.": "Optional (Standard 10485760 = 10 MiB). Leer lassen für unbegrenzt.",
+      "Unlimited": "Unbegrenzt",
+      "Max request body must be a positive integer or left empty.": "Max. Anfragetext muss eine positive ganze Zahl sein oder leer bleiben.",
+      "Inherit global": "Global übernehmen",
+      "Optional per-host override in bytes. Leave empty to use global setting.": "Optionale Host-Überschreibung in Bytes. Leer lassen für die globale Einstellung.",
+      "Blacklisted IPs / CIDRs": "Gesperrte IPs / CIDRs",
+      "One IP address or CIDR range per line (e.g. 203.0.113.10 or 198.51.100.0/24).": "Eine IP-Adresse oder ein CIDR-Bereich pro Zeile (z. B. 203.0.113.10 oder 198.51.100.0/24).",
+      "Allowlisted IPs / CIDRs": "Erlaubte IPs / CIDRs",
+      "Trusted IPs or CIDRs that bypass blacklist, rate limiting and WAF rules.": "Vertrauenswürdige IPs/CIDRs, die Sperrliste, Ratenlimit und WAF-Regeln umgehen.",
+      "Trusted proxies (CIDRs)": "Vertrauenswürdige Proxys (CIDRs)",
+      "Upstream proxy/LB IPs or CIDRs trusted for X-Forwarded-For / X-Real-IP headers.": "Vorgelagerte Proxy-/LB-IPs oder CIDRs für X-Forwarded-For / X-Real-IP Header.",
+      "Per-URI requests/sec": "Anfragen/Sek. pro URI",
+      "Optional limit per client IP + host + path. Leave empty to disable.": "Optionales Limit pro Client-IP + Host + Pfad. Leer lassen zum Deaktivieren.",
+      "Per-URI burst size": "Burst-Größe pro URI",
+      "Optional burst for per-URI limit (defaults to per-URI RPS).": "Optionaler Burst für das URI-Limit (Standard: URI-RPS).",
+      "Disabled": "Deaktiviert",
+      "Per-URI requests per second must be a positive integer or left empty.": "Anfragen pro Sekunde pro URI muss eine positive ganze Zahl sein oder leer bleiben.",
+      "Per-URI burst size must be a positive integer or left empty.": "Burst-Größe pro URI muss eine positive ganze Zahl sein oder leer bleiben.",
+      "Per-URI burst size requires per-URI requests per second.": "Burst-Größe pro URI erfordert Anfragen pro Sekunde pro URI.",
+      "Target": "Ziel",
+      "Rule target": "Regelziel",
+      "any": "alle",
+      "path": "Pfad",
+      "query": "Abfrage",
+      "headers": "Header",
+      "user_agent": "user_agent",
+      "referer": "referer",
+      "cookie": "Cookie",
+      "body": "Textkörper",
+      "Body inspection limit (bytes)": "Body-Prüflimit (Bytes)",
+      "Inspect up to N bytes of JSON/form/text request bodies (default 65536 = 64 KiB, max 10 MiB). Leave empty to disable.": "Prüft bis zu N Bytes von JSON-/Form-/Text-Anfragetexten (Standard 65536 = 64 KiB, max. 10 MiB). Leer lassen zum Deaktivieren.",
+      "Body inspection limit must be between 1 and 10485760 bytes or left empty.": "Das Body-Prüflimit muss zwischen 1 und 10485760 Bytes liegen oder leer bleiben.",
+      "Response security headers": "Antwort-Sicherheitsheader",
+      "Enable security headers": "Sicherheitsheader aktivieren",
+      "Strip leaky server headers (Server, X-Powered-By, etc.) and inject security headers on proxied responses.": "Server-Header (Server, X-Powered-By usw.) aus Proxy-Antworten entfernen und Sicherheitsheader setzen.",
+      "Strip Server / X-Powered-By headers": "Server- / X-Powered-By-Header entfernen",
+      "Remove Server, X-Powered-By, X-AspNet-Version, and X-AspNetMvc-Version from upstream responses.": "Server, X-Powered-By, X-AspNet-Version und X-AspNetMvc-Version aus Upstream-Antworten entfernen.",
+      "Send X-Content-Type-Options: nosniff": "X-Content-Type-Options: nosniff senden",
+      "Prevent MIME-type sniffing by browsers.": "MIME-Type-Sniffing durch Browser verhindern.",
+      "X-Frame-Options": "X-Frame-Options",
+      "e.g. SAMEORIGIN or DENY. Leave empty to omit.": "z. B. SAMEORIGIN oder DENY. Leer lassen zum Auslassen.",
+      "Referrer-Policy": "Referrer-Policy",
+      "e.g. strict-origin-when-cross-origin. Leave empty to omit.": "z. B. strict-origin-when-cross-origin. Leer lassen zum Auslassen.",
+      "Strict-Transport-Security (HSTS)": "Strict-Transport-Security (HSTS)",
+      "Sent on HTTPS responses only. Leave empty to omit.": "Nur bei HTTPS-Antworten gesendet. Leer lassen zum Auslassen.",
+      "Content-Security-Policy": "Content-Security-Policy",
+      "Optional CSP header value. Leave empty to omit.": "Optionaler CSP-Header-Wert. Leer lassen zum Auslassen.",
+      "Header value must not contain CR or LF characters.": "Der Header-Wert darf keine CR- oder LF-Zeichen enthalten.",
+      "Additional upstreams (host:port)": "Zusätzliche Upstreams (host:port)",
+      "Optional backup/load-balanced targets, one host:port per line (round-robin with failover).": "Optionale Backup-/Load-Balancing-Ziele, ein host:port pro Zeile (Round-Robin mit Failover).",
+      "Connect timeout (ms)": "Verbindungs-Timeout (ms)",
+      "Default 5000 ms.": "Standard 5000 ms.",
+      "Read timeout (ms)": "Lese-Timeout (ms)",
+      "Default 30000 ms.": "Standard 30000 ms.",
+      "Write timeout (ms)": "Schreib-Timeout (ms)",
+      "Health check interval (s)": "Health-Check-Intervall (s)",
+      "Optional TCP probe interval (defaults to 10s when multiple upstreams are set).": "Optionales TCP-Prüfintervall (Standard 10 s bei mehreren Upstreams).",
+      "Additional upstream '{line}' must be in host:port format with port 1–65535.": "Zusätzlicher Upstream '{line}' muss im Format host:port mit Port 1–65535 sein.",
+      "Timeout and health check values must be positive integers or left empty.": "Timeout- und Health-Check-Werte müssen positive ganze Zahlen sein oder leer bleiben."
     }
   };
 
@@ -1692,7 +1820,8 @@
     for (const host of hosts) {
       const domains = Array.isArray(host.domains) ? host.domains : [];
       const domainLabel = domains.join(", ") || host.id;
-      const upstream = `${host.scheme || "http"}://${host.upstream_host}:${host.upstream_port}`;
+      const extraCount = Array.isArray(host.extra_upstreams) ? host.extra_upstreams.length : 0;
+      const upstream = `${host.scheme || "http"}://${host.upstream_host}:${host.upstream_port}${extraCount ? ` (+${extraCount})` : ""}`;
       const cert = host.certificate_id
         ? certs.find((item) => item.id === host.certificate_id)
         : null;
@@ -1958,6 +2087,74 @@
     const wafCheckbox = el("input", { id: "host-waf", type: "checkbox" });
     wafCheckbox.checked = isEdit ? Boolean(host.waf_enabled) : true;
 
+    const maxBodyInput = el("input", {
+      id: "host-max-body",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "Inherit global",
+    });
+    if (isEdit && host.max_request_body_bytes != null) {
+      maxBodyInput.value = String(host.max_request_body_bytes);
+    }
+
+    const extraUpstreamsInput = el("textarea", {
+      id: "host-extra-upstreams",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "127.0.0.1:8081\n127.0.0.1:8082",
+    });
+    if (isEdit && Array.isArray(host.extra_upstreams) && host.extra_upstreams.length) {
+      extraUpstreamsInput.value = host.extra_upstreams
+        .map((ep) => `${ep.host}:${ep.port}`)
+        .join("\n");
+    }
+
+    const connectTimeoutInput = el("input", {
+      id: "host-connect-timeout",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "5000",
+    });
+    if (isEdit && host.connect_timeout_ms != null) {
+      connectTimeoutInput.value = String(host.connect_timeout_ms);
+    }
+
+    const readTimeoutInput = el("input", {
+      id: "host-read-timeout",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "30000",
+    });
+    if (isEdit && host.read_timeout_ms != null) {
+      readTimeoutInput.value = String(host.read_timeout_ms);
+    }
+
+    const writeTimeoutInput = el("input", {
+      id: "host-write-timeout",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "30000",
+    });
+    if (isEdit && host.write_timeout_ms != null) {
+      writeTimeoutInput.value = String(host.write_timeout_ms);
+    }
+
+    const healthCheckInput = el("input", {
+      id: "host-hc-interval",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "10",
+    });
+    if (isEdit && host.health_check_interval_secs != null) {
+      healthCheckInput.value = String(host.health_check_interval_secs);
+    }
+
     const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
 
     const form = el(
@@ -1970,6 +2167,23 @@
         field("Upstream scheme", schemeSelect, "Protocol used to contact the upstream service."),
         field("Upstream host", hostInput, "Hostname or IP address of the backend."),
         field("Upstream port", portInput, "1–65535.")
+      ),
+      field(
+        "Additional upstreams (host:port)",
+        extraUpstreamsInput,
+        "Optional backup/load-balanced targets, one host:port per line (round-robin with failover)."
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field("Connect timeout (ms)", connectTimeoutInput, "Default 5000 ms."),
+        field("Read timeout (ms)", readTimeoutInput, "Default 30000 ms."),
+        field("Write timeout (ms)", writeTimeoutInput, "Default 30000 ms.")
+      ),
+      field(
+        "Health check interval (s)",
+        healthCheckInput,
+        "Optional TCP probe interval (defaults to 10s when multiple upstreams are set)."
       ),
       checkboxField(
         "Enable SSL certificate",
@@ -1986,6 +2200,11 @@
         "WAF protection enabled",
         wafCheckbox,
         "Apply WAF inspection and rate limiting to requests for this host."
+      ),
+      field(
+        "Max request body (bytes)",
+        maxBodyInput,
+        "Optional per-host override in bytes. Leave empty to use global setting."
       ),
       errorNode
     );
@@ -2071,14 +2290,79 @@
         }
       }
 
+      let maxBodyBytes = null;
+      if (maxBodyInput.value.trim() !== "") {
+        maxBodyBytes = Number(maxBodyInput.value.trim());
+        if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
+          setFieldError(errorNode, "Max request body must be a positive integer or left empty.");
+          maxBodyInput.focus();
+          return;
+        }
+      }
+
+      const extraUpstreams = [];
+      const extraLines = String(extraUpstreamsInput.value || "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      for (const line of extraLines) {
+        const sep = line.lastIndexOf(":");
+        if (sep <= 0 || sep === line.length - 1) {
+          setFieldError(
+            errorNode,
+            tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line: line })
+          );
+          extraUpstreamsInput.focus();
+          return;
+        }
+        const epHost = line.slice(0, sep).trim();
+        const epPortRaw = line.slice(sep + 1).trim();
+        const epPort = Number(epPortRaw);
+        if (!epHost || !/^\d+$/.test(epPortRaw) || !Number.isInteger(epPort) || epPort < 1 || epPort > 65535) {
+          setFieldError(
+            errorNode,
+            tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line: line })
+          );
+          extraUpstreamsInput.focus();
+          return;
+        }
+        extraUpstreams.push({ host: epHost, port: epPort });
+      }
+
+      const parseOptPositiveInt = (input) => {
+        const raw = input.value.trim();
+        if (raw === "") return null;
+        const num = Number(raw);
+        if (!Number.isInteger(num) || num < 1) {
+          setFieldError(errorNode, "Timeout and health check values must be positive integers or left empty.");
+          input.focus();
+          return undefined;
+        }
+        return num;
+      };
+      const connectTimeoutMs = parseOptPositiveInt(connectTimeoutInput);
+      if (connectTimeoutMs === undefined) return;
+      const readTimeoutMs = parseOptPositiveInt(readTimeoutInput);
+      if (readTimeoutMs === undefined) return;
+      const writeTimeoutMs = parseOptPositiveInt(writeTimeoutInput);
+      if (writeTimeoutMs === undefined) return;
+      const healthCheckIntervalSecs = parseOptPositiveInt(healthCheckInput);
+      if (healthCheckIntervalSecs === undefined) return;
+
       const basePayload = (certificateId) => ({
         domains: domains,
         scheme: schemeSelect.value === "https" ? "https" : "http",
         upstream_host: upstreamHost,
         upstream_port: port,
+        extra_upstreams: extraUpstreams,
+        connect_timeout_ms: connectTimeoutMs,
+        read_timeout_ms: readTimeoutMs,
+        write_timeout_ms: writeTimeoutMs,
+        health_check_interval_secs: healthCheckIntervalSecs,
         certificate_id: certificateId || null,
         waf_enabled: wafCheckbox.checked,
         enabled: enabledCheckbox.checked,
+        max_request_body_bytes: maxBodyBytes,
       });
       const saveHost = async (certificateId) => {
         const payload = basePayload(certificateId);
@@ -2294,9 +2578,15 @@
                   scheme: host.scheme || "http",
                   upstream_host: host.upstream_host,
                   upstream_port: host.upstream_port,
+                  extra_upstreams: Array.isArray(host.extra_upstreams) ? host.extra_upstreams : [],
+                  connect_timeout_ms: host.connect_timeout_ms ?? null,
+                  read_timeout_ms: host.read_timeout_ms ?? null,
+                  write_timeout_ms: host.write_timeout_ms ?? null,
+                  health_check_interval_secs: host.health_check_interval_secs ?? null,
                   certificate_id: host.certificate_id || null,
                   waf_enabled: Boolean(host.waf_enabled),
                   enabled: nextEnabled,
+                  max_request_body_bytes: host.max_request_body_bytes ?? null,
                 },
               });
               toast(nextEnabled ? "Proxy host enabled." : "Proxy host disabled.", "ok");
@@ -2655,15 +2945,83 @@
     if (rate.burst_size != null) burstInput.value = String(rate.burst_size);
     const thresholdInput = el("input", { id: "set-threshold", type: "number", min: "1", step: "1", required: true });
     thresholdInput.value = String(settings && settings.threshold != null ? settings.threshold : 5);
+    const modeSelect = el(
+      "select",
+      { id: "set-mode" },
+      el("option", { value: "block", text: "Block" }),
+      el("option", { value: "monitor", text: "Monitor (log only)" })
+    );
+    modeSelect.value = settings && settings.mode === "monitor" ? "monitor" : "block";
+    const maxBodyInput = el("input", {
+      id: "set-max-body",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "Unlimited",
+    });
+    if (settings && settings.max_request_body_bytes != null) {
+      maxBodyInput.value = String(settings.max_request_body_bytes);
+    }
+    const bodyInspectInput = el("input", {
+      id: "set-body-inspect",
+      type: "number",
+      min: "1",
+      max: "10485760",
+      step: "1",
+      placeholder: "Disabled",
+    });
+    if (settings && settings.body_inspection_limit_bytes != null) {
+      bodyInspectInput.value = String(settings.body_inspection_limit_bytes);
+    }
+    const uriRpsInput = el("input", {
+      id: "set-uri-rps",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "Disabled",
+    });
+    if (rate.uri_requests_per_second != null) {
+      uriRpsInput.value = String(rate.uri_requests_per_second);
+    }
+    const uriBurstInput = el("input", {
+      id: "set-uri-burst",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "Automatic",
+    });
+    if (rate.uri_burst_size != null) {
+      uriBurstInput.value = String(rate.uri_burst_size);
+    }
     const blacklistInput = el("textarea", {
       id: "set-blacklist",
       rows: "4",
       spellcheck: false,
       class: "mono",
-      placeholder: "203.0.113.10\n198.51.100.7",
+      placeholder: "203.0.113.10\n198.51.100.0/24",
     });
     blacklistInput.value = Array.isArray(settings && settings.blacklist_ips)
       ? settings.blacklist_ips.join("\n")
+      : "";
+    const allowlistInput = el("textarea", {
+      id: "set-allowlist",
+      rows: "4",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "10.0.0.0/8\n192.168.1.5",
+    });
+    allowlistInput.value = Array.isArray(settings && settings.allowlist_ips)
+      ? settings.allowlist_ips.join("\n")
+      : "";
+    const trustedProxiesInput = el("textarea", {
+      id: "set-trusted-proxies",
+      rows: "4",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "127.0.0.1\n10.0.0.0/8",
+    });
+    trustedProxiesInput.value = Array.isArray(settings && settings.trusted_proxies)
+      ? settings.trusted_proxies.join("\n")
       : "";
 
     const trafficSection = el(
@@ -2677,9 +3035,151 @@
         field("Burst size", burstInput, "Optional. Leave empty for automatic default."),
         field("Anomaly threshold", thresholdInput, "Requests reaching or exceeding this score are blocked.")
       ),
-      field("Blacklisted IPs", blacklistInput, "One IP address per line.")
+      el(
+        "div",
+        { class: "form-grid" },
+        field(
+          "Per-URI requests/sec",
+          uriRpsInput,
+          "Optional limit per client IP + host + path. Leave empty to disable."
+        ),
+        field(
+          "Per-URI burst size",
+          uriBurstInput,
+          "Optional burst for per-URI limit (defaults to per-URI RPS)."
+        )
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field(
+          "WAF mode",
+          modeSelect,
+          "Enforce WAF rule blocks (403) or log detections without blocking. Rate limits, IP blacklist and size limits stay active."
+        ),
+        field(
+          "Max request body (bytes)",
+          maxBodyInput,
+          "Optional (default 10485760 = 10 MiB). Leave empty for unlimited."
+        ),
+        field(
+          "Body inspection limit (bytes)",
+          bodyInspectInput,
+          "Inspect up to N bytes of JSON/form/text request bodies (default 65536 = 64 KiB, max 10 MiB). Leave empty to disable."
+        )
+      ),
+      field(
+        "Blacklisted IPs / CIDRs",
+        blacklistInput,
+        "One IP address or CIDR range per line (e.g. 203.0.113.10 or 198.51.100.0/24)."
+      ),
+      el(
+        "div",
+        { class: "form-grid" },
+        field(
+          "Allowlisted IPs / CIDRs",
+          allowlistInput,
+          "Trusted IPs or CIDRs that bypass blacklist, rate limiting and WAF rules."
+        ),
+        field(
+          "Trusted proxies (CIDRs)",
+          trustedProxiesInput,
+          "Upstream proxy/LB IPs or CIDRs trusted for X-Forwarded-For / X-Real-IP headers."
+        )
+      )
     );
     body.appendChild(trafficSection);
+
+    const secHdr = settings && settings.security_headers ? settings.security_headers : {};
+    const secEnabledCheckbox = el("input", { id: "set-sec-enabled", type: "checkbox" });
+    secEnabledCheckbox.checked = secHdr.enabled !== false;
+    const secStripCheckbox = el("input", { id: "set-sec-strip", type: "checkbox" });
+    secStripCheckbox.checked = secHdr.strip_server_headers !== false;
+    const secNosniffCheckbox = el("input", { id: "set-sec-nosniff", type: "checkbox" });
+    secNosniffCheckbox.checked = secHdr.x_content_type_options_nosniff !== false;
+    const secXfoInput = el("input", {
+      id: "set-sec-xfo",
+      type: "text",
+      spellcheck: false,
+      placeholder: "SAMEORIGIN",
+    });
+    secXfoInput.value =
+      secHdr.x_frame_options !== undefined ? (secHdr.x_frame_options || "") : "SAMEORIGIN";
+    const secReferrerInput = el("input", {
+      id: "set-sec-referrer",
+      type: "text",
+      spellcheck: false,
+      placeholder: "strict-origin-when-cross-origin",
+    });
+    secReferrerInput.value =
+      secHdr.referrer_policy !== undefined
+        ? (secHdr.referrer_policy || "")
+        : "strict-origin-when-cross-origin";
+    const secHstsInput = el("input", {
+      id: "set-sec-hsts",
+      type: "text",
+      spellcheck: false,
+      placeholder: "max-age=31536000; includeSubDomains",
+    });
+    secHstsInput.value =
+      secHdr.hsts !== undefined ? (secHdr.hsts || "") : "max-age=31536000; includeSubDomains";
+    const secCspInput = el("input", {
+      id: "set-sec-csp",
+      type: "text",
+      spellcheck: false,
+      placeholder: "default-src 'self'",
+    });
+    secCspInput.value = secHdr.content_security_policy || "";
+
+    const securityHeadersSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-sec-headers-title" },
+      el("h3", { id: "set-sec-headers-title", text: "Response security headers" }),
+      checkboxField(
+        "Enable security headers",
+        secEnabledCheckbox,
+        "Strip leaky server headers (Server, X-Powered-By, etc.) and inject security headers on proxied responses."
+      ),
+      el(
+        "div",
+        { class: "form-grid" },
+        checkboxField(
+          "Strip Server / X-Powered-By headers",
+          secStripCheckbox,
+          "Remove Server, X-Powered-By, X-AspNet-Version, and X-AspNetMvc-Version from upstream responses."
+        ),
+        checkboxField(
+          "Send X-Content-Type-Options: nosniff",
+          secNosniffCheckbox,
+          "Prevent MIME-type sniffing by browsers."
+        )
+      ),
+      el(
+        "div",
+        { class: "form-grid" },
+        field("X-Frame-Options", secXfoInput, "e.g. SAMEORIGIN or DENY. Leave empty to omit."),
+        field(
+          "Referrer-Policy",
+          secReferrerInput,
+          "e.g. strict-origin-when-cross-origin. Leave empty to omit."
+        )
+      ),
+      el(
+        "div",
+        { class: "form-grid" },
+        field(
+          "Strict-Transport-Security (HSTS)",
+          secHstsInput,
+          "Sent on HTTPS responses only. Leave empty to omit."
+        ),
+        field(
+          "Content-Security-Policy",
+          secCspInput,
+          "Optional CSP header value. Leave empty to omit."
+        )
+      )
+    );
+    body.appendChild(securityHeadersSection);
 
     const rulesTbody = el("tbody");
     const emptyRulesRow = el(
@@ -2687,7 +3187,7 @@
       { class: "empty-row" },
       el(
         "td",
-        { colspan: "6" },
+        { colspan: "7" },
         el("span", { class: "muted", text: "No custom rules. Builtin rules apply until custom rules are added." })
       )
     );
@@ -2722,6 +3222,14 @@
         el("option", { value: "regex", text: "regex" })
       );
       kindSelect.value = rule && rule.kind === "regex" ? "regex" : "literal";
+      const targetOptions = ["any", "path", "query", "headers", "user_agent", "referer", "cookie", "body"];
+      const targetSelect = el(
+        "select",
+        { "data-field": "target", "aria-label": "Rule target" },
+        targetOptions.map((opt) => el("option", { value: opt, text: opt }))
+      );
+      targetSelect.value =
+        rule && targetOptions.includes(rule.target) ? rule.target : "any";
       const patternInput = el("input", {
         type: "text",
         "data-field": "pattern",
@@ -2755,6 +3263,7 @@
         el("td", null, idInput),
         el("td", null, categoryInput),
         el("td", null, kindSelect),
+        el("td", null, targetSelect),
         el("td", { class: "cell-pattern" }, patternInput),
         el("td", null, scoreInput),
         el("td", { class: "col-actions" }, removeBtn)
@@ -2768,7 +3277,7 @@
       type: "button",
       class: "btn btn-small",
       text: "Add rule",
-      onclick: () => addRuleRow({ id: "", category: "", kind: "literal", pattern: "", score: 5 }, true),
+      onclick: () => addRuleRow({ id: "", category: "", kind: "literal", target: "any", pattern: "", score: 5 }, true),
     });
 
     const rulesTable = el(
@@ -2783,6 +3292,7 @@
           el("th", { scope: "col", text: "ID" }),
           el("th", { scope: "col", text: "Category" }),
           el("th", { scope: "col", text: "Kind" }),
+          el("th", { scope: "col", text: "Target" }),
           el("th", { scope: "col", text: "Pattern" }),
           el("th", { scope: "col", text: "Score" }),
           el("th", { scope: "col", class: "col-actions", text: "" })
@@ -2834,6 +3344,7 @@
         const id = (row.querySelector('[data-field="id"]').value || "").trim();
         const category = (row.querySelector('[data-field="category"]').value || "").trim();
         const kind = row.querySelector('[data-field="kind"]').value === "regex" ? "regex" : "literal";
+        const target = row.querySelector('[data-field="target"]').value || "any";
         const pattern = row.querySelector('[data-field="pattern"]').value || "";
         const scoreRaw = (row.querySelector('[data-field="score"]').value || "").trim();
         const score = Number(scoreRaw);
@@ -2843,7 +3354,7 @@
         if (pattern === "") {
           throw new Error(tf("Rule row {row}: pattern must not be empty.", { row: index + 1 }));
         }
-        rules.push({ id: id, category: category, kind: kind, pattern: pattern, score: score });
+        rules.push({ id: id, category: category, kind: kind, target: target, pattern: pattern, score: score });
       });
       return rules;
     }
@@ -2874,6 +3385,65 @@
         thresholdInput.focus();
         return;
       }
+      let uriRps = null;
+      if (uriRpsInput.value.trim() !== "") {
+        uriRps = Number(uriRpsInput.value.trim());
+        if (!Number.isInteger(uriRps) || uriRps < 1) {
+          setFieldError(errorNode, "Per-URI requests per second must be a positive integer or left empty.");
+          uriRpsInput.focus();
+          return;
+        }
+      }
+      let uriBurst = null;
+      if (uriBurstInput.value.trim() !== "") {
+        uriBurst = Number(uriBurstInput.value.trim());
+        if (!Number.isInteger(uriBurst) || uriBurst < 1) {
+          setFieldError(errorNode, "Per-URI burst size must be a positive integer or left empty.");
+          uriBurstInput.focus();
+          return;
+        }
+        if (uriRps === null) {
+          setFieldError(errorNode, "Per-URI burst size requires per-URI requests per second.");
+          uriRpsInput.focus();
+          return;
+        }
+      }
+      let maxBodyBytes = null;
+      if (maxBodyInput.value.trim() !== "") {
+        maxBodyBytes = Number(maxBodyInput.value.trim());
+        if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
+          setFieldError(errorNode, "Max request body must be a positive integer or left empty.");
+          maxBodyInput.focus();
+          return;
+        }
+      }
+      let bodyInspectBytes = null;
+      if (bodyInspectInput.value.trim() !== "") {
+        bodyInspectBytes = Number(bodyInspectInput.value.trim());
+        if (!Number.isInteger(bodyInspectBytes) || bodyInspectBytes < 1 || bodyInspectBytes > 10485760) {
+          setFieldError(errorNode, "Body inspection limit must be between 1 and 10485760 bytes or left empty.");
+          bodyInspectInput.focus();
+          return;
+        }
+      }
+      const parseOptHeader = (input) => {
+        const val = input.value.trim();
+        if (val === "") return null;
+        if (/[\r\n]/.test(val)) {
+          setFieldError(errorNode, "Header value must not contain CR or LF characters.");
+          input.focus();
+          return undefined;
+        }
+        return val;
+      };
+      const secXfo = parseOptHeader(secXfoInput);
+      if (secXfo === undefined) return;
+      const secReferrer = parseOptHeader(secReferrerInput);
+      if (secReferrer === undefined) return;
+      const secHsts = parseOptHeader(secHstsInput);
+      if (secHsts === undefined) return;
+      const secCsp = parseOptHeader(secCspInput);
+      if (secCsp === undefined) return;
       let rules;
       try {
         rules = collectRules();
@@ -2881,15 +3451,35 @@
         setFieldError(errorNode, err.message);
         return;
       }
-      const blacklist = blacklistInput.value
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
+      const splitLines = (value) =>
+        value
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
       const payload = {
-        rate_limit: { requests_per_second: rps, burst_size: burst },
-        blacklist_ips: blacklist,
+        rate_limit: {
+          requests_per_second: rps,
+          burst_size: burst,
+          uri_requests_per_second: uriRps,
+          uri_burst_size: uriBurst,
+        },
+        blacklist_ips: splitLines(blacklistInput.value),
+        allowlist_ips: splitLines(allowlistInput.value),
+        trusted_proxies: splitLines(trustedProxiesInput.value),
         threshold: threshold,
         rules: rules,
+        mode: modeSelect.value === "monitor" ? "monitor" : "block",
+        max_request_body_bytes: maxBodyBytes,
+        body_inspection_limit_bytes: bodyInspectBytes,
+        security_headers: {
+          enabled: secEnabledCheckbox.checked,
+          strip_server_headers: secStripCheckbox.checked,
+          x_content_type_options_nosniff: secNosniffCheckbox.checked,
+          x_frame_options: secXfo,
+          referrer_policy: secReferrer,
+          hsts: secHsts,
+          content_security_policy: secCsp,
+        },
       };
 
       setPending(saveBtn, true, "Saving…", "Save settings");

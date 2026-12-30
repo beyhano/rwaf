@@ -15,15 +15,24 @@ all run in the same process, and the admin frontend is embedded into the binary.
   `include_str!`; no Node/npm build and no external CDN assets. UI is localized
   in **Türkçe, English and Deutsch** with a language selector (auto-detects the
   browser language and remembers the choice).
-- **WAF pipeline:** IP blocklist + GCRA rate limiting (`governor` + `dashmap`),
-  anti-bypass percent-decoding normalization, `aho-corasick` prefilter +
-  linear-time `regex` deep analysis, anomaly scoring with threshold, structured
-  JSON block logs (`request_id`, `client_ip`, `reason`, `risk_score`,
-  `matched_rules`, `X-Request-Id`).
+- **WAF pipeline:** IP/CIDR blocklist, allowlist, and trusted proxies (`ipnet`)
+  with anti-spoofing `X-Forwarded-For` / `X-Real-IP` resolution, fixed-memory
+  Count-Min Sketch rate limiting (`pingora-limits`) per IP and per URI
+  (`ip + host + path`), request body size limits (`400`/`413`), anti-bypass
+  percent-decoding normalization, targeted `aho-corasick` prefilter +
+  linear-time `regex` deep analysis (`path`, `query`, `headers`, `user_agent`,
+  `referer`, `cookie`, `body`), bounded pre-upstream body inspection, anomaly
+  scoring with threshold, `Block` and `Monitor` modes, content-negotiated
+  HTML/JSON block pages, response security header hardening (`response_filter`),
+  forwarding headers (`upstream_request_filter`), and structured JSON logs
+  (`request_id`, `client_ip`, `reason`, `risk_score`, `matched_rules`,
+  `X-Request-Id`).
 - **Nginx Proxy Manager-like management:** Proxy Hosts CRUD (domain → upstream
-  HTTP/HTTPS, SSL certificate enable/source selection, per-host enable/disable
-  and WAF toggle), WAF/rate-limit/blocklist/rules settings, SSL certificate
-  upload, ACME HTTP-01 issuance and automatic renewal.
+  HTTP/HTTPS, multi-upstream round-robin failover with passive retry, active TCP
+  health checks and per-host timeouts, SSL certificate enable/source selection,
+  per-host enable/disable, body limit override, and WAF toggle), WAF/rate-limit/
+  CIDR/rules/security-header settings, SSL certificate upload, ACME HTTP-01
+  issuance and automatic renewal.
 - **Dynamic TLS:** SNI-based rustls certificate resolver over `ArcSwap<CertStore>`
   (unknown SNI fails closed); HTTP/2 enabled on the HTTPS listener.
 - **Multiple listeners:** `http_listen` (plain HTTP) and/or `https.listen` (TLS)
@@ -76,7 +85,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.3.2`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.4.0`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -91,7 +100,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.3.2` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.4.0` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -288,7 +297,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.3.2    # pin a release
+sh ./install.sh --version v0.4.0    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -315,7 +324,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.3.2
+.\install.ps1 -Version v0.4.0
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -354,7 +363,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.3.2 && git push origin v0.3.2`.
+- Create a release: `git tag v0.4.0 && git push origin v0.4.0`.
 
 ## Troubleshooting
 

@@ -63,6 +63,8 @@ pub struct RuleConfig {
     pub id: String,
     pub category: String,
     pub kind: RuleKind,
+    #[serde(default)]
+    pub target: RuleTarget,
     pub pattern: String,
     pub score: u32,
 }
@@ -72,6 +74,20 @@ pub struct RuleConfig {
 pub enum RuleKind {
     Literal,
     Regex,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleTarget {
+    #[default]
+    Any,
+    Path,
+    Query,
+    Headers,
+    UserAgent,
+    Referer,
+    Cookie,
+    Body,
 }
 
 impl Config {

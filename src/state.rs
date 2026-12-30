@@ -1,9 +1,98 @@
 use crate::certs::domain_covered;
 use crate::config::RuleConfig;
-use serde::{Deserialize, Serialize};
+use ipnet::IpNet;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
+use std::str::FromStr;
+
+/// Single IP address or CIDR network prefix (IPv4 or IPv6).
+/// Bare IPs serialize without `/32` or `/128` for backward compatibility.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct IpEntry(IpNet);
+
+impl IpEntry {
+    pub fn from_ip(ip: IpAddr) -> Self {
+        Self(IpNet::from(ip))
+    }
+
+    pub fn from_net(net: IpNet) -> Self {
+        Self(net.trunc())
+    }
+
+    pub fn as_net(&self) -> IpNet {
+        self.0
+    }
+
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        self.0.contains(&ip)
+    }
+
+    pub fn is_host(&self) -> bool {
+        match self.0 {
+            IpNet::V4(net) => net.prefix_len() == 32,
+            IpNet::V6(net) => net.prefix_len() == 128,
+        }
+    }
+}
+
+impl From<IpAddr> for IpEntry {
+    fn from(ip: IpAddr) -> Self {
+        Self::from_ip(ip)
+    }
+}
+
+impl From<IpNet> for IpEntry {
+    fn from(net: IpNet) -> Self {
+        Self::from_net(net)
+    }
+}
+
+impl FromStr for IpEntry {
+    type Err = String;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return Err("IP/CIDR entry must not be empty".to_string());
+        }
+        if trimmed.contains('/') {
+            let net = trimmed
+                .parse::<IpNet>()
+                .map_err(|err| format!("invalid CIDR '{trimmed}': {err}"))?;
+            Ok(Self(net.trunc()))
+        } else {
+            let ip = trimmed
+                .parse::<IpAddr>()
+                .map_err(|err| format!("invalid IP address '{trimmed}': {err}"))?;
+            Ok(Self(IpNet::from(ip)))
+        }
+    }
+}
+
+impl fmt::Display for IpEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_host() {
+            write!(f, "{}", self.0.addr())
+        } else {
+            write!(f, "{}", self.0)
+        }
+    }
+}
+
+impl Serialize for IpEntry {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for IpEntry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        raw.parse::<IpEntry>().map_err(serde::de::Error::custom)
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppState {
@@ -25,6 +114,60 @@ pub struct AdminAccount {
     pub password_hash: String,
 }
 
+pub const DEFAULT_MAX_REQUEST_BODY_BYTES: u64 = 10 * 1024 * 1024;
+pub const DEFAULT_BODY_INSPECTION_LIMIT_BYTES: u64 = 64 * 1024;
+pub const MAX_BODY_INSPECTION_LIMIT_BYTES: u64 = 10 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpstreamTarget {
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityHeadersSettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub strip_server_headers: bool,
+    #[serde(default = "default_true")]
+    pub x_content_type_options_nosniff: bool,
+    #[serde(default = "default_x_frame_options")]
+    pub x_frame_options: Option<String>,
+    #[serde(default = "default_referrer_policy")]
+    pub referrer_policy: Option<String>,
+    #[serde(default = "default_hsts")]
+    pub hsts: Option<String>,
+    #[serde(default)]
+    pub content_security_policy: Option<String>,
+}
+
+fn default_x_frame_options() -> Option<String> {
+    Some("SAMEORIGIN".to_string())
+}
+
+fn default_referrer_policy() -> Option<String> {
+    Some("strict-origin-when-cross-origin".to_string())
+}
+
+fn default_hsts() -> Option<String> {
+    Some("max-age=31536000; includeSubDomains".to_string())
+}
+
+impl Default for SecurityHeadersSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            strip_server_headers: true,
+            x_content_type_options_nosniff: true,
+            x_frame_options: default_x_frame_options(),
+            referrer_policy: default_referrer_policy(),
+            hsts: default_hsts(),
+            content_security_policy: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyHost {
     pub id: String,
@@ -34,15 +177,43 @@ pub struct ProxyHost {
     pub upstream_host: String,
     pub upstream_port: u16,
     #[serde(default)]
+    pub extra_upstreams: Vec<UpstreamTarget>,
+    #[serde(default)]
+    pub connect_timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub read_timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub write_timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub health_check_interval_secs: Option<u64>,
+    #[serde(default)]
     pub certificate_id: Option<String>,
     #[serde(default = "default_true")]
     pub waf_enabled: bool,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub max_request_body_bytes: Option<u64>,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_max_request_body_bytes() -> Option<u64> {
+    Some(DEFAULT_MAX_REQUEST_BODY_BYTES)
+}
+
+fn default_body_inspection_limit_bytes() -> Option<u64> {
+    Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WafMode {
+    #[default]
+    Block,
+    Monitor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -86,10 +257,22 @@ pub enum CertStatus {
 pub struct WafSettings {
     pub rate_limit: RateLimitSettings,
     #[serde(default)]
-    pub blacklist_ips: Vec<IpAddr>,
+    pub blacklist_ips: Vec<IpEntry>,
+    #[serde(default)]
+    pub allowlist_ips: Vec<IpEntry>,
+    #[serde(default)]
+    pub trusted_proxies: Vec<IpEntry>,
     pub threshold: u32,
     #[serde(default)]
     pub rules: Vec<RuleConfig>,
+    #[serde(default)]
+    pub mode: WafMode,
+    #[serde(default = "default_max_request_body_bytes")]
+    pub max_request_body_bytes: Option<u64>,
+    #[serde(default = "default_body_inspection_limit_bytes")]
+    pub body_inspection_limit_bytes: Option<u64>,
+    #[serde(default)]
+    pub security_headers: SecurityHeadersSettings,
 }
 
 impl Default for WafSettings {
@@ -97,8 +280,14 @@ impl Default for WafSettings {
         Self {
             rate_limit: RateLimitSettings::default(),
             blacklist_ips: Vec::new(),
+            allowlist_ips: Vec::new(),
+            trusted_proxies: Vec::new(),
             threshold: 5,
             rules: Vec::new(),
+            mode: WafMode::Block,
+            max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
+            body_inspection_limit_bytes: Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
+            security_headers: SecurityHeadersSettings::default(),
         }
     }
 }
@@ -108,6 +297,10 @@ pub struct RateLimitSettings {
     pub requests_per_second: u32,
     #[serde(default)]
     pub burst_size: Option<u32>,
+    #[serde(default)]
+    pub uri_requests_per_second: Option<u32>,
+    #[serde(default)]
+    pub uri_burst_size: Option<u32>,
 }
 
 impl Default for RateLimitSettings {
@@ -115,6 +308,8 @@ impl Default for RateLimitSettings {
         Self {
             requests_per_second: 100,
             burst_size: Some(200),
+            uri_requests_per_second: None,
+            uri_burst_size: None,
         }
     }
 }
@@ -281,6 +476,50 @@ impl AppState {
                     host.id
                 )));
             }
+            for target in &host.extra_upstreams {
+                if target.host.trim().is_empty() {
+                    return Err(StateError::Invalid(format!(
+                        "host '{}' extra_upstreams host must not be empty",
+                        host.id
+                    )));
+                }
+                if target.port == 0 {
+                    return Err(StateError::Invalid(format!(
+                        "host '{}' extra_upstreams port must be greater than 0",
+                        host.id
+                    )));
+                }
+            }
+            if host.connect_timeout_ms == Some(0) {
+                return Err(StateError::Invalid(format!(
+                    "host '{}' connect_timeout_ms must be greater than 0 when set",
+                    host.id
+                )));
+            }
+            if host.read_timeout_ms == Some(0) {
+                return Err(StateError::Invalid(format!(
+                    "host '{}' read_timeout_ms must be greater than 0 when set",
+                    host.id
+                )));
+            }
+            if host.write_timeout_ms == Some(0) {
+                return Err(StateError::Invalid(format!(
+                    "host '{}' write_timeout_ms must be greater than 0 when set",
+                    host.id
+                )));
+            }
+            if host.health_check_interval_secs == Some(0) {
+                return Err(StateError::Invalid(format!(
+                    "host '{}' health_check_interval_secs must be greater than 0 when set",
+                    host.id
+                )));
+            }
+            if host.max_request_body_bytes == Some(0) {
+                return Err(StateError::Invalid(format!(
+                    "host '{}' max_request_body_bytes must be greater than 0 when set",
+                    host.id
+                )));
+            }
             if let Some(certificate_id) = &host.certificate_id {
                 let Some(certificate) = certificates_by_id.get(certificate_id.as_str()) else {
                     return Err(StateError::Invalid(format!(
@@ -316,10 +555,71 @@ impl AppState {
                 "rate_limit.burst_size must be greater than 0 when set".to_string(),
             ));
         }
+        if let Some(uri_rps) = settings.rate_limit.uri_requests_per_second
+            && uri_rps == 0
+        {
+            return Err(StateError::Invalid(
+                "rate_limit.uri_requests_per_second must be greater than 0 when set".to_string(),
+            ));
+        }
+        if let Some(uri_burst) = settings.rate_limit.uri_burst_size {
+            if uri_burst == 0 {
+                return Err(StateError::Invalid(
+                    "rate_limit.uri_burst_size must be greater than 0 when set".to_string(),
+                ));
+            }
+            if settings.rate_limit.uri_requests_per_second.is_none() {
+                return Err(StateError::Invalid(
+                    "rate_limit.uri_burst_size requires rate_limit.uri_requests_per_second"
+                        .to_string(),
+                ));
+            }
+        }
         if settings.threshold == 0 {
             return Err(StateError::Invalid(
                 "threshold must be greater than 0".to_string(),
             ));
+        }
+        if settings.max_request_body_bytes == Some(0) {
+            return Err(StateError::Invalid(
+                "max_request_body_bytes must be greater than 0 when set".to_string(),
+            ));
+        }
+        if settings.body_inspection_limit_bytes == Some(0) {
+            return Err(StateError::Invalid(
+                "body_inspection_limit_bytes must be greater than 0 when set".to_string(),
+            ));
+        }
+        if settings
+            .body_inspection_limit_bytes
+            .is_some_and(|n| n > MAX_BODY_INSPECTION_LIMIT_BYTES)
+        {
+            return Err(StateError::Invalid(
+                "body_inspection_limit_bytes must not exceed 10485760 bytes".to_string(),
+            ));
+        }
+        for (name, value) in [
+            (
+                "x_frame_options",
+                &settings.security_headers.x_frame_options,
+            ),
+            (
+                "referrer_policy",
+                &settings.security_headers.referrer_policy,
+            ),
+            ("hsts", &settings.security_headers.hsts),
+            (
+                "content_security_policy",
+                &settings.security_headers.content_security_policy,
+            ),
+        ] {
+            if let Some(raw) = value
+                && (raw.contains('\r') || raw.contains('\n'))
+            {
+                return Err(StateError::Invalid(format!(
+                    "security_headers.{name} must not contain CR or LF characters"
+                )));
+            }
         }
         let mut rule_ids = HashSet::new();
         for rule in &settings.rules {
@@ -366,6 +666,7 @@ mod tests {
             id: id.to_string(),
             category: "xss".to_string(),
             kind: RuleKind::Literal,
+            target: crate::config::RuleTarget::Any,
             pattern: "<script".to_string(),
             score: 5,
         }
@@ -383,9 +684,15 @@ mod tests {
                 scheme: UpstreamScheme::Https,
                 upstream_host: "127.0.0.1".to_string(),
                 upstream_port: 8443,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                health_check_interval_secs: None,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: true,
                 enabled: true,
+                max_request_body_bytes: None,
             }],
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),
@@ -403,10 +710,18 @@ mod tests {
                 rate_limit: RateLimitSettings {
                     requests_per_second: 50,
                     burst_size: Some(100),
+                    uri_requests_per_second: None,
+                    uri_burst_size: None,
                 },
-                blacklist_ips: vec!["10.0.0.1".parse::<IpAddr>().unwrap()],
+                blacklist_ips: vec!["10.0.0.1".parse::<IpEntry>().unwrap()],
+                allowlist_ips: Vec::new(),
+                trusted_proxies: Vec::new(),
                 threshold: 7,
                 rules: vec![valid_rule("r1")],
+                mode: WafMode::Block,
+                max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
+                body_inspection_limit_bytes: Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
+                security_headers: SecurityHeadersSettings::default(),
             },
             acme_account: None,
         }
@@ -424,7 +739,47 @@ mod tests {
         assert_eq!(state.settings.rate_limit.burst_size, Some(200));
         assert_eq!(state.settings.threshold, 5);
         assert!(state.settings.blacklist_ips.is_empty());
+        assert!(state.settings.allowlist_ips.is_empty());
+        assert!(state.settings.trusted_proxies.is_empty());
+        assert!(state.settings.rate_limit.uri_requests_per_second.is_none());
+        assert!(state.settings.rate_limit.uri_burst_size.is_none());
         assert!(state.settings.rules.is_empty());
+        assert_eq!(state.settings.mode, WafMode::Block);
+        assert_eq!(
+            state.settings.max_request_body_bytes,
+            Some(DEFAULT_MAX_REQUEST_BODY_BYTES)
+        );
+        assert_eq!(
+            state.settings.body_inspection_limit_bytes,
+            Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES)
+        );
+        assert!(state.settings.security_headers.enabled);
+        assert!(state.settings.security_headers.strip_server_headers);
+        assert!(
+            state
+                .settings
+                .security_headers
+                .x_content_type_options_nosniff
+        );
+        assert_eq!(
+            state.settings.security_headers.x_frame_options.as_deref(),
+            Some("SAMEORIGIN")
+        );
+        assert_eq!(
+            state.settings.security_headers.referrer_policy.as_deref(),
+            Some("strict-origin-when-cross-origin")
+        );
+        assert_eq!(
+            state.settings.security_headers.hsts.as_deref(),
+            Some("max-age=31536000; includeSubDomains")
+        );
+        assert!(
+            state
+                .settings
+                .security_headers
+                .content_security_policy
+                .is_none()
+        );
     }
 
     #[test]
@@ -481,9 +836,15 @@ mod tests {
             scheme: UpstreamScheme::Http,
             upstream_host: "127.0.0.1".to_string(),
             upstream_port: 8080,
+            extra_upstreams: Vec::new(),
+            connect_timeout_ms: None,
+            read_timeout_ms: None,
+            write_timeout_ms: None,
+            health_check_interval_secs: None,
             certificate_id: None,
             waf_enabled: true,
             enabled: true,
+            max_request_body_bytes: None,
         });
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
     }
@@ -608,6 +969,7 @@ mod tests {
             id: "  ".to_string(),
             category: "xss".to_string(),
             kind: RuleKind::Literal,
+            target: crate::config::RuleTarget::Any,
             pattern: "<script".to_string(),
             score: 5,
         }];
@@ -618,6 +980,7 @@ mod tests {
             id: "r1".to_string(),
             category: " ".to_string(),
             kind: RuleKind::Literal,
+            target: crate::config::RuleTarget::Any,
             pattern: "<script".to_string(),
             score: 5,
         }];
@@ -628,6 +991,7 @@ mod tests {
             id: "r1".to_string(),
             category: "xss".to_string(),
             kind: RuleKind::Regex,
+            target: crate::config::RuleTarget::Any,
             pattern: " ".to_string(),
             score: 5,
         }];
@@ -638,6 +1002,7 @@ mod tests {
             id: "r1".to_string(),
             category: "xss".to_string(),
             kind: RuleKind::Literal,
+            target: crate::config::RuleTarget::Any,
             pattern: "<script".to_string(),
             score: 0,
         }];
@@ -646,5 +1011,194 @@ mod tests {
         let mut state = valid_state();
         state.settings.rules = vec![valid_rule("dup"), valid_rule("dup")];
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_zero_max_request_body_bytes_and_deserializes_defaults() {
+        let mut state = valid_state();
+        state.settings.max_request_body_bytes = Some(0);
+        assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
+
+        let mut state = valid_state();
+        state.hosts[0].max_request_body_bytes = Some(0);
+        assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
+
+        let mut state = valid_state();
+        state.settings.max_request_body_bytes = None;
+        state.settings.mode = WafMode::Monitor;
+        state.hosts[0].max_request_body_bytes = Some(4096);
+        assert!(state.validate().is_ok());
+
+        let legacy: WafSettings = serde_json::from_str(
+            r#"{
+                "rate_limit": { "requests_per_second": 50, "burst_size": 100 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": []
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.mode, WafMode::Block);
+        assert_eq!(
+            legacy.max_request_body_bytes,
+            Some(DEFAULT_MAX_REQUEST_BODY_BYTES)
+        );
+        assert!(legacy.allowlist_ips.is_empty());
+        assert!(legacy.trusted_proxies.is_empty());
+        assert_eq!(
+            legacy.body_inspection_limit_bytes,
+            Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES)
+        );
+
+        let mut bad_inspect = valid_state();
+        bad_inspect.settings.body_inspection_limit_bytes = Some(0);
+        assert!(matches!(
+            bad_inspect.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        let mut huge_inspect = valid_state();
+        huge_inspect.settings.body_inspection_limit_bytes =
+            Some(MAX_BODY_INSPECTION_LIMIT_BYTES + 1);
+        assert!(matches!(
+            huge_inspect.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        let mut ok_inspect = valid_state();
+        ok_inspect.settings.body_inspection_limit_bytes = None;
+        assert!(ok_inspect.validate().is_ok());
+    }
+
+    #[test]
+    fn ip_entry_parses_truncates_and_serializes() {
+        let host_v4: IpEntry = " 127.0.0.1 ".parse().unwrap();
+        assert!(host_v4.is_host());
+        assert_eq!(host_v4.to_string(), "127.0.0.1");
+        assert_eq!(serde_json::to_string(&host_v4).unwrap(), "\"127.0.0.1\"");
+
+        let host_v4_cidr: IpEntry = "127.0.0.1/32".parse().unwrap();
+        assert!(host_v4_cidr.is_host());
+        assert_eq!(host_v4_cidr.to_string(), "127.0.0.1");
+
+        let net_v4: IpEntry = "192.168.1.42/24".parse().unwrap();
+        assert!(!net_v4.is_host());
+        assert_eq!(net_v4.to_string(), "192.168.1.0/24");
+        assert!(net_v4.contains("192.168.1.9".parse().unwrap()));
+        assert!(!net_v4.contains("192.168.2.1".parse().unwrap()));
+
+        let host_v6: IpEntry = "::1".parse().unwrap();
+        assert!(host_v6.is_host());
+        assert_eq!(host_v6.to_string(), "::1");
+
+        let net_v6: IpEntry = "2001:db8::1/32".parse().unwrap();
+        assert!(!net_v6.is_host());
+        assert_eq!(net_v6.to_string(), "2001:db8::/32");
+        assert!(net_v6.contains("2001:db8:abcd::5".parse().unwrap()));
+        assert!(!net_v6.contains("2001:db9::1".parse().unwrap()));
+
+        assert!("not-an-ip".parse::<IpEntry>().is_err());
+        assert!("10.0.0.1/99".parse::<IpEntry>().is_err());
+        assert!("   ".parse::<IpEntry>().is_err());
+    }
+
+    #[test]
+    fn validates_uri_rate_limit_settings() {
+        let mut state = valid_state();
+        state.settings.rate_limit.uri_requests_per_second = Some(0);
+        assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
+
+        let mut state = valid_state();
+        state.settings.rate_limit.uri_requests_per_second = Some(10);
+        state.settings.rate_limit.uri_burst_size = Some(0);
+        assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
+
+        let mut state = valid_state();
+        state.settings.rate_limit.uri_requests_per_second = None;
+        state.settings.rate_limit.uri_burst_size = Some(10);
+        assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
+
+        let mut state = valid_state();
+        state.settings.rate_limit.uri_requests_per_second = Some(10);
+        state.settings.rate_limit.uri_burst_size = Some(20);
+        assert!(state.validate().is_ok());
+    }
+
+    #[test]
+    fn validates_extra_upstreams_timeouts_and_security_headers() {
+        let mut state = valid_state();
+        state.hosts[0].extra_upstreams = vec![UpstreamTarget {
+            host: "127.0.0.1".to_string(),
+            port: 8444,
+        }];
+        state.hosts[0].connect_timeout_ms = Some(2000);
+        state.hosts[0].read_timeout_ms = Some(15000);
+        state.hosts[0].write_timeout_ms = Some(15000);
+        state.hosts[0].health_check_interval_secs = Some(10);
+        assert!(state.validate().is_ok());
+
+        let mut bad_host = valid_state();
+        bad_host.hosts[0].extra_upstreams = vec![UpstreamTarget {
+            host: "  ".to_string(),
+            port: 8444,
+        }];
+        assert!(matches!(bad_host.validate(), Err(StateError::Invalid(_))));
+
+        let mut bad_port = valid_state();
+        bad_port.hosts[0].extra_upstreams = vec![UpstreamTarget {
+            host: "127.0.0.1".to_string(),
+            port: 0,
+        }];
+        assert!(matches!(bad_port.validate(), Err(StateError::Invalid(_))));
+
+        for field in 0..4 {
+            let mut bad_timeout = valid_state();
+            match field {
+                0 => bad_timeout.hosts[0].connect_timeout_ms = Some(0),
+                1 => bad_timeout.hosts[0].read_timeout_ms = Some(0),
+                2 => bad_timeout.hosts[0].write_timeout_ms = Some(0),
+                _ => bad_timeout.hosts[0].health_check_interval_secs = Some(0),
+            }
+            assert!(matches!(
+                bad_timeout.validate(),
+                Err(StateError::Invalid(_))
+            ));
+        }
+
+        for header in 0..4 {
+            let mut bad_hdr = valid_state();
+            match header {
+                0 => {
+                    bad_hdr.settings.security_headers.x_frame_options =
+                        Some("DENY\r\nX-Injected: 1".to_string())
+                }
+                1 => {
+                    bad_hdr.settings.security_headers.referrer_policy =
+                        Some("no-referrer\nEvil: 1".to_string())
+                }
+                2 => bad_hdr.settings.security_headers.hsts = Some("max-age=60\r".to_string()),
+                _ => {
+                    bad_hdr.settings.security_headers.content_security_policy =
+                        Some("default-src 'self'\n".to_string())
+                }
+            }
+            assert!(matches!(bad_hdr.validate(), Err(StateError::Invalid(_))));
+        }
+
+        let legacy: WafSettings = serde_json::from_str(
+            r#"{
+                "rate_limit": { "requests_per_second": 50, "burst_size": 100 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": []
+            }"#,
+        )
+        .unwrap();
+        assert!(legacy.security_headers.enabled);
+        assert!(legacy.security_headers.strip_server_headers);
+        assert_eq!(
+            legacy.security_headers.x_frame_options.as_deref(),
+            Some("SAMEORIGIN")
+        );
     }
 }

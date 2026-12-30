@@ -4,7 +4,7 @@ use crate::certs::{
 use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
     AdminAccount, CertSource, CertStatus, CertificateRecord, ProxyHost, UpstreamScheme,
-    WafSettings, normalize_domain,
+    UpstreamTarget, WafSettings, normalize_domain,
 };
 use crate::update::{UpdateError, UpdateResult, UpdateStatus};
 use argon2::{
@@ -452,11 +452,23 @@ struct HostInput {
     upstream_host: String,
     upstream_port: u16,
     #[serde(default)]
+    extra_upstreams: Vec<UpstreamTarget>,
+    #[serde(default)]
+    connect_timeout_ms: Option<u64>,
+    #[serde(default)]
+    read_timeout_ms: Option<u64>,
+    #[serde(default)]
+    write_timeout_ms: Option<u64>,
+    #[serde(default)]
+    health_check_interval_secs: Option<u64>,
+    #[serde(default)]
     certificate_id: Option<String>,
     #[serde(default = "default_waf_enabled")]
     waf_enabled: bool,
     #[serde(default = "default_waf_enabled")]
     enabled: bool,
+    #[serde(default)]
+    max_request_body_bytes: Option<u64>,
 }
 
 impl HostInput {
@@ -467,9 +479,15 @@ impl HostInput {
             scheme: self.scheme,
             upstream_host: self.upstream_host,
             upstream_port: self.upstream_port,
+            extra_upstreams: self.extra_upstreams,
+            connect_timeout_ms: self.connect_timeout_ms,
+            read_timeout_ms: self.read_timeout_ms,
+            write_timeout_ms: self.write_timeout_ms,
+            health_check_interval_secs: self.health_check_interval_secs,
             certificate_id: self.certificate_id,
             waf_enabled: self.waf_enabled,
             enabled: self.enabled,
+            max_request_body_bytes: self.max_request_body_bytes,
         }
     }
 }
@@ -1839,8 +1857,14 @@ mod tests {
             "scheme": "https",
             "upstream_host": "backend.internal",
             "upstream_port": 8443,
+            "extra_upstreams": [{ "host": "backend2.internal", "port": 8444 }],
+            "connect_timeout_ms": 2000,
+            "read_timeout_ms": 15000,
+            "write_timeout_ms": 12000,
+            "health_check_interval_secs": 15,
             "certificate_id": null,
             "waf_enabled": false,
+            "max_request_body_bytes": 4096,
         });
 
         let (status, _, _) = send(
@@ -1869,7 +1893,54 @@ mod tests {
         assert_eq!(body["scheme"], "https");
         assert_eq!(body["upstream_host"], "backend.internal");
         assert_eq!(body["upstream_port"], 8443);
+        assert_eq!(
+            body["extra_upstreams"],
+            json!([{ "host": "backend2.internal", "port": 8444 }])
+        );
+        assert_eq!(body["connect_timeout_ms"], 2000);
+        assert_eq!(body["read_timeout_ms"], 15000);
+        assert_eq!(body["write_timeout_ms"], 12000);
+        assert_eq!(body["health_check_interval_secs"], 15);
         assert_eq!(body["waf_enabled"], Value::Bool(false));
+        assert_eq!(body["max_request_body_bytes"], 4096);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            &uri,
+            Some(json!({
+                "domains": ["app.test", "www.app.test"],
+                "scheme": "https",
+                "upstream_host": "backend.internal",
+                "upstream_port": 8443,
+                "certificate_id": null,
+                "waf_enabled": false,
+                "max_request_body_bytes": 0,
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            &uri,
+            Some(json!({
+                "domains": ["app.test", "www.app.test"],
+                "scheme": "https",
+                "upstream_host": "backend.internal",
+                "upstream_port": 8443,
+                "connect_timeout_ms": 0,
+                "certificate_id": null,
+                "waf_enabled": false,
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
 
         let route = app
             .runtime
@@ -2423,23 +2494,59 @@ mod tests {
         assert_eq!(body["threshold"], 5);
         assert_eq!(body["rate_limit"]["requests_per_second"], 100);
         assert_eq!(body["rate_limit"]["burst_size"], 200);
+        assert_eq!(body["rate_limit"]["uri_requests_per_second"], Value::Null);
+        assert_eq!(body["rate_limit"]["uri_burst_size"], Value::Null);
         assert_eq!(body["blacklist_ips"], json!([]));
+        assert_eq!(body["allowlist_ips"], json!([]));
+        assert_eq!(body["trusted_proxies"], json!([]));
         assert_eq!(body["rules"], json!([]));
+        assert_eq!(body["mode"], "block");
+        assert_eq!(body["max_request_body_bytes"], 10_485_760);
+        assert_eq!(body["body_inspection_limit_bytes"], 65_536);
+        assert_eq!(
+            body["security_headers"],
+            json!({
+                "enabled": true,
+                "strip_server_headers": true,
+                "x_content_type_options_nosniff": true,
+                "x_frame_options": "SAMEORIGIN",
+                "referrer_policy": "strict-origin-when-cross-origin",
+                "hsts": "max-age=31536000; includeSubDomains",
+                "content_security_policy": null,
+            })
+        );
 
         let updated_settings = json!({
             "rate_limit": {
                 "requests_per_second": 50,
                 "burst_size": 100,
+                "uri_requests_per_second": 10,
+                "uri_burst_size": 20,
             },
-            "blacklist_ips": ["127.0.0.1"],
+            "blacklist_ips": ["127.0.0.1", "10.0.0.0/8"],
+            "allowlist_ips": ["192.168.1.0/24"],
+            "trusted_proxies": ["10.1.0.1"],
             "threshold": 9,
             "rules": [{
                 "id": "custom-secret",
                 "category": "xss",
                 "kind": "literal",
+                "target": "body",
                 "pattern": "<script",
                 "score": 9,
             }],
+            "mode": "monitor",
+            "max_request_body_bytes": 1_048_576,
+            "body_inspection_limit_bytes": 32_768,
+            "security_headers": {
+                "enabled": true,
+                "strip_server_headers": false,
+                "x_content_type_options_nosniff": true,
+                "x_frame_options": "DENY",
+                "referrer_policy": "no-referrer",
+                "hsts": "max-age=63072000; includeSubDomains",
+                "content_security_policy": "default-src 'self'",
+            },
         });
 
         let (status, _, body) = send(
@@ -2457,23 +2564,81 @@ mod tests {
         let state = app.runtime.state.load();
         assert_eq!(state.settings.rate_limit.requests_per_second, 50);
         assert_eq!(state.settings.rate_limit.burst_size, Some(100));
+        assert_eq!(state.settings.rate_limit.uri_requests_per_second, Some(10));
+        assert_eq!(state.settings.rate_limit.uri_burst_size, Some(20));
         assert_eq!(state.settings.threshold, 9);
+        assert_eq!(state.settings.mode, crate::state::WafMode::Monitor);
+        assert_eq!(state.settings.max_request_body_bytes, Some(1_048_576));
         let loopback: std::net::IpAddr = "127.0.0.1".parse().expect("parse loopback");
-        assert_eq!(state.settings.blacklist_ips, vec![loopback]);
+        let cidr: crate::state::IpEntry = "10.0.0.0/8".parse().expect("parse cidr");
+        assert_eq!(
+            state.settings.blacklist_ips,
+            vec![crate::state::IpEntry::from_ip(loopback), cidr]
+        );
+        assert_eq!(
+            state.settings.allowlist_ips,
+            vec!["192.168.1.0/24".parse().expect("parse allowlist")]
+        );
+        assert_eq!(
+            state.settings.trusted_proxies,
+            vec!["10.1.0.1".parse().expect("parse trusted proxy")]
+        );
         assert_eq!(state.settings.rules.len(), 1);
         assert_eq!(state.settings.rules[0].id, "custom-secret");
         assert_eq!(state.settings.rules[0].score, 9);
         drop(state);
 
+        assert_eq!(app.runtime.waf.mode(), crate::state::WafMode::Monitor);
+        assert_eq!(app.runtime.waf.max_request_body_bytes(), Some(1_048_576));
+        assert_eq!(app.runtime.waf.body_inspection_limit_bytes(), Some(32_768));
+        assert_eq!(
+            app.runtime
+                .waf
+                .security_headers()
+                .x_frame_options
+                .as_deref(),
+            Some("DENY")
+        );
+        assert_eq!(
+            app.runtime
+                .waf
+                .security_headers()
+                .content_security_policy
+                .as_deref(),
+            Some("default-src 'self'")
+        );
         assert_eq!(
             app.runtime.guard.check(loopback),
             TrafficVerdict::Blacklisted
+        );
+        assert_eq!(
+            app.runtime
+                .guard
+                .check("10.2.3.4".parse().expect("parse cidr member")),
+            TrafficVerdict::Blacklisted
+        );
+        assert_eq!(
+            app.runtime
+                .guard
+                .check("192.168.1.44".parse().expect("parse allowlisted ip")),
+            TrafficVerdict::Allowlisted
+        );
+        assert_eq!(
+            app.runtime.guard.resolve_client_ip(
+                Some("10.1.0.1".parse().expect("parse proxy")),
+                Some("203.0.113.9"),
+                None,
+            ),
+            Some("203.0.113.9".parse().expect("parse forwarded"))
         );
 
         let persisted = persisted_state(&app.path);
         assert_eq!(persisted.settings.rate_limit.requests_per_second, 50);
         assert_eq!(persisted.settings.threshold, 9);
-        assert_eq!(persisted.settings.blacklist_ips, vec![loopback]);
+        assert_eq!(
+            persisted.settings.blacklist_ips,
+            vec![crate::state::IpEntry::from_ip(loopback), cidr]
+        );
         assert_eq!(persisted.settings.rules.len(), 1);
         let raw = fs::read_to_string(&app.path).expect("read persisted state");
         assert!(raw.contains("127.0.0.1"));
@@ -2506,6 +2671,54 @@ mod tests {
                 "blacklist_ips": [],
                 "threshold": 5,
                 "rules": [],
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+                "max_request_body_bytes": 0,
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": ["not-an-ip"],
+                "threshold": 5,
+                "rules": [],
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200, "uri_requests_per_second": 0 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200, "uri_burst_size": 10 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+                "body_inspection_limit_bytes": 0,
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+                "body_inspection_limit_bytes": 20_000_000,
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+                "security_headers": {
+                    "x_frame_options": "DENY\r\nX-Injected: 1",
+                },
             }),
             json!({
                 "rate_limit": { "requests_per_second": 100, "burst_size": 200 },

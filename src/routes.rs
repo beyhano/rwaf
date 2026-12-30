@@ -1,16 +1,108 @@
 use crate::state::{AppState, UpstreamScheme, normalize_domain};
-use std::collections::HashMap;
+use arc_swap::ArcSwap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone)]
+pub const DEFAULT_CONNECT_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_READ_TIMEOUT_MS: u64 = 30_000;
+pub const DEFAULT_WRITE_TIMEOUT_MS: u64 = 30_000;
+pub const DEFAULT_MULTI_UPSTREAM_HC_SECS: u64 = 10;
+const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Debug)]
+pub struct UpstreamEndpoint {
+    pub host: String,
+    pub port: u16,
+    healthy: AtomicBool,
+}
+
+impl UpstreamEndpoint {
+    pub fn new(host: String, port: u16) -> Self {
+        Self {
+            host,
+            port,
+            healthy: AtomicBool::new(true),
+        }
+    }
+
+    pub fn is_healthy(&self) -> bool {
+        self.healthy.load(Ordering::Relaxed)
+    }
+
+    /// Updates endpoint health and returns the previous health state.
+    pub fn set_healthy(&self, healthy: bool) -> bool {
+        self.healthy.swap(healthy, Ordering::Relaxed)
+    }
+}
+
+#[derive(Debug)]
 pub struct HostRoute {
     pub host_id: String,
     pub domains: Vec<String>,
     pub scheme: UpstreamScheme,
     pub upstream_host: String,
     pub upstream_port: u16,
+    pub upstreams: Vec<UpstreamEndpoint>,
+    next_upstream: AtomicUsize,
+    pub connect_timeout: Duration,
+    pub read_timeout: Duration,
+    pub write_timeout: Duration,
+    pub health_check_interval: Option<Duration>,
     pub certificate_id: Option<String>,
     pub waf_enabled: bool,
+    pub max_request_body_bytes: Option<u64>,
+}
+
+impl HostRoute {
+    /// Selects an upstream endpoint using round-robin order, preferring
+    /// healthy endpoints that have not already been tried for this request.
+    pub fn select_upstream(&self, exclude: &[usize]) -> (usize, &UpstreamEndpoint) {
+        let len = self.upstreams.len();
+        let start = self.next_upstream.fetch_add(1, Ordering::Relaxed) % len;
+        for offset in 0..len {
+            let idx = (start + offset) % len;
+            if !exclude.contains(&idx) && self.upstreams[idx].is_healthy() {
+                return (idx, &self.upstreams[idx]);
+            }
+        }
+        for offset in 0..len {
+            let idx = (start + offset) % len;
+            if !exclude.contains(&idx) {
+                return (idx, &self.upstreams[idx]);
+            }
+        }
+        (0, &self.upstreams[0])
+    }
+
+    pub fn has_untried_upstream(&self, exclude: &[usize]) -> bool {
+        (0..self.upstreams.len()).any(|idx| !exclude.contains(&idx))
+    }
+
+    pub fn mark_unhealthy(&self, index: usize) {
+        if let Some(endpoint) = self.upstreams.get(index)
+            && endpoint.set_healthy(false)
+        {
+            tracing::warn!(
+                host_id = %self.host_id,
+                upstream = %format!("{}:{}", endpoint.host, endpoint.port),
+                "upstream marked unhealthy"
+            );
+        }
+    }
+
+    pub fn mark_healthy(&self, index: usize) {
+        if let Some(endpoint) = self.upstreams.get(index)
+            && !endpoint.set_healthy(true)
+        {
+            tracing::info!(
+                host_id = %self.host_id,
+                upstream = %format!("{}:{}", endpoint.host, endpoint.port),
+                "upstream recovered and marked healthy"
+            );
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -29,6 +121,18 @@ impl RouteTable {
             if !host.enabled {
                 continue;
             }
+            let mut upstreams = Vec::with_capacity(1 + host.extra_upstreams.len());
+            upstreams.push(UpstreamEndpoint::new(
+                host.upstream_host.clone(),
+                host.upstream_port,
+            ));
+            for extra in &host.extra_upstreams {
+                upstreams.push(UpstreamEndpoint::new(extra.host.clone(), extra.port));
+            }
+            let health_check_interval = host
+                .health_check_interval_secs
+                .or((upstreams.len() > 1).then_some(DEFAULT_MULTI_UPSTREAM_HC_SECS))
+                .map(Duration::from_secs);
             let route = Arc::new(HostRoute {
                 host_id: host.id.clone(),
                 domains: host
@@ -39,8 +143,22 @@ impl RouteTable {
                 scheme: host.scheme,
                 upstream_host: host.upstream_host.clone(),
                 upstream_port: host.upstream_port,
+                upstreams,
+                next_upstream: AtomicUsize::new(0),
+                connect_timeout: Duration::from_millis(
+                    host.connect_timeout_ms
+                        .unwrap_or(DEFAULT_CONNECT_TIMEOUT_MS),
+                ),
+                read_timeout: Duration::from_millis(
+                    host.read_timeout_ms.unwrap_or(DEFAULT_READ_TIMEOUT_MS),
+                ),
+                write_timeout: Duration::from_millis(
+                    host.write_timeout_ms.unwrap_or(DEFAULT_WRITE_TIMEOUT_MS),
+                ),
+                health_check_interval,
                 certificate_id: host.certificate_id.clone(),
                 waf_enabled: host.waf_enabled,
+                max_request_body_bytes: host.max_request_body_bytes,
             });
             for domain in &host.domains {
                 let normalized = normalize_domain(domain);
@@ -87,12 +205,65 @@ impl RouteTable {
     pub fn len(&self) -> usize {
         self.by_domain.len()
     }
+
+    /// Returns one `Arc<HostRoute>` per unique enabled proxy host.
+    pub fn unique_routes(&self) -> Vec<Arc<HostRoute>> {
+        let mut seen = HashSet::new();
+        let mut unique = Vec::new();
+        for route in self.by_domain.values() {
+            if seen.insert(route.host_id.as_str()) {
+                unique.push(Arc::clone(route));
+            }
+        }
+        unique
+    }
+}
+
+/// Periodically probes upstream endpoints over TCP for routes with an active
+/// health check interval and updates their health state in place.
+pub async fn health_check_loop(routes: Arc<ArcSwap<RouteTable>>) {
+    let mut last_checked: HashMap<String, Instant> = HashMap::new();
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let now = Instant::now();
+        let active_routes = routes.load().unique_routes();
+        let active_ids: HashSet<&str> = active_routes
+            .iter()
+            .map(|route| route.host_id.as_str())
+            .collect();
+        last_checked.retain(|host_id, _| active_ids.contains(host_id.as_str()));
+
+        for route in active_routes {
+            let Some(interval) = route.health_check_interval else {
+                continue;
+            };
+            let due = last_checked
+                .get(&route.host_id)
+                .is_none_or(|prev| now.duration_since(*prev) >= interval);
+            if !due {
+                continue;
+            }
+            last_checked.insert(route.host_id.clone(), now);
+            for (index, endpoint) in route.upstreams.iter().enumerate() {
+                let probe = tokio::time::timeout(
+                    HEALTH_CHECK_TIMEOUT,
+                    tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port)),
+                )
+                .await;
+                if matches!(probe, Ok(Ok(_))) {
+                    route.mark_healthy(index);
+                } else {
+                    route.mark_unhealthy(index);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{CertSource, CertStatus, CertificateRecord, ProxyHost};
+    use crate::state::{CertSource, CertStatus, CertificateRecord, ProxyHost, UpstreamTarget};
 
     fn host(
         id: &str,
@@ -108,9 +279,15 @@ mod tests {
             scheme,
             upstream_host: upstream_host.to_string(),
             upstream_port,
+            extra_upstreams: Vec::new(),
+            connect_timeout_ms: None,
+            read_timeout_ms: None,
+            write_timeout_ms: None,
+            health_check_interval_secs: None,
             certificate_id: Some("cert-1".to_string()),
             waf_enabled,
             enabled: true,
+            max_request_body_bytes: None,
         }
     }
 
@@ -268,5 +445,53 @@ mod tests {
         assert_eq!(table.len(), 1);
         let route = table.lookup("example.com").expect("route exists");
         assert_eq!(route.host_id, "host-first");
+    }
+
+    #[test]
+    fn multi_upstream_round_robin_health_and_timeouts() {
+        let mut h = host(
+            "host-lb",
+            &["lb.example.com", "www.lb.example.com"],
+            UpstreamScheme::Http,
+            "10.0.0.1",
+            8080,
+            true,
+        );
+        h.extra_upstreams = vec![UpstreamTarget {
+            host: "10.0.0.2".to_string(),
+            port: 8081,
+        }];
+        h.connect_timeout_ms = Some(1500);
+        h.read_timeout_ms = Some(10000);
+        h.write_timeout_ms = Some(12000);
+        let table = RouteTable::from_state(&state_with(vec![h]));
+        assert_eq!(table.unique_routes().len(), 1);
+        let route = table.lookup("lb.example.com").expect("route exists");
+        assert_eq!(route.upstreams.len(), 2);
+        assert_eq!(route.connect_timeout, Duration::from_millis(1500));
+        assert_eq!(route.read_timeout, Duration::from_millis(10000));
+        assert_eq!(route.write_timeout, Duration::from_millis(12000));
+        assert_eq!(
+            route.health_check_interval,
+            Some(Duration::from_secs(DEFAULT_MULTI_UPSTREAM_HC_SECS))
+        );
+
+        let (i1, _) = route.select_upstream(&[]);
+        let (i2, _) = route.select_upstream(&[]);
+        assert_ne!(i1, i2);
+
+        route.mark_unhealthy(0);
+        let (picked, ep) = route.select_upstream(&[]);
+        assert_eq!(picked, 1);
+        assert_eq!(ep.host, "10.0.0.2");
+
+        // Excluding the healthy endpoint falls back to the untried unhealthy one.
+        assert!(route.has_untried_upstream(&[1]));
+        let (fallback, _) = route.select_upstream(&[1]);
+        assert_eq!(fallback, 0);
+        assert!(!route.has_untried_upstream(&[0, 1]));
+
+        route.mark_healthy(0);
+        assert!(route.upstreams[0].is_healthy());
     }
 }

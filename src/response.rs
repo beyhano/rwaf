@@ -1,0 +1,325 @@
+use crate::state::SecurityHeadersSettings;
+use pingora::http::ResponseHeader;
+use serde_json::json;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseFormat {
+    Html,
+    Json,
+}
+
+/// Negotiates block response format from the request `Accept` header.
+/// Returns `Json` when `application/json` or `+json` is present and appears
+/// before `text/html` (or `text/html` is absent); otherwise defaults to `Html`.
+pub fn negotiate_format(accept_header: Option<&str>) -> ResponseFormat {
+    let Some(raw) = accept_header else {
+        return ResponseFormat::Html;
+    };
+    let lower = raw.to_ascii_lowercase();
+    let json_pos = [lower.find("application/json"), lower.find("+json")]
+        .into_iter()
+        .flatten()
+        .min();
+    let html_pos = lower.find("text/html");
+    match (json_pos, html_pos) {
+        (Some(_), None) => ResponseFormat::Json,
+        (Some(j), Some(h)) if j < h => ResponseFormat::Json,
+        _ => ResponseFormat::Html,
+    }
+}
+
+fn status_title(status: u16) -> &'static str {
+    match status {
+        400 => "Bad Request",
+        403 => "Access Denied",
+        404 => "Not Found",
+        413 => "Payload Too Large",
+        429 => "Too Many Requests",
+        _ => "Request Blocked",
+    }
+}
+
+fn status_message(status: u16, reason: &str) -> &'static str {
+    match (status, reason) {
+        (400, "invalid_content_length") => {
+            "The request contains an invalid or conflicting Content-Length header."
+        }
+        (403, "blacklist") => "Your IP address has been blocked by the server security policy.",
+        (403, "waf") => "This request was blocked by the web application firewall.",
+        (404, _) => "The requested resource could not be found.",
+        (413, _) => "The request body exceeds the maximum allowed size.",
+        (429, "uri_rate_limit") => {
+            "Too many requests to this resource in a short period. Please slow down and retry."
+        }
+        (429, _) => "Too many requests were sent in a short period. Please slow down and retry.",
+        _ => "This request cannot be processed under the current security policy.",
+    }
+}
+
+/// Escapes minimal HTML special characters for dynamic/text values embedded in HTML.
+fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Builds a content-negotiated error/block response body and its `Content-Type`.
+/// Never leaks rule patterns, internal file paths, or backend topology.
+pub fn build_block_response(
+    status: u16,
+    reason: &'static str,
+    request_id: u64,
+    format: ResponseFormat,
+) -> (String, &'static str) {
+    let title = status_title(status);
+    match format {
+        ResponseFormat::Json => {
+            let body = json!({
+                "error": title,
+                "status": status,
+                "reason": reason,
+                "request_id": request_id,
+            })
+            .to_string();
+            (body, "application/json; charset=utf-8")
+        }
+        ResponseFormat::Html => {
+            let message = status_message(status, reason);
+            let safe_reason = escape_html(reason);
+            let body = format!(
+                "<!DOCTYPE html>\
+<html lang=\"en\">\
+<head>\
+<meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+<meta name=\"color-scheme\" content=\"dark\">\
+<title>{status} {title} — rwaf</title>\
+<style>\
+*{{box-sizing:border-box}}\
+body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#0a0d10;color:#e8eef3;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;line-height:1.5}}\
+main{{width:min(480px,100%);padding:28px;background:#11171d;border:1px solid #24303a;border-top:2px solid #ffb454;border-radius:2px}}\
+.code{{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.82rem;letter-spacing:.14em;text-transform:uppercase;color:#ffb454}}\
+h1{{margin:8px 0 12px;font-size:1.5rem;font-weight:650}}\
+p{{margin:0 0 18px;color:#9aa9b6;font-size:.92rem}}\
+dl{{margin:0;padding-top:14px;border-top:1px solid #24303a;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.76rem}}\
+dt{{color:#7f8e9b;text-transform:uppercase;letter-spacing:.08em}}\
+dd{{margin:0;color:#e8eef3;overflow-wrap:anywhere}}\
+</style>\
+</head>\
+<body>\
+<main>\
+<p class=\"code\">HTTP {status}</p>\
+<h1>{title}</h1>\
+<p>{message}</p>\
+<dl><dt>Reason</dt><dd>{safe_reason}</dd><dt>Request ID</dt><dd>{request_id}</dd></dl>\
+</main>\
+</body>\
+</html>"
+            );
+            (body, "text/html; charset=utf-8")
+        }
+    }
+}
+
+/// Strips leaky upstream server headers and injects configured response
+/// security headers. HSTS is emitted only when the client connection is HTTPS.
+pub fn apply_security_headers(
+    response: &mut ResponseHeader,
+    settings: &SecurityHeadersSettings,
+    is_https: bool,
+) -> pingora::Result<()> {
+    if !settings.enabled {
+        return Ok(());
+    }
+    if settings.strip_server_headers {
+        for name in [
+            "server",
+            "x-powered-by",
+            "x-aspnet-version",
+            "x-aspnetmvc-version",
+        ] {
+            response.remove_header(name);
+        }
+    }
+    if settings.x_content_type_options_nosniff {
+        response.insert_header("X-Content-Type-Options", "nosniff")?;
+    }
+    if let Some(value) = settings
+        .x_frame_options
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        response.insert_header("X-Frame-Options", value)?;
+    }
+    if let Some(value) = settings
+        .referrer_policy
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        response.insert_header("Referrer-Policy", value)?;
+    }
+    if let Some(value) = settings
+        .content_security_policy
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        response.insert_header("Content-Security-Policy", value)?;
+    }
+    if is_https
+        && let Some(value) = settings
+            .hsts
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    {
+        response.insert_header("Strict-Transport-Security", value)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn negotiate_format_prefers_json_or_html() {
+        assert_eq!(negotiate_format(None), ResponseFormat::Html);
+        assert_eq!(negotiate_format(Some("*/*")), ResponseFormat::Html);
+        assert_eq!(negotiate_format(Some("text/html")), ResponseFormat::Html);
+        assert_eq!(
+            negotiate_format(Some("text/html,application/json;q=0.9")),
+            ResponseFormat::Html
+        );
+        assert_eq!(
+            negotiate_format(Some("application/json")),
+            ResponseFormat::Json
+        );
+        assert_eq!(
+            negotiate_format(Some("APPLICATION/JSON, text/html;q=0.8")),
+            ResponseFormat::Json
+        );
+        assert_eq!(
+            negotiate_format(Some("application/problem+json")),
+            ResponseFormat::Json
+        );
+    }
+
+    #[test]
+    fn build_block_response_formats_json_and_html() {
+        let cases = [
+            (400u16, "invalid_content_length", "Bad Request"),
+            (403u16, "blacklist", "Access Denied"),
+            (403u16, "waf", "Access Denied"),
+            (413u16, "payload_too_large", "Payload Too Large"),
+            (429u16, "rate_limit", "Too Many Requests"),
+        ];
+
+        for (status, reason, title) in cases {
+            let (json_body, json_ct) =
+                build_block_response(status, reason, 42, ResponseFormat::Json);
+            assert_eq!(json_ct, "application/json; charset=utf-8");
+            let parsed: Value = serde_json::from_str(&json_body).unwrap();
+            assert_eq!(parsed["error"], title);
+            assert_eq!(parsed["status"], status);
+            assert_eq!(parsed["reason"], reason);
+            assert_eq!(parsed["request_id"], 42);
+
+            let (html_body, html_ct) =
+                build_block_response(status, reason, 42, ResponseFormat::Html);
+            assert_eq!(html_ct, "text/html; charset=utf-8");
+            assert!(html_body.starts_with("<!DOCTYPE html>"));
+            assert!(html_body.contains(&format!("HTTP {status}")));
+            assert!(html_body.contains(title));
+            assert!(html_body.contains(reason));
+            assert!(html_body.contains("42"));
+        }
+    }
+
+    #[test]
+    fn html_response_escapes_reason() {
+        let (html_body, _) =
+            build_block_response(403, "<script>alert(1)</script>", 7, ResponseFormat::Html);
+        assert!(!html_body.contains("<script>alert(1)</script>"));
+        assert!(html_body.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    }
+
+    #[test]
+    fn apply_security_headers_strips_and_injects_respecting_https() {
+        let mut resp = ResponseHeader::build(200, None).unwrap();
+        resp.insert_header("Server", "nginx/1.25").unwrap();
+        resp.insert_header("X-Powered-By", "Express").unwrap();
+        resp.insert_header("X-AspNet-Version", "4.0").unwrap();
+        resp.insert_header("X-AspNetMvc-Version", "5.2").unwrap();
+
+        let settings = SecurityHeadersSettings {
+            content_security_policy: Some("default-src 'self'".to_string()),
+            ..Default::default()
+        };
+        apply_security_headers(&mut resp, &settings, false).unwrap();
+
+        assert!(resp.headers.get("server").is_none());
+        assert!(resp.headers.get("x-powered-by").is_none());
+        assert!(resp.headers.get("x-aspnet-version").is_none());
+        assert!(resp.headers.get("x-aspnetmvc-version").is_none());
+        assert_eq!(
+            resp.headers
+                .get("x-content-type-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            resp.headers
+                .get("x-frame-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("SAMEORIGIN")
+        );
+        assert_eq!(
+            resp.headers
+                .get("referrer-policy")
+                .and_then(|v| v.to_str().ok()),
+            Some("strict-origin-when-cross-origin")
+        );
+        assert_eq!(
+            resp.headers
+                .get("content-security-policy")
+                .and_then(|v| v.to_str().ok()),
+            Some("default-src 'self'")
+        );
+        assert!(resp.headers.get("strict-transport-security").is_none());
+
+        let mut https_resp = ResponseHeader::build(200, None).unwrap();
+        apply_security_headers(&mut https_resp, &settings, true).unwrap();
+        assert_eq!(
+            https_resp
+                .headers
+                .get("strict-transport-security")
+                .and_then(|v| v.to_str().ok()),
+            Some("max-age=31536000; includeSubDomains")
+        );
+
+        let mut disabled = settings;
+        disabled.enabled = false;
+        let mut raw_resp = ResponseHeader::build(200, None).unwrap();
+        raw_resp.insert_header("Server", "Apache").unwrap();
+        apply_security_headers(&mut raw_resp, &disabled, true).unwrap();
+        assert_eq!(
+            raw_resp.headers.get("server").and_then(|v| v.to_str().ok()),
+            Some("Apache")
+        );
+        assert!(raw_resp.headers.get("x-content-type-options").is_none());
+        assert!(raw_resp.headers.get("strict-transport-security").is_none());
+    }
+}

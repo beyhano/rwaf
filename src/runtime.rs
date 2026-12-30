@@ -7,21 +7,26 @@ use crate::state::{AppState, StateError, WafSettings};
 use crate::store::{StateStore, StoreError};
 use crate::waf::{WafEngine, WafError};
 use arc_swap::ArcSwap;
-use std::collections::HashSet;
 use std::fmt;
-use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
 /// Builds a [`TrafficGuard`] from persisted WAF settings. When `burst_size` is
 /// unset, the burst equals `requests_per_second`.
 pub fn build_guard(settings: &WafSettings) -> Result<TrafficGuard, GuardError> {
-    let blacklist: HashSet<IpAddr> = settings.blacklist_ips.iter().copied().collect();
     let requests_per_second = settings.rate_limit.requests_per_second;
     let burst_size = settings
         .rate_limit
         .burst_size
         .unwrap_or(requests_per_second);
-    TrafficGuard::new(blacklist, requests_per_second, burst_size)
+    TrafficGuard::with_config(
+        &settings.allowlist_ips,
+        &settings.blacklist_ips,
+        &settings.trusted_proxies,
+        requests_per_second,
+        burst_size,
+        settings.rate_limit.uri_requests_per_second,
+        settings.rate_limit.uri_burst_size,
+    )
 }
 
 #[derive(Debug)]
@@ -200,11 +205,12 @@ impl Runtime {
 mod tests {
     use super::*;
     use crate::certs::{DynamicCertResolver, parse_cert_expiry};
-    use crate::config::{RuleConfig, RuleKind};
+    use crate::config::{RuleConfig, RuleKind, RuleTarget};
     use crate::ratelimit::TrafficVerdict;
     use crate::state::{
-        AdminAccount, CertSource, CertStatus, CertificateRecord, ProxyHost, RateLimitSettings,
-        UpstreamScheme,
+        AdminAccount, CertSource, CertStatus, CertificateRecord,
+        DEFAULT_BODY_INSPECTION_LIMIT_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES, ProxyHost,
+        RateLimitSettings, SecurityHeadersSettings, UpstreamScheme, WafMode,
     };
     use crate::store::JsonStore;
     use pingora::http::RequestHeader;
@@ -284,25 +290,40 @@ mod tests {
                 scheme: UpstreamScheme::Http,
                 upstream_host: "127.0.0.1".to_string(),
                 upstream_port: 8080,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                health_check_interval_secs: None,
                 certificate_id: None,
                 waf_enabled: true,
                 enabled: true,
+                max_request_body_bytes: None,
             }],
             certificates: Vec::new(),
             settings: WafSettings {
                 rate_limit: RateLimitSettings {
                     requests_per_second: 50,
                     burst_size: Some(100),
+                    uri_requests_per_second: None,
+                    uri_burst_size: None,
                 },
                 blacklist_ips: vec!["10.0.0.5".parse().expect("parse blacklist ip")],
+                allowlist_ips: Vec::new(),
+                trusted_proxies: Vec::new(),
                 threshold: 6,
                 rules: vec![RuleConfig {
                     id: "custom-secret".to_string(),
                     category: "custom".to_string(),
                     kind: RuleKind::Literal,
+                    target: RuleTarget::Any,
                     pattern: "top-secret".to_string(),
                     score: 6,
                 }],
+                mode: WafMode::Block,
+                max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
+                body_inspection_limit_bytes: Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
+                security_headers: SecurityHeadersSettings::default(),
             },
             acme_account: None,
         }
@@ -314,6 +335,7 @@ mod tests {
 
     #[test]
     fn load_empty_store_uses_defaults() {
+        use std::net::IpAddr;
         let dir = TempDir::new("empty");
         let runtime = load_runtime(&dir.join("state.json"));
 
@@ -345,6 +367,7 @@ mod tests {
 
     #[test]
     fn apply_persists_and_updates_live_components() {
+        use std::net::IpAddr;
         let dir = TempDir::new("apply");
         let path = dir.join("state.json");
         let runtime = load_runtime(&path);
@@ -378,12 +401,16 @@ mod tests {
 
         let mut higher_threshold = updated.clone();
         higher_threshold.settings.threshold = 7;
+        higher_threshold.settings.mode = WafMode::Monitor;
+        higher_threshold.settings.max_request_body_bytes = Some(2048);
         runtime
             .apply(higher_threshold.clone())
             .expect("apply threshold update");
         let verdict = runtime.waf.inspect(&probe_request());
         assert_eq!(verdict.score, 6);
         assert!(!verdict.blocked);
+        assert_eq!(runtime.waf.mode(), WafMode::Monitor);
+        assert_eq!(runtime.waf.max_request_body_bytes(), Some(2048));
         assert_eq!(runtime.state.load().as_ref(), &higher_threshold);
     }
 
@@ -419,9 +446,15 @@ mod tests {
             scheme: UpstreamScheme::Http,
             upstream_host: "127.0.0.1".to_string(),
             upstream_port: 8081,
+            extra_upstreams: Vec::new(),
+            connect_timeout_ms: None,
+            read_timeout_ms: None,
+            write_timeout_ms: None,
+            health_check_interval_secs: None,
             certificate_id: None,
             waf_enabled: true,
             enabled: true,
+            max_request_body_bytes: None,
         });
         assert!(matches!(
             runtime.apply(duplicate_domains),
@@ -453,6 +486,7 @@ mod tests {
             id: "bad-regex".to_string(),
             category: "sqli".to_string(),
             kind: RuleKind::Regex,
+            target: RuleTarget::Any,
             pattern: "(".to_string(),
             score: 5,
         }];
@@ -478,9 +512,15 @@ mod tests {
                 scheme: UpstreamScheme::Http,
                 upstream_host: "127.0.0.1".to_string(),
                 upstream_port: 8080,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                health_check_interval_secs: None,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: true,
                 enabled: true,
+                max_request_body_bytes: None,
             }],
             certificates: vec![active_cert("cert-1", &["example.test"])],
             settings: baseline_state().settings,
@@ -547,6 +587,7 @@ mod tests {
 
     #[test]
     fn concurrent_mutations_preserve_every_update() {
+        use std::collections::HashSet;
         use std::sync::Barrier;
 
         let dir = TempDir::new("concurrent-mutate");
@@ -567,9 +608,15 @@ mod tests {
                     scheme: UpstreamScheme::Http,
                     upstream_host: "127.0.0.1".to_string(),
                     upstream_port: 8080,
+                    extra_upstreams: Vec::new(),
+                    connect_timeout_ms: None,
+                    read_timeout_ms: None,
+                    write_timeout_ms: None,
+                    health_check_interval_secs: None,
                     certificate_id: None,
                     waf_enabled: true,
                     enabled: true,
+                    max_request_body_bytes: None,
                 };
                 barrier.wait();
                 runtime

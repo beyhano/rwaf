@@ -4,6 +4,59 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.4.0] - 2026-12-30
+
+### Added
+
+- **Request body size limits:** configurable `max_request_body_bytes` (global
+  and per-host override), returning `400` on invalid or conflicting
+  `Content-Length` headers and `413` both pre-upstream and while streaming.
+- **Content-negotiated block & error pages:** `src/response.rs` serves styled
+  HTML or JSON error responses (`Accept`-negotiated) with `X-Request-Id`,
+  `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+  `Retry-After: 1` for `429`, and bodyless `HEAD` responses.
+- **WAF monitor mode:** `WafMode::{Block, Monitor}` logs detections without
+  blocking while keeping IP blacklists, rate limits, and size limits enforced.
+- **CIDR IP controls & trusted proxies:** IPv4/IPv6 CIDR support (`ipnet`) for
+  `blacklist_ips`, `allowlist_ips` (bypassing blacklist, rate limits, and WAF),
+  and `trusted_proxies` (anti-spoofing right-to-left `X-Forwarded-For` /
+  `X-Real-IP` resolution).
+- **Count-Min Sketch rate limiting:** fixed-memory `pingora-limits` quotas for
+  per-IP and optional per-URI (`ip + host + path`) rate limiting.
+- **Targeted WAF rules & bounded body inspection:** `RuleTarget` scopes
+  (`any`, `path`, `query`, `headers`, `user_agent`, `referer`, `cookie`,
+  `body`) with builtin scanner UA rules scoped to `user_agent` to reduce false
+  positives, plus pre-upstream inspection of JSON/form/XML/text bodies up to
+  `body_inspection_limit_bytes` (default 64 KiB, max 10 MiB) via Pingora retry
+  buffering with streaming fallback for larger bodies.
+- **Response security header hardening (`response_filter`):** strips `Server`,
+  `X-Powered-By`, `X-AspNet-Version`, and `X-AspNetMvc-Version`; injects
+  configurable `X-Content-Type-Options: nosniff`, `X-Frame-Options`
+  (`SAMEORIGIN`), `Referrer-Policy` (`strict-origin-when-cross-origin`),
+  optional `Content-Security-Policy`, HTTPS-only `Strict-Transport-Security`,
+  and `X-Request-Id`.
+- **Client IP & protocol forwarding (`upstream_request_filter`):** forwards
+  `X-Real-IP`, anti-spoofing `X-Forwarded-For`, `X-Forwarded-Proto`,
+  `X-Forwarded-Host`, and `X-Request-Id`.
+- **Multi-upstream failover, health checks & timeouts:** per-host
+  `extra_upstreams` with round-robin selection, passive connect retry via
+  `fail_to_connect`, background TCP health checks
+  (`routes::health_check_loop`), and per-host connect/read/write timeouts.
+- **Admin API & UI controls (EN/TR/DE):** full management for WAF mode, size
+  limits, CIDR lists, per-URI rate limits, rule targets, body inspection limit,
+  response security headers, and multi-upstream/timeout/health-check settings.
+
+### Changed
+
+- Version bumped to `0.4.0` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  and `install.sh`.
+
+### Fixed
+
+- Removed a stray `bodyInspectInput` reference in `openHostModal`
+  (`admin-ui/app.js`) that would have thrown a `ReferenceError` when saving a
+  proxy host.
+
 ## [0.3.2] - 2026-12-30
 
 ### Changed

@@ -131,6 +131,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             format!("background runtime init failed: {err}")
         })?;
     let _acme_handle = background_runtime.spawn(rwaf::acme::renewal_loop(Arc::clone(&runtime)));
+    let _hc_handle =
+        background_runtime.spawn(rwaf::routes::health_check_loop(Arc::clone(&runtime.routes)));
 
     let mut server = Server::new(Some(Opt::parse_args())).map_err(|err| {
         tracing::error!(error = %err, "pingora server init failed");

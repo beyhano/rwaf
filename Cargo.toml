@@ -1,6 +1,6 @@
 [package]
 name = "rwaf"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2024"
 
 [dependencies]
@@ -15,8 +15,10 @@ flate2 = { version = "1.2.0", default-features = false, features = ["zlib-ng"] }
 getrandom = "0.4.4"
 governor = "0.10.4"
 instant-acme = { version = "0.8.6", default-features = false, features = ["hyper-rustls", "ring"] }
+ipnet = { version = "2.12.3", features = ["serde"] }
 percent-encoding = "2.3.2"
 pingora = { version = "0.9.1", features = ["lb", "proxy", "rustls"] }
+pingora-limits = "0.9.1"
 rcgen = "0.14.12"
 redb = "5.0.1"
 regex = "1.13.2"

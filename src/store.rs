@@ -243,8 +243,9 @@ mod tests {
     use super::*;
     use crate::config::RuleConfig;
     use crate::state::{
-        AdminAccount, CertSource, CertStatus, CertificateRecord, ProxyHost, RateLimitSettings,
-        UpstreamScheme, WafSettings,
+        AdminAccount, CertSource, CertStatus, CertificateRecord,
+        DEFAULT_BODY_INSPECTION_LIMIT_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES, ProxyHost,
+        RateLimitSettings, SecurityHeadersSettings, UpstreamScheme, WafMode, WafSettings,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Barrier};
@@ -290,9 +291,15 @@ mod tests {
                 scheme: UpstreamScheme::Https,
                 upstream_host: "upstream.internal".to_string(),
                 upstream_port: 8443,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                health_check_interval_secs: None,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: false,
                 enabled: true,
+                max_request_body_bytes: Some(2 * 1024 * 1024),
             }],
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),
@@ -310,16 +317,25 @@ mod tests {
                 rate_limit: RateLimitSettings {
                     requests_per_second: 75,
                     burst_size: Some(150),
+                    uri_requests_per_second: None,
+                    uri_burst_size: None,
                 },
                 blacklist_ips: vec!["10.0.0.5".parse().unwrap()],
+                allowlist_ips: Vec::new(),
+                trusted_proxies: Vec::new(),
                 threshold: 6,
                 rules: vec![RuleConfig {
                     id: "r1".to_string(),
                     category: "xss".to_string(),
                     kind: crate::config::RuleKind::Regex,
+                    target: crate::config::RuleTarget::Body,
                     pattern: "<script".to_string(),
                     score: 5,
                 }],
+                mode: WafMode::Monitor,
+                max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
+                body_inspection_limit_bytes: Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
+                security_headers: SecurityHeadersSettings::default(),
             },
             acme_account: Some("{\"account\":\"secret\"}".to_string()),
         }
