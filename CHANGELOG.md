@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.12.3] - 2026-12-31
+
+### Changed
+
+- **Log traffic chart palette:** total traffic bars now use the theme's amber
+  (`--accent`) gradient instead of cyan/blue, with matching legend marker,
+  subtle amber chart tint and hover highlight; blocked traffic stays red for
+  contrast.
+- Version bumped to `0.12.3` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.12.2] - 2026-12-31
 
 ### Changed
