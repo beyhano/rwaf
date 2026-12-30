@@ -1,6 +1,6 @@
 # rwaf Roadmap
 
-Status as of v0.11.2 (2026-12-31).
+Status as of v0.11.3 (2026-12-31).
 
 ## Completed
 
@@ -75,6 +75,12 @@ Status as of v0.11.2 (2026-12-31).
   issuance/renewal read live `Runtime::acme_config()` without restart.
 - [x] UI section + EN/TR/DE translations, config example updated, unit/jsdom/
   live E2E tests, docs/changelog/version `0.11.0`.
+
+## Fixed in v0.11.3 — response leak detector false positives
+
+- [x] Tightened stack-trace/DB leak rules so ordinary JS/HTML strings such as
+  Gitea `copy_error: "Copy failed"` are not masked; added regression test,
+  docs/changelog/version `0.11.3`.
 
 ## Fixed in v0.11.2 — ACME CSR CommonName
 

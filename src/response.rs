@@ -173,12 +173,12 @@ static RESPONSE_LEAK_RULES: LazyLock<Vec<ResponseLeakRule>> = LazyLock::new(|| {
         ),
         (
             RESPONSE_LEAK_STACK_TRACE_ID,
-            r#"(?i)(?:Traceback \(most recent call last\):|File "[^"\r\n]+", line \d+(?:, in [^\r\n<]+)?|Exception in thread [^\r\n<]+|goroutine \d+ \[running\]:|at\s+[A-Za-z_$][\w.$]*(?:\([^)\r\n]*:\d+(?::\d+)?\)|:\d+(?::\d+)?)|[A-Za-z_$][\w.$]*(?:Exception|Error): [^\r\n<]+)"#,
+            r#"(?:Traceback \(most recent call last\):|File "[^"\r\n]+", line \d+(?:, in [^\r\n<]+)?|Exception in thread "[^"\r\n<]+" [A-Za-z0-9_.$]+|goroutine \d+ \[running\]:|\bat\s+(?:[A-Za-z_$][\w.$]*\s*\([^)\r\n]*:\d+(?::\d+)?\)|[A-Za-z0-9_./\\-]+:\d+:\d+)|\b(?:[A-Z][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*(?:Exception|Error): [^\r\n<]+)"#,
             false,
         ),
         (
             RESPONSE_LEAK_DB_ERROR_ID,
-            r"(?i)(?:SQLSTATE\[[0-9A-Z]{5}\][^\r\n<]*|ORA-\d{4,5}[^\r\n<]*|syntax error at or near[^\r\n<]*|You have an error in your SQL syntax[^\r\n<]*|(?:psycopg2|sqlite3|pymysql|mysql\.connector)\.[A-Za-z_]+[^\r\n<]*|(?:PostgreSQL|MySQL|MariaDB|SQLite|SQL Server)[^\r\n<]{0,80}(?:error|exception)[^\r\n<]*)",
+            r"(?i)(?:SQLSTATE\[[0-9A-Z]{5}\][^\r\n<]*|ORA-\d{4,5}[^\r\n<]*|syntax error at or near[^\r\n<]*|You have an error in your SQL syntax[^\r\n<]*|(?:psycopg2|sqlite3|pymysql|mysql\.connector)\.[A-Za-z_]+[^\r\n<]*|(?:PostgreSQL|MySQL|MariaDB|SQLite|SQL Server)\s+(?:error|exception)\b[^\r\n<]*)",
             false,
         ),
     ];
@@ -781,6 +781,32 @@ mod tests {
             assert!(!masked.contains("4111 1111 1111 1111"));
             assert_eq!(masked.len(), original.len());
         }
+    }
+
+    #[test]
+    fn response_leak_detection_ignores_ordinary_js_and_gitea_i18n_strings() {
+        let gitea_html = r#"<script>
+window.config = {
+  i18n: {
+    copy_success: "Copied!",
+    copy_error: "Copy failed",
+    error_occurred: "An error occurred",
+    remove_label_str: "Remove item \"%s\"",
+    modal_confirm: "Confirm",
+    modal_cancel: "Cancel",
+    more_items: "More items",
+  },
+};
+window.config.pageData = window.config.pageData || {};
+</script>"#;
+        let mut body = gitea_html.as_bytes().to_vec();
+        let ids = inspect_response_body_leaks(&mut body, true);
+        assert!(ids.is_empty(), "unexpected leak ids: {ids:?}");
+        assert_eq!(String::from_utf8(body).unwrap(), gitea_html);
+
+        let mut trace = b"ValueError: bad input\n  at com.example.Foo.bar(Foo.java:42)".to_vec();
+        let ids = inspect_response_body_leaks(&mut trace, false);
+        assert!(ids.contains(&RESPONSE_LEAK_STACK_TRACE_ID), "ids: {ids:?}");
     }
 
     #[test]

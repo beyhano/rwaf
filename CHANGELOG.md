@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.11.3] - 2026-12-31
+
+### Fixed
+
+- **Response leak detector corrupted ordinary HTML/JS:** the stack-trace rule
+  matched case-insensitive `*Error:`/`*Exception:` text anywhere, so Gitea's
+  inline `window.config` line `copy_error: "Copy failed"` was masked into
+  `*********** ***** ********`, breaking `JSON.parse`/frontend with
+  "Gitea JavaScript code couldn't run correctly". The detector now requires
+  real stack-trace signals (Python traceback/file frames, Java/JS `at` frames
+  with file:line[:col], Go goroutine headers, or uppercase exception class
+  names followed by `: message`), and the database vendor error rule no longer
+  bridges arbitrary text. Added regression tests with Gitea i18n HTML and real
+  stack-trace samples.
+- Version bumped to `0.11.3` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.11.2] - 2026-12-31
 
 ### Fixed
