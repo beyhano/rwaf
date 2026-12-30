@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.3.0] - 2026-12-30
+
+### Changed
+
+- Dashboard automatically checks for updates when it loads and the
+  **Software update** card is placed directly below the overview stats, so the
+  **Update to vX.Y.Z** button is visible without an extra click or scrolling.
+- The update confirmation text now notes that managed Linux services restart
+  automatically while other setups need a manual restart (tr/de translated).
+- Version bump for release/update-flow testing.
+
 ## [0.2.9] - 2026-12-30
 
 ### Changed

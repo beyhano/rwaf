@@ -274,7 +274,8 @@
       "Failed to delete certificate.": "Sertifika silinemedi.",
       "Failed to delete proxy host.": "Proxy host silinemedi.",
       "Restarting rwaf service automatically…": "rwaf servisi otomatik olarak yeniden başlatılıyor…",
-      "Update installed — rwaf is restarting.": "Güncelleme kuruldu — rwaf yeniden başlatılıyor."
+      "Update installed — rwaf is restarting.": "Güncelleme kuruldu — rwaf yeniden başlatılıyor.",
+      "Download and replace the running rwaf binary with {target}? Managed Linux services restart automatically; other setups need a manual restart.": "{target} ile çalışan rwaf binary'si indirilip değiştirilsin mi? Yönetilen Linux servisleri otomatik yeniden başlar; diğer kurulumlarda elle restart gerekir."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -533,7 +534,8 @@
       "Failed to delete certificate.": "Zertifikat konnte nicht gelöscht werden.",
       "Failed to delete proxy host.": "Proxy-Host konnte nicht gelöscht werden.",
       "Restarting rwaf service automatically…": "rwaf-Dienst wird automatisch neu gestartet…",
-      "Update installed — rwaf is restarting.": "Update installiert — rwaf wird neu gestartet."
+      "Update installed — rwaf is restarting.": "Update installiert — rwaf wird neu gestartet.",
+      "Download and replace the running rwaf binary with {target}? Managed Linux services restart automatically; other setups need a manual restart.": "Die laufende rwaf-Binary durch {target} herunterladen und ersetzen? Verwaltete Linux-Dienste starten automatisch neu; andere Setups müssen manuell neu gestartet werden."
     }
   };
 
@@ -1370,7 +1372,10 @@
       feedback.hidden = false;
     }
 
-    checkBtn.addEventListener("click", async () => {
+    let checkingUpdates = false;
+    async function checkForUpdates() {
+      if (checkingUpdates) return;
+      checkingUpdates = true;
       showFeedback("", "info");
       resultArea.hidden = true;
       resultText.textContent = "";
@@ -1405,8 +1410,13 @@
           "warn"
         );
       } finally {
+        checkingUpdates = false;
         setPending(checkBtn, false, "Checking…", "Check for updates");
       }
+    }
+
+    checkBtn.addEventListener("click", () => {
+      void checkForUpdates();
     });
 
     updateBtn.addEventListener("click", async () => {
@@ -1414,7 +1424,7 @@
       const confirmed = await confirmDialog({
         title: "Install update",
         message: tf(
-          "Download and replace the running rwaf binary with {target}? The rwaf service must be restarted manually to apply the update.",
+          "Download and replace the running rwaf binary with {target}? Managed Linux services restart automatically; other setups need a manual restart.",
           { target: targetLabel }
         ),
         confirmLabel: "Update now",
@@ -1471,6 +1481,10 @@
         setPending(updateBtn, false, "Updating…", updateIdleLabel);
       }
     });
+
+    window.setTimeout(() => {
+      void checkForUpdates();
+    }, 0);
 
     return panel;
   }
@@ -1529,6 +1543,8 @@
         )
       )
     );
+
+    body.appendChild(updatePanel(currentVersion));
 
     const panel = el("section", { class: "panel", "aria-labelledby": "expiring-title" });
     panel.appendChild(
@@ -1598,7 +1614,6 @@
       panel.appendChild(el("div", { class: "table-wrap" }, table));
     }
     body.appendChild(panel);
-    body.appendChild(updatePanel(currentVersion));
   }
 
   /* ---------- Proxy Hosts ---------- */
