@@ -1,7 +1,11 @@
 #![forbid(unsafe_code)]
 
+#[cfg(unix)]
+use async_trait::async_trait;
 use pingora::listeners::tls::TlsSettings;
 use pingora::prelude::*;
+#[cfg(unix)]
+use pingora::server::{RunArgs, ShutdownSignal, ShutdownSignalWatch, UnixShutdownSignalWatch};
 use rwaf::admin::{self, AdminState};
 use rwaf::certs::DynamicCertResolver;
 use rwaf::config::Config;
@@ -24,6 +28,13 @@ fn init_tracing() -> Result<(), Box<dyn Error>> {
         .try_init()
         .map_err(|err| format!("failed to initialize tracing: {err}"))?;
     Ok(())
+}
+
+fn is_service_managed() -> bool {
+    matches!(
+        std::env::var("RWAF_MANAGED").as_deref(),
+        Ok("1") | Ok("true") | Ok("yes")
+    )
 }
 
 fn load_config() -> Result<Config, Box<dyn Error>> {
@@ -88,7 +99,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         )
     })?;
 
-    let admin_state = Arc::new(AdminState::new(Arc::clone(&runtime)));
+    let managed_service = is_service_managed();
+    let (restart_tx, restart_rx) = tokio::sync::watch::channel(false);
+    let admin_state = if managed_service {
+        let state = AdminState::new(Arc::clone(&runtime)).with_restart_trigger(move || {
+            tracing::info!("update installed; requesting managed service restart");
+            let _ = restart_tx.send(true);
+        });
+        Arc::new(state)
+    } else {
+        drop(restart_tx);
+        Arc::new(AdminState::new(Arc::clone(&runtime)))
+    };
     let _admin_handle = admin::start(config.admin.listen, admin_state).map_err(|err| {
         tracing::error!(
             admin_listen = %config.admin.listen,
@@ -149,5 +171,52 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     server.add_service(service);
-    server.run_forever();
+    #[cfg(unix)]
+    {
+        let shutdown_signal = Box::new(ManagedShutdownWatch {
+            restart: restart_rx,
+        });
+        server.run(RunArgs { shutdown_signal });
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = restart_rx;
+        server.run_forever()
+    }
+}
+
+/// Combined shutdown watcher: OS signals behave like Pingora's default watcher,
+/// while a self-update in a managed service (systemd/OpenRC with respawn)
+/// requests a graceful restart by exiting; the service supervisor starts the
+/// replaced binary again automatically.
+#[cfg(unix)]
+struct ManagedShutdownWatch {
+    restart: tokio::sync::watch::Receiver<bool>,
+}
+
+#[cfg(unix)]
+#[async_trait]
+impl ShutdownSignalWatch for ManagedShutdownWatch {
+    async fn recv(&self) -> ShutdownSignal {
+        let mut restart = self.restart.clone();
+        if *restart.borrow() {
+            return ShutdownSignal::GracefulTerminate;
+        }
+        let signal_watch = UnixShutdownSignalWatch;
+        let restart_wait = async move {
+            loop {
+                if *restart.borrow() {
+                    break;
+                }
+                if restart.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        };
+        tokio::select! {
+            signal = signal_watch.recv() => signal,
+            _ = restart_wait => ShutdownSignal::GracefulTerminate,
+        }
+    }
 }

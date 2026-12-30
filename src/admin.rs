@@ -43,6 +43,7 @@ type LoginLimiter = RateLimiter<IpAddr, DashMapStateStore<IpAddr>, DefaultClock>
 type IssuanceSpawner = Arc<dyn Fn(Arc<Runtime>, String) + Send + Sync>;
 type UpdateCheckFn = Arc<dyn Fn() -> UpdateStatus + Send + Sync>;
 type UpdateApplyFn = Arc<dyn Fn() -> Result<UpdateResult, UpdateError> + Send + Sync>;
+type RestartTrigger = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Debug, Clone)]
 pub struct Session {
@@ -77,6 +78,7 @@ pub struct AdminState {
     update_lock: tokio::sync::Mutex<()>,
     update_check: UpdateCheckFn,
     update_apply: UpdateApplyFn,
+    restart_trigger: Option<RestartTrigger>,
 }
 
 impl AdminState {
@@ -106,7 +108,15 @@ impl AdminState {
             update_lock: tokio::sync::Mutex::new(()),
             update_check,
             update_apply,
+            restart_trigger: None,
         }
+    }
+
+    /// Registers a callback invoked after a successful self-update to request a
+    /// managed service restart (for supervisors configured to respawn rwaf).
+    pub fn with_restart_trigger(mut self, trigger: impl Fn() + Send + Sync + 'static) -> Self {
+        self.restart_trigger = Some(Arc::new(trigger));
+        self
     }
 
     #[cfg(test)]
@@ -650,8 +660,22 @@ async fn update_apply(
     require_admin_mutation(&state, &headers)?;
     let _guard = state.update_lock.lock().await;
     let apply = Arc::clone(&state.update_apply);
-    let result = run_blocking("update apply task failed", move || apply()).await?;
-    result.map(Json).map_err(map_update_error)
+    let mut result = run_blocking("update apply task failed", move || apply())
+        .await?
+        .map_err(map_update_error)?;
+    if result.updated
+        && let Some(trigger) = &state.restart_trigger
+    {
+        result.restarting = true;
+        result.message = match result.version.as_deref() {
+            Some(version) => {
+                format!("binary updated to v{version}; restarting service automatically")
+            }
+            None => "binary updated; restarting service automatically".to_string(),
+        };
+        trigger();
+    }
+    Ok(Json(result))
 }
 
 async fn list_hosts(
@@ -1019,7 +1043,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     use tower::ServiceExt;
 
     struct TempDir {
@@ -2748,6 +2772,7 @@ mod tests {
                 updated: false,
                 version: Some(crate::VERSION.to_string()),
                 restart_required: false,
+                restarting: false,
                 message: "unused".to_string(),
             })
         })
@@ -2885,6 +2910,7 @@ mod tests {
                 updated: true,
                 version: Some("0.2.0".to_string()),
                 restart_required: true,
+                restarting: false,
                 message: "binary updated to v0.2.0; restart the rwaf service/task to apply"
                     .to_string(),
             })
@@ -2912,6 +2938,49 @@ mod tests {
                 .is_some_and(|message| message.contains("restart"))
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn update_apply_triggers_managed_restart() {
+        let restarted = Arc::new(AtomicBool::new(false));
+        let restarted_for_trigger = Arc::clone(&restarted);
+        let apply: UpdateApplyFn = Arc::new(|| {
+            Ok(UpdateResult {
+                updated: true,
+                version: Some("9.9.9".to_string()),
+                restart_required: true,
+                restarting: false,
+                message: "binary updated".to_string(),
+            })
+        });
+        let check: UpdateCheckFn = Arc::new(|| stub_update_status(true, "9.9.9"));
+        let dir = TempDir::new("update-restart");
+        let path = dir.join("state.json");
+        let runtime =
+            Arc::new(Runtime::load(Box::new(JsonStore::new(&path)), None).expect("load runtime"));
+        let state = AdminState::with_update_fns(Arc::clone(&runtime), check, apply)
+            .with_restart_trigger(move || restarted_for_trigger.store(true, Ordering::SeqCst));
+        let app = TestApp {
+            _dir: dir,
+            path,
+            app: router(Arc::new(state)),
+            runtime,
+        };
+        let (cookie, csrf) = app.authenticated().await;
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/update",
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["updated"], Value::Bool(true));
+        assert_eq!(body["restart_required"], Value::Bool(true));
+        assert_eq!(body["restarting"], Value::Bool(true));
+        assert!(restarted.load(Ordering::SeqCst));
     }
 
     #[test]

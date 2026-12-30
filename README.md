@@ -30,8 +30,11 @@ all run in the same process, and the admin frontend is embedded into the binary.
   configured together; matched hosts are forwarded, unmatched hosts fall back to
   the embedded web server.
 - **Version & self-update:** `rwaf --version` / `-V`; admin UI shows the running
-  version and a Software update card that checks GitHub releases and can replace
-  the binary (restart required); installers support `--update` / `-Update`.
+  version and a Software update card that checks GitHub releases and replaces
+  the binary. Under Linux service managers (systemd `Restart=always` / OpenRC
+  `supervise-daemon`) the update triggers a graceful automatic restart and the
+  UI waits for it; non-managed runs and Windows show the manual restart
+  instruction. Installers support `--update` / `-Update`.
 - **Automated dependency updates:** scheduled GitHub Actions workflow runs
   `cargo update`, verifies, and opens a PR.
 - **Persistent state:** JSON or redb backend (`storage.backend`), atomic writes,
@@ -62,14 +65,18 @@ libc** — on Alpine Linux / musl systems it downloads the `*-linux-musl*`
 (static) asset instead of the glibc one — installs `/usr/local/bin/rwaf`, creates
 `/etc/rwaf/config.json` (from `config.example.json`) and `/var/lib/rwaf`, creates
 a system `rwaf` user, and installs a native service: a **systemd** unit with
-`AmbientCapabilities=CAP_NET_BIND_SERVICE` on systemd systems, or an **OpenRC**
-service (`/etc/init.d/rwaf`, `capabilities="^cap_net_bind_service"` + `setcap`
-fallback, logs in `/var/log/rwaf/rwaf.log`) on Alpine/OpenRC systems, then starts it.
+`AmbientCapabilities=CAP_NET_BIND_SERVICE`, `Restart=always`,
+`RWAF_MANAGED=1`) on systemd systems, or an **OpenRC** service
+(`/etc/init.d/rwaf`, `supervisor="supervise-daemon"` with respawn,
+`capabilities="^cap_net_bind_service"` + `setcap` fallback, logs in
+`/var/log/rwaf/rwaf.log`, `RWAF_MANAGED=1`) on Alpine/OpenRC systems, then
+starts it. `--update` also refreshes the service unit/script so admin-UI updates
+restart automatically.
 If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.2.7`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.2.8`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -84,7 +91,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.2.7` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.2.8` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -232,10 +239,15 @@ sync with any config schema change (see `AGENTS.md`).
   platform asset); **Update** calls `POST /api/update` (auth + CSRF), downloads the
   matching archive (`tar.gz` for Linux, `zip` for Windows), extracts only the
   binary with size caps, and atomically replaces it (Unix temp file + rename;
-  Windows move-aside + replace). The process does **not** restart itself:
-  restart the service/task to apply (`sudo systemctl restart rwaf`,
-  `sudo rc-service rwaf restart`, or `Restart-ScheduledTask rwaf`). The UI shows
-  the restart instruction.
+  Windows move-aside + replace).
+- **Automatic restart for managed services:** when the installer-managed service
+  runs with `RWAF_MANAGED=1` (systemd unit has `Restart=always`; OpenRC unit uses
+  `supervisor="supervise-daemon"`), a successful update sets
+  `restarting: true`, triggers a graceful Pingora shutdown/process exit, and the
+  supervisor immediately starts the replaced binary. The admin UI waits for the
+  restarted process (session resets) and reloads automatically. Non-managed runs
+  (manual/dev) and Windows scheduled tasks keep `restarting: false` and show the
+  manual restart instruction (`Restart-ScheduledTask rwaf` on Windows).
 - `RWAF_UPDATE_API_URL` overrides the latest-release API URL (for a local mirror
   or testing); default is the GitHub releases API.
 - Installed layouts: systemd and OpenRC installs put the real binary at
@@ -274,7 +286,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.2.7    # pin a release
+sh ./install.sh --version v0.2.8    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -301,7 +313,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.2.7
+.\install.ps1 -Version v0.2.8
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -340,7 +352,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.2.7 && git push origin v0.2.7`.
+- Create a release: `git tag v0.2.8 && git push origin v0.2.8`.
 
 ## Troubleshooting
 

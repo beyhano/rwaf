@@ -272,7 +272,9 @@
       "Paste the certificate PEM.": "Sertifika PEM'ini yapıştırın.",
       "Paste the private key PEM.": "Özel anahtar PEM'ini yapıştırın.",
       "Failed to delete certificate.": "Sertifika silinemedi.",
-      "Failed to delete proxy host.": "Proxy host silinemedi."
+      "Failed to delete proxy host.": "Proxy host silinemedi.",
+      "Restarting rwaf service automatically…": "rwaf servisi otomatik olarak yeniden başlatılıyor…",
+      "Update installed — rwaf is restarting.": "Güncelleme kuruldu — rwaf yeniden başlatılıyor."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -529,7 +531,9 @@
       "Paste the certificate PEM.": "Fügen Sie das Zertifikat-PEM ein.",
       "Paste the private key PEM.": "Fügen Sie den privaten Schlüssel PEM ein.",
       "Failed to delete certificate.": "Zertifikat konnte nicht gelöscht werden.",
-      "Failed to delete proxy host.": "Proxy-Host konnte nicht gelöscht werden."
+      "Failed to delete proxy host.": "Proxy-Host konnte nicht gelöscht werden.",
+      "Restarting rwaf service automatically…": "rwaf-Dienst wird automatisch neu gestartet…",
+      "Update installed — rwaf is restarting.": "Update installiert — rwaf wird neu gestartet."
     }
   };
 
@@ -1426,15 +1430,34 @@
         if (result.updated) {
           const versionLabel = result.version ? `v${result.version}` : t("the new version");
           let message = tf("Updated to {version}.", { version: versionLabel });
-          if (result.message) {
+          if (result.message && !result.restarting) {
             const detail = String(result.message).trim();
             message += detail.endsWith(".") ? ` ${detail}` : ` ${detail}.`;
           }
-          if (result.restart_required) {
-            message += " " + t("Restart rwaf (systemctl restart rwaf, rc-service rwaf restart, or Restart-ScheduledTask rwaf) to apply.");
+          if (result.restarting) {
+            message += " " + t("Restarting rwaf service automatically…");
+            showFeedback(message, "ok");
+            toast("Update installed — rwaf is restarting.", "ok");
+            const waitForRestart = async () => {
+              try {
+                const session = await api("/api/session", { skipAuthRedirect: true });
+                if (session && session.authenticated === false) {
+                  window.location.reload();
+                  return;
+                }
+              } catch (err) {
+                /* service is restarting */
+              }
+              window.setTimeout(waitForRestart, 1500);
+            };
+            window.setTimeout(waitForRestart, 1500);
+          } else {
+            if (result.restart_required) {
+              message += " " + t("Restart rwaf (systemctl restart rwaf, rc-service rwaf restart, or Restart-ScheduledTask rwaf) to apply.");
+            }
+            showFeedback(message, "ok");
+            toast("Update installed — restart rwaf to apply.", "ok");
           }
-          showFeedback(message, "ok");
-          toast("Update installed — restart rwaf to apply.", "ok");
         } else {
           showFeedback(result.message || "Already up to date.", "info");
           toast("Already up to date.", "ok");

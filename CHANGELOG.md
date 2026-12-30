@@ -4,6 +4,30 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.2.8] - 2026-12-30
+
+### Added
+
+- **Automatic restart after admin-UI self-update:** service-managed Linux
+  installs set `RWAF_MANAGED=1`. systemd unit now uses `Restart=always`; the
+  OpenRC script uses `supervisor="supervise-daemon"` with
+  `respawn_delay=1`/`respawn_max=0`/`respawn_period=5`. When `POST /api/update`
+  replaces the binary in a managed service it returns `restarting: true`,
+  requests Pingora's graceful shutdown (≈6s), and exits cleanly so the
+  supervisor restarts the new binary. The admin UI shows the restarting state,
+  polls for the new process and reloads. Non-managed runs/Windows keep the
+  manual restart instruction (`restarting: false`).
+- `install.sh --update` now refreshes the service unit/script (so existing
+  installs get auto-restart and the new supervisor settings on their next
+  installer update).
+
+### Changed
+
+- `UpdateResult` gained `restarting: bool`; `AdminState::with_restart_trigger`
+  wires the managed-service restart channel from `main`.
+- Systemd/OpenRC service templates and README/AGENTS updated; version bumped to
+  v0.2.8.
+
 ## [0.2.7] - 2026-12-30
 
 ### Added

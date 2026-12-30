@@ -5,7 +5,7 @@
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 #   sh install.sh                           # or run directly as root; elevates via sudo automatically
-#   ./install.sh --version v0.2.5           # pin a release tag
+#   ./install.sh --version v0.2.8           # pin a release tag
 #   ./install.sh --no-systemd --prefix ...  # local install without a service
 #   ./install.sh --help
 set -eu
@@ -263,24 +263,9 @@ if [ "$INIT" = "systemd" ] || [ "$INIT" = "openrc" ]; then
         STATUS_CMD_DESC="rc-service rwaf status | tail -f /var/log/rwaf/rwaf.log"
     fi
 
-    if [ "$UPDATE" -eq 1 ]; then
-        if [ ! -f "$SERVICE_FILE" ]; then
-            echo "error: rwaf service not found at $SERVICE_FILE; run install without --update first" >&2
-            exit 1
-        fi
-        if id -u rwaf >/dev/null 2>&1; then
-            chown -R rwaf:rwaf "$REAL_BIN_DIR"
-            chmod 0755 "$REAL_BIN_DIR" "$REAL_BIN"
-        fi
-        if [ "$INIT" = "systemd" ]; then
-            systemctl restart rwaf
-        else
-            rc-service rwaf restart
-        fi
-        echo "[install] updated binary and restarted rwaf service ($INIT)"
-        echo "[install] config/state preserved: $CONFIG_FILE | $DATA_DIR"
-        echo "[install] verify: $STATUS_CMD_DESC"
-        exit 0
+    if [ "$UPDATE" -eq 1 ] && [ ! -f "$SERVICE_FILE" ]; then
+        echo "error: rwaf service not found at $SERVICE_FILE; run install without --update first" >&2
+        exit 1
     fi
 
     ensure_rwaf_user
@@ -315,12 +300,13 @@ User=rwaf
 Group=rwaf
 WorkingDirectory=$DATA_DIR
 Environment=RWAF_CONFIG=$CONFIG_FILE
+Environment=RWAF_MANAGED=1
 ExecStart=$PREFIX/bin/rwaf
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 TimeoutStopSec=15
-Restart=on-failure
+Restart=always
 RestartSec=3
 
 [Install]
@@ -338,15 +324,18 @@ name="rwaf"
 description="rwaf — Pure Rust WAF, managed edge proxy and web server"
 
 command="$PREFIX/bin/rwaf"
-command_background="yes"
+supervisor="supervise-daemon"
+respawn_delay=1
+respawn_max=0
+respawn_period=5
 command_user="rwaf:rwaf"
 directory="$DATA_DIR"
 pidfile="/run/rwaf.pid"
-retry="TERM/15/KILL/5"
 output_log="$OPENRC_LOG_DIR/rwaf.log"
 error_log="$OPENRC_LOG_DIR/rwaf.log"
 capabilities="^cap_net_bind_service"
 export RWAF_CONFIG="$CONFIG_FILE"
+export RWAF_MANAGED=1
 
 depend() {
     need net
@@ -366,10 +355,16 @@ EOF
         echo "[install] service enabled and started (OpenRC)"
     fi
 
-    echo "[install] admin UI: http://127.0.0.1:9090 (first visit: create admin account)"
-    echo "[install] manage: $STATUS_CMD_DESC"
-    echo "[install] config: $CONFIG_FILE | data: $DATA_DIR/data/state.json (json backend)"
-    echo "[install] open TCP 80/443 in your firewall; for remote admin use SSH tunnel or TLS proxy"
+    if [ "$UPDATE" -eq 1 ]; then
+        echo "[install] updated binary and restarted rwaf service ($INIT)"
+        echo "[install] config/state preserved: $CONFIG_FILE | $DATA_DIR"
+        echo "[install] verify: $STATUS_CMD_DESC"
+    else
+        echo "[install] admin UI: http://127.0.0.1:9090 (first visit: create admin account)"
+        echo "[install] manage: $STATUS_CMD_DESC"
+        echo "[install] config: $CONFIG_FILE | data: $DATA_DIR/data/state.json (json backend)"
+        echo "[install] open TCP 80/443 in your firewall; for remote admin use SSH tunnel or TLS proxy"
+    fi
 else
     if [ "$UPDATE" -eq 1 ]; then
         echo "[install] local update complete (release: $VERSION)"

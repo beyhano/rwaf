@@ -321,6 +321,7 @@ pub struct UpdateResult {
     pub updated: bool,
     pub version: Option<String>,
     pub restart_required: bool,
+    pub restarting: bool,
     pub message: String,
 }
 
@@ -518,6 +519,7 @@ pub fn apply_update() -> Result<UpdateResult, UpdateError> {
             updated: false,
             version: Some(crate::VERSION.to_string()),
             restart_required: false,
+            restarting: false,
             message: format!("already up to date (v{})", crate::VERSION),
         });
     }
@@ -534,6 +536,7 @@ pub fn apply_update() -> Result<UpdateResult, UpdateError> {
         updated: true,
         version: Some(release.version),
         restart_required: true,
+        restarting: false,
         message: format!(
             "binary updated to {}; restart the rwaf service/task to apply",
             release.tag

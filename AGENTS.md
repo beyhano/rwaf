@@ -140,7 +140,10 @@ Single process, single binary:
    build routes/certs/WAF/guard) → build proxy → start embedded web server → start
    admin server → spawn ACME renewal runtime/task → start Pingora server
    (HTTP/HTTPS listeners) → `run_forever`. Startup failures return/log structured
-   errors, not panics.
+   errors, not panics. When `RWAF_MANAGED=1` (installer service units) a
+   successful admin-UI self-update triggers a graceful Pingora shutdown through
+   a watch channel; systemd (`Restart=always`) / OpenRC (`supervise-daemon`)
+   respawn the new binary automatically.
 
 ### Configuration schema (`config.json` / `config.example.json`)
 
@@ -196,7 +199,7 @@ dashboard statistics.
 | `src/runtime.rs` | `Runtime` snapshot and live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard) |
 | `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, embedded SPA assets |
 | `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
-| `src/update.rs` | Version constant usage, GitHub release check, platform asset mapping, archive binary extraction, atomic binary replacement (self-update) |
+| `src/update.rs` | Version constant usage, GitHub release check, platform asset mapping, archive binary extraction, atomic binary replacement (self-update), `restarting` result flag |
 | `src/normalize.rs` | Percent-decoding, query `+` decoding, repeated-decode anti-bypass, borrowed fast path |
 | `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
 | `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist, `DynamicGuard` live swap |
