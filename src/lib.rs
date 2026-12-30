@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 #![forbid(unsafe_code)]
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

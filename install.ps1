@@ -1,4 +1,6 @@
 #Requires -Version 5.1
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Beyhan Oğur
 <#
 .SYNOPSIS
     Install rwaf on Windows (x64) from GitHub releases.
@@ -111,7 +113,7 @@ try {
         Write-Host "[install] binary installed: $destExe (release: $Version)"
     }
 
-    foreach ($name in @("README.md", "CHANGELOG.md", "AGENTS.md", "install.ps1")) {
+    foreach ($name in @("README.md", "CHANGELOG.md", "AGENTS.md", "LICENSE", "NOTICE", "install.ps1")) {
         $src = Join-Path $tmp $name
         if (Test-Path $src) {
             Copy-Item $src (Join-Path $InstallDir $name) -Force

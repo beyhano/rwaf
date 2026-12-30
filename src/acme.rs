@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::certs::{CertsError, parse_cert_expiry};
 use crate::challenges::AcmeChallenges;
 use crate::config::AcmeConfig;

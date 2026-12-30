@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::certs::{
     CertsError, CompiledUpstreamTls, build_health_tls_config, compile_upstream_tls,
 };

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use std::fmt;

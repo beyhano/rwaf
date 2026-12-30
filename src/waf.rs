@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::config::{RuleConfig, RuleKind as ConfigRuleKind, RuleTarget};
 use crate::normalize;
 use crate::state::{

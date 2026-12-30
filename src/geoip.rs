@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::state::GeoIpSettings;
 use arc_swap::ArcSwap;
 use maxminddb::geoip2::Country;

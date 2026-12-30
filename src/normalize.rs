@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use percent_encoding::percent_decode_str;
 use std::borrow::Cow;
 

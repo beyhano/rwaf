@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::logs::{LogAction, LogEntry};
 use crate::state::AlertingSettings;
 use arc_swap::ArcSwap;

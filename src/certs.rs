@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::state::{AppState, CertStatus, UpstreamTlsConfig, normalize_domain};
 use arc_swap::ArcSwap;
 use pingora::protocols::tls::CaType;

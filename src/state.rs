@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::certs::domain_covered;
 use crate::config::RuleConfig;
 use ipnet::IpNet;

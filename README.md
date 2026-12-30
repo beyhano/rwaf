@@ -1,6 +1,7 @@
 # rwaf
 
 [![CI](https://github.com/beyhano/rwaf/actions/workflows/ci.yml/badge.svg)](https://github.com/beyhano/rwaf/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **rwaf** is a pure-Rust WAF, managed edge proxy, and web server in a single
 binary. It is built on Cloudflare Pingora and does **not** use nginx, caddy, or
@@ -532,6 +533,13 @@ Firewall (Windows, elevated):
   connections, waits up to a 5s grace period plus a 5s shutdown timeout, then
   exits; service restarts (`systemctl`/`rc-service`) are bounded by
   `TimeoutStopSec=15` / `retry="TERM/15/KILL/5"` respectively.
+
+## License
+
+Licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE)
+and [`NOTICE`](NOTICE).
+
+Copyright 2026 Beyhan Oğur.
 
 ## Architecture and docs
 

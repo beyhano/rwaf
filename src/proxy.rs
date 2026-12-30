@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::alerts::AlertManager;
 use crate::challenges::AcmeChallenges;
 use crate::geoip::{DynamicGeoIp, GeoIpAction};

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::state::{
     DEFAULT_STRIPPED_REQUEST_HEADERS, RequestHeadersSettings, SecurityHeadersSettings,
     UNTRUSTED_CLIENT_IP_HEADERS,

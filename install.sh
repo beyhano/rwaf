@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Beyhan Oğur
 # rwaf installer for Linux (systemd or OpenRC service, or local --no-systemd install).
 # POSIX sh compatible: works on Alpine/BusyBox without bash installed.
 #
@@ -251,6 +253,12 @@ if [ -f "$WORK_DIR/README.md" ]; then
     install -m 0644 "$WORK_DIR/README.md" "$DOC_DIR/README.md"
     if [ -f "$WORK_DIR/CHANGELOG.md" ]; then
         install -m 0644 "$WORK_DIR/CHANGELOG.md" "$DOC_DIR/CHANGELOG.md"
+    fi
+    if [ -f "$WORK_DIR/LICENSE" ]; then
+        install -m 0644 "$WORK_DIR/LICENSE" "$DOC_DIR/LICENSE"
+    fi
+    if [ -f "$WORK_DIR/NOTICE" ]; then
+        install -m 0644 "$WORK_DIR/NOTICE" "$DOC_DIR/NOTICE"
     fi
 fi
 

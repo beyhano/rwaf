@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use axum::Json;
 use axum::routing::get;
 use serde_json::json;

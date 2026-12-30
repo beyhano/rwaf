@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use dashmap::DashMap;
 
 /// In-memory HTTP-01 challenge token map shared between the ACME manager and

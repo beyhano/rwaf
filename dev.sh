@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Beyhan Oğur
 # Build rwaf, grant CAP_NET_BIND_SERVICE to the binary, and run it.
 #
 # Usage:

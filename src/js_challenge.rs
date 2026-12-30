@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::normalize;
 use crate::state::{
     ChallengeSettings, MAX_CHALLENGE_DIFFICULTY_BITS, MIN_CHALLENGE_DIFFICULTY_BITS,

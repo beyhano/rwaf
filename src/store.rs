@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::config::{StorageBackend, StorageConfig};
 use crate::state::AppState;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};

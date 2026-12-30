@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Beyhan Oğur
 use crate::certs::{
     CertsError, build_certified_key, domain_covered, parse_cert_domains, parse_cert_expiry,
 };
