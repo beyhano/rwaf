@@ -1,3 +1,4 @@
+use crate::alerts::AlertManager;
 use crate::certs::{CertStore, CertsError};
 use crate::challenges::AcmeChallenges;
 use crate::config::{AcmeConfig, GeoIpConfig};
@@ -135,6 +136,7 @@ pub struct Runtime {
     pub geoip: Arc<DynamicGeoIp>,
     pub js_challenge: Arc<JsChallengeEngine>,
     pub logs: Arc<LogStore>,
+    pub alerts: Arc<AlertManager>,
     pub challenges: Arc<AcmeChallenges>,
     pub store: Arc<dyn StateStore>,
     pub acme: Option<AcmeConfig>,
@@ -182,6 +184,7 @@ impl Runtime {
         let js_challenge =
             JsChallengeEngine::new(state.challenge_secret.as_deref(), &state.settings.challenge);
         let logs = logs.unwrap_or_else(|| LogStore::in_memory(DEFAULT_RING_CAPACITY));
+        let alerts = Arc::new(AlertManager::new(&state.settings.alerting));
         let store: Arc<dyn StateStore> = Arc::from(store);
 
         Ok(Self {
@@ -193,6 +196,7 @@ impl Runtime {
             geoip: Arc::new(geoip),
             js_challenge: Arc::new(js_challenge),
             logs,
+            alerts,
             challenges: Arc::new(AcmeChallenges::new()),
             store,
             acme,
@@ -285,6 +289,7 @@ impl Runtime {
         self.geoip.replace_policy(&new_state.settings.geoip);
         self.js_challenge
             .apply_settings(&new_state.settings.challenge);
+        self.alerts.apply_settings(&new_state.settings.alerting);
         self.state.store(Arc::new(new_state));
         Ok(())
     }
@@ -493,6 +498,7 @@ mod tests {
                 request_headers: crate::state::RequestHeadersSettings::default(),
                 honeypot: crate::state::HoneypotSettings::default(),
                 response_inspection: crate::state::ResponseInspectionSettings::default(),
+                alerting: crate::state::AlertingSettings::default(),
             },
             acme_account: None,
             challenge_secret: None,

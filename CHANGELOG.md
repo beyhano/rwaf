@@ -4,6 +4,47 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.10.0] - 2026-12-30
+
+### Added
+
+- **Log analytics:** `LogStore` tracks incremental aggregates (action counts,
+  reason breakdown, top blocked IPs, top triggered rules, top blocked
+  paths/hosts, 60 one-minute total/blocked buckets), restored from `logs.redb`
+  on startup and reset by **Clear logs**. `GET /api/logs` now includes an
+  `analytics` object and supports a `status` filter in addition to
+  `action`/`reason`/`ip`/`host`/`search`/`before_id`.
+- **Log export and UI filters:** `GET /api/logs/export?format=csv|json` exports
+  up to 10,000 filtered entries as an attachment (CSV with escaping).
+  Admin Logs screen adds IP/host/reason/status filters, a 60-minute traffic
+  chart, top attacker IP/rules/paths/reason panels, CSV/JSON export links, and
+  row quick actions (Block IP, Allow IP, Exclude path).
+- **Alerting (`settings.alerting`):** webhook and Telegram notification
+  channels with block-burst thresholds (`window_secs`, `block_threshold`),
+  watched log reasons (`watch_reasons`), first-seen attacker IP alerts
+  (`alert_new_ip`), cooldown, async delivery off the request path, bounded
+  alert history (`GET /api/alerts/history`), and test endpoint
+  (`POST /api/alerts/test`). Webhook payloads include event/details and an
+  `X-Rwaf-Event` header; delivery failures are recorded without exposing URLs
+  or tokens.
+- **Settings → Alerting:** enable/disable alerting, webhook URL, Telegram bot
+  token/chat ID, window/threshold/cooldown, watched reasons, new-IP alert,
+  test-alert button, and recent alert history; EN/TR/DE translations.
+- **Dashboard:** total/blocked/monitored request cards and a Recent attacks
+  panel with the latest blocked requests.
+- Unit tests for alerting settings validation/triggers, log analytics/status
+  filter/CSV export, admin settings roundtrip; expanded jsdom UI tests and a
+  live E2E suite covering analytics, filters, exports, webhook alert delivery,
+  new-IP alerts, alert history/test, and failed-webhook reporting.
+
+### Changed
+
+- Added `src/alerts.rs` (`AlertManager`) wired into `Runtime`, `RwafProxy`,
+  and admin API; `Runtime::apply` updates alert settings live without resetting
+  cooldowns when unchanged.
+- Version bumped to `0.10.0` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.9.0] - 2026-12-30
 
 ### Added

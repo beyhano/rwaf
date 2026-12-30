@@ -143,7 +143,10 @@ Single process, single binary:
    - Allow or block: matched host routes are forwarded to the configured upstream
      pool; unmatched hosts fall back to the embedded web server. Blocked requests
      return `403` and a structured JSON log containing `request_id`, `client_ip`,
-     `reason`, `risk_score`, `matched_rules`, and `X-Request-Id`.
+     `reason`, `risk_score`, `matched_rules`, and `X-Request-Id`. Every completed
+     or blocked request is recorded in `LogStore` and evaluated by
+     `AlertManager` for block-burst, watched-reason, and new-attacker-IP alerts
+     (webhook/Telegram delivered asynchronously with cooldown and history).
 3. **Embedded Axum web server** — served by `src/web.rs` inside the same process,
    bound to `web.listen` (e.g. `0.0.0.0:9001` or `127.0.0.1:9001`; any bind
    address is allowed). It is the default upstream for requests with no matching
@@ -227,8 +230,9 @@ Bootstrap-only schema (`serde(deny_unknown_fields)`):
 Known non-goals for v1: periodic rate-limiter eviction, connection draining on
 pool replacement, wildcard domains, DNS-01/wildcard certificate automation
 (deferred), TCP/UDP streams, access lists, redirect/404-only hosts, user roles,
-audit log, and advanced dashboard statistics beyond current counters. See
-`roadmap.md` for current progress and deferred items.
+audit log, and advanced dashboard statistics beyond the current log
+analytics/alert summaries. See `roadmap.md` for current progress and deferred
+items.
 
 ## Module map
 
@@ -242,14 +246,15 @@ audit log, and advanced dashboard statistics beyond current counters. See
 | `src/certs.rs` | PEM parsing, expiry parsing, `CertStore`, `DynamicCertResolver`, upstream CA/mTLS client key compilation, rustls client config for HTTPS health probes |
 | `src/challenges.rs` | In-memory ACME HTTP-01 challenge token map |
 | `src/routes.rs` | `RouteTable` from enabled proxy hosts, path-route longest-prefix matching, upstream pools (round-robin/failover), TCP/HTTP(S) health check loop, pool TLS/mTLS |
-| `src/runtime.rs` | `Runtime` snapshot, live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard), `reload_from_store`, state-file watcher and SIGHUP reload loops |
-| `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, embedded SPA assets |
+| `src/runtime.rs` | `Runtime` snapshot, live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard/alerts), `reload_from_store`, state-file watcher and SIGHUP reload loops |
+| `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, logs/analytics/export API, alert history/test API, embedded SPA assets |
 | `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
 | `src/update.rs` | Version constant usage, GitHub release check, platform asset mapping, archive binary extraction, atomic binary replacement (self-update), `restarting` result flag |
 | `src/geoip.rs` | Optional MaxMind `.mmdb` GeoIP country evaluation and live swap |
 | `src/js_challenge.rs` | Stateless HMAC-SHA256 JS proof-of-work challenge tokens/cookies |
-| `src/logs.rs` | Ring-buffer + `logs.redb` request log store, queries/stats, request-id search |
+| `src/logs.rs` | Ring-buffer + `logs.redb` request log store, queries/stats, request-id search, incremental analytics, CSV export, async batched writer |
 | `src/response.rs` | Negotiated block and sanitized 5xx/proxy error pages, request header sanitization, response security headers, response leak detection/masking, gzip/br/deflate streaming decoders |
+| `src/alerts.rs` | `AlertManager`: block-burst/watched-reason/new-IP alert rules, webhook + Telegram async delivery, cooldown/history, test alerts |
 | `src/normalize.rs` | Percent-decoding, query `+` decoding, repeated-decode anti-bypass, borrowed fast path |
 | `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
 | `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist, `DynamicGuard` live swap |

@@ -505,7 +505,72 @@
       "Optional Host header override for the health probe.": "Sağlık kontrolü için isteğe bağlı Host başlığı geçersiz kılma.",
       "HTTP health check path must start with '/' and contain no spaces.": "HTTP sağlık kontrolü yolu '/' ile başlamalı ve boşluk içermemelidir.",
       "HTTP health check status must be between 100 and 599 or left empty.": "HTTP sağlık kontrolü durumu 100 ile 599 arasında olmalı veya boş bırakılmalıdır.",
-      "HTTP health check Host header must not contain whitespace.": "HTTP sağlık kontrolü Host başlığı boşluk içermemelidir."
+      "HTTP health check Host header must not contain whitespace.": "HTTP sağlık kontrolü Host başlığı boşluk içermemelidir.",
+      "Reason (e.g. waf)": "Neden (örn. waf)",
+      "Export CSV": "CSV indir",
+      "Export JSON": "JSON indir",
+      "Top attacker IPs": "En çok saldıran IP'ler",
+      "Top triggered rules": "En çok tetiklenen kurallar",
+      "Top blocked paths": "En çok engellenen yollar",
+      "Reason breakdown": "Neden dağılımı",
+      "Traffic per minute (last 60 minutes)": "Dakika başına trafik (son 60 dakika)",
+      "No data yet.": "Henüz veri yok.",
+      "Block IP": "IP engelle",
+      "Allow IP": "IP izin ver",
+      "Exclude path": "Yolu hariç tut",
+      "IP added to blacklist.": "IP kara listeye eklendi.",
+      "IP added to allowlist.": "IP izin listesine eklendi.",
+      "Path added to body inspection exclusions.": "Yol gövde taraması hariç tutulanlara eklendi.",
+      "Failed to update settings.": "Ayarlar güncellenemedi.",
+      "Blocked requests": "Engellenen istekler",
+      "Monitored requests": "İzlenen istekler",
+      "all traffic logged": "tüm trafik loglanır",
+      "403 / 429 / 413": "403 / 429 / 413",
+      "Security watch": "Güvenlik izleme",
+      "Recent attacks": "Son saldırılar",
+      "Open logs": "Logları aç",
+      "No blocked requests logged yet.": "Henüz engellenen istek loglanmadı.",
+      "Blocked attacks and WAF detections will appear here.": "Engellenen saldırılar ve WAF tespitleri burada görünür.",
+      "Alerting": "Alarmlar",
+      "Send webhook or Telegram notifications when blocks spike or watched reasons trigger.": "Blok artışlarında veya izlenen nedenler tetiklendiğinde webhook ya da Telegram bildirimi gönder.",
+      "Enable alerting": "Alarmları etkinleştir",
+      "Requires a webhook URL or a Telegram bot token and chat ID.": "Bir webhook URL'si ya da Telegram bot token'ı ve chat ID'si gerektirir.",
+      "Webhook URL": "Webhook URL",
+      "Optional HTTP(S) endpoint that receives alert JSON payloads.": "Alarm JSON gövdelerini alan isteğe bağlı HTTP(S) uç noktası.",
+      "Telegram bot token": "Telegram bot token",
+      "Optional Telegram bot token from BotFather.": "BotFather'dan alınan isteğe bağlı Telegram bot token'ı.",
+      "Telegram chat ID": "Telegram chat ID",
+      "Chat ID or @channel receiving Telegram alerts.": "Telegram alarmlarını alan chat ID veya @kanal.",
+      "Block alert window (s)": "Blok alarm penceresi (sn)",
+      "Observe blocked requests over this sliding window (5–3600s).": "Engellenen istekleri bu kayan pencerede izle (5–3600 sn).",
+      "Block alert threshold": "Blok alarm eşiği",
+      "Alert when blocked requests reach this count in the window.": "Pencerede engellenen istekler bu sayıya ulaşınca alarm ver.",
+      "Alert cooldown (s)": "Alarm bekleme süresi (sn)",
+      "Minimum seconds between repeat alerts (0–3600).": "Tekrarlanan alarmlar arasındaki minimum saniye (0–3600).",
+      "Watched reasons (one per line)": "İzlenen nedenler (satır başına bir tane)",
+      "Send an immediate alert when any listed log reason occurs (e.g. waf, blacklist, response_leak, upstream_5xx).": "Listelenen log nedenlerinden biri oluştuğunda hemen alarm gönder (örn. waf, blacklist, response_leak, upstream_5xx).",
+      "Alert on new attacker IP": "Yeni saldırgan IP'sinde alarm ver",
+      "Send an alert the first time a blocked request is seen from an IP.": "Bir IP'den ilk kez engellenen istek görüldüğünde alarm gönder.",
+      "Send test alert": "Test alarmı gönder",
+      "Recent alerts": "Son alarmlar",
+      "Loading alerts…": "Alarmlar yükleniyor…",
+      "No alerts sent yet.": "Henüz alarm gönderilmedi.",
+      "Failed to load alert history.": "Alarm geçmişi yüklenemedi.",
+      "sent: {channels}": "gönderildi: {channels}",
+      "failed: {channels}": "başarısız: {channels}",
+      "Test alert sent via {channels}.": "Test alarmı {channels} üzerinden gönderildi.",
+      "Test alert sent.": "Test alarmı gönderildi.",
+      "Test alert failed: {error}": "Test alarmı başarısız: {error}",
+      "Test alert failed.": "Test alarmı başarısız.",
+      "Sending…": "Gönderiliyor…",
+      "Webhook URL must start with http:// or https:// and contain no whitespace.": "Webhook URL'si http:// veya https:// ile başlamalı ve boşluk içermemelidir.",
+      "Both Telegram bot token and chat ID are required.": "Hem Telegram bot token'ı hem de chat ID gereklidir.",
+      "Telegram bot token and chat ID must not contain whitespace.": "Telegram bot token'ı ve chat ID boşluk içermemelidir.",
+      "Enable alerting requires a webhook URL or Telegram bot token and chat ID.": "Alarmları etkinleştirmek için webhook URL'si ya da Telegram bot token'ı ve chat ID'si gerekir.",
+      "{label} must be an integer between {min} and {max}.": "{label} {min} ile {max} arasında bir tam sayı olmalıdır.",
+      "Block alert window": "Blok alarm penceresi",
+      "Alert cooldown": "Alarm bekleme süresi",
+      "Invalid reason in watched reasons list.": "İzlenen nedenler listesinde geçersiz neden."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -995,7 +1060,72 @@
       "Optional Host header override for the health probe.": "Optionale Host-Header-Überschreibung für die Gesundheitsprüfung.",
       "HTTP health check path must start with '/' and contain no spaces.": "Der HTTP-Health-Check-Pfad muss mit '/' beginnen und darf keine Leerzeichen enthalten.",
       "HTTP health check status must be between 100 and 599 or left empty.": "Der HTTP-Health-Check-Status muss zwischen 100 und 599 liegen oder leer bleiben.",
-      "HTTP health check Host header must not contain whitespace.": "Der HTTP-Health-Check-Host-Header darf keine Leerzeichen enthalten."
+      "HTTP health check Host header must not contain whitespace.": "Der HTTP-Health-Check-Host-Header darf keine Leerzeichen enthalten.",
+      "Reason (e.g. waf)": "Grund (z. B. waf)",
+      "Export CSV": "CSV exportieren",
+      "Export JSON": "JSON exportieren",
+      "Top attacker IPs": "Top-Angreifer-IPs",
+      "Top triggered rules": "Häufigste ausgelöste Regeln",
+      "Top blocked paths": "Häufigste blockierte Pfade",
+      "Reason breakdown": "Aufschlüsselung nach Grund",
+      "Traffic per minute (last 60 minutes)": "Datenverkehr pro Minute (letzte 60 Minuten)",
+      "No data yet.": "Noch keine Daten.",
+      "Block IP": "IP blockieren",
+      "Allow IP": "IP erlauben",
+      "Exclude path": "Pfad ausschließen",
+      "IP added to blacklist.": "IP zur Sperrliste hinzugefügt.",
+      "IP added to allowlist.": "IP zur Erlaubnisliste hinzugefügt.",
+      "Path added to body inspection exclusions.": "Pfad zu den Body-Prüfungsausnahmen hinzugefügt.",
+      "Failed to update settings.": "Einstellungen konnten nicht aktualisiert werden.",
+      "Blocked requests": "Blockierte Anfragen",
+      "Monitored requests": "Überwachte Anfragen",
+      "all traffic logged": "gesamter Datenverkehr protokolliert",
+      "403 / 429 / 413": "403 / 429 / 413",
+      "Security watch": "Sicherheitsüberwachung",
+      "Recent attacks": "Letzte Angriffe",
+      "Open logs": "Logs öffnen",
+      "No blocked requests logged yet.": "Noch keine blockierten Anfragen protokolliert.",
+      "Blocked attacks and WAF detections will appear here.": "Blockierte Angriffe und WAF-Erkennungen erscheinen hier.",
+      "Alerting": "Alarmierung",
+      "Send webhook or Telegram notifications when blocks spike or watched reasons trigger.": "Webhook- oder Telegram-Benachrichtigungen senden, wenn Blockierungen ansteigen oder überwachte Gründe auslösen.",
+      "Enable alerting": "Alarmierung aktivieren",
+      "Requires a webhook URL or a Telegram bot token and chat ID.": "Erfordert eine Webhook-URL oder ein Telegram-Bot-Token und eine Chat-ID.",
+      "Webhook URL": "Webhook-URL",
+      "Optional HTTP(S) endpoint that receives alert JSON payloads.": "Optionaler HTTP(S)-Endpunkt, der Alarm-JSON-Nachrichten empfängt.",
+      "Telegram bot token": "Telegram-Bot-Token",
+      "Optional Telegram bot token from BotFather.": "Optionales Telegram-Bot-Token von BotFather.",
+      "Telegram chat ID": "Telegram-Chat-ID",
+      "Chat ID or @channel receiving Telegram alerts.": "Chat-ID oder @Kanal, der Telegram-Alarme empfängt.",
+      "Block alert window (s)": "Blockierungs-Alarmfenster (s)",
+      "Observe blocked requests over this sliding window (5–3600s).": "Blockierte Anfragen über dieses gleitende Fenster beobachten (5–3600 s).",
+      "Block alert threshold": "Blockierungs-Alarmschwelle",
+      "Alert when blocked requests reach this count in the window.": "Alarm senden, wenn blockierte Anfragen im Fenster diese Anzahl erreichen.",
+      "Alert cooldown (s)": "Alarm-Abklingzeit (s)",
+      "Minimum seconds between repeat alerts (0–3600).": "Mindestsekunden zwischen wiederholten Alarmen (0–3600).",
+      "Watched reasons (one per line)": "Überwachte Gründe (einer pro Zeile)",
+      "Send an immediate alert when any listed log reason occurs (e.g. waf, blacklist, response_leak, upstream_5xx).": "Sofort einen Alarm senden, wenn einer der aufgeführten Protokollgründe auftritt (z. B. waf, blacklist, response_leak, upstream_5xx).",
+      "Alert on new attacker IP": "Alarm bei neuer Angreifer-IP",
+      "Send an alert the first time a blocked request is seen from an IP.": "Alarm senden, wenn erstmals eine blockierte Anfrage von einer IP gesehen wird.",
+      "Send test alert": "Testalarm senden",
+      "Recent alerts": "Letzte Alarme",
+      "Loading alerts…": "Alarme werden geladen…",
+      "No alerts sent yet.": "Noch keine Alarme gesendet.",
+      "Failed to load alert history.": "Alarmverlauf konnte nicht geladen werden.",
+      "sent: {channels}": "gesendet: {channels}",
+      "failed: {channels}": "fehlgeschlagen: {channels}",
+      "Test alert sent via {channels}.": "Testalarm über {channels} gesendet.",
+      "Test alert sent.": "Testalarm gesendet.",
+      "Test alert failed: {error}": "Testalarm fehlgeschlagen: {error}",
+      "Test alert failed.": "Testalarm fehlgeschlagen.",
+      "Sending…": "Senden…",
+      "Webhook URL must start with http:// or https:// and contain no whitespace.": "Die Webhook-URL muss mit http:// oder https:// beginnen und darf keine Leerzeichen enthalten.",
+      "Both Telegram bot token and chat ID are required.": "Sowohl Telegram-Bot-Token als auch Chat-ID sind erforderlich.",
+      "Telegram bot token and chat ID must not contain whitespace.": "Telegram-Bot-Token und Chat-ID dürfen keine Leerzeichen enthalten.",
+      "Enable alerting requires a webhook URL or Telegram bot token and chat ID.": "Zum Aktivieren der Alarmierung sind eine Webhook-URL oder Telegram-Bot-Token und Chat-ID erforderlich.",
+      "{label} must be an integer between {min} and {max}.": "{label} muss eine ganze Zahl zwischen {min} und {max} sein.",
+      "Block alert window": "Blockierungs-Alarmfenster",
+      "Alert cooldown": "Alarm-Abklingzeit",
+      "Invalid reason in watched reasons list.": "Ungültiger Grund in der Liste der überwachten Gründe."
     }
   };
 
@@ -1998,10 +2128,16 @@
 
     let status;
     let certs;
+    let recentBlocks;
     try {
-      const results = await Promise.all([api("/api/status"), api("/api/certificates")]);
+      const results = await Promise.all([
+        api("/api/status"),
+        api("/api/certificates"),
+        api("/api/logs?action=block&limit=5"),
+      ]);
       status = results[0];
       certs = results[1];
+      recentBlocks = results[2];
     } catch (err) {
       if (seq !== state.renderSeq || err.status === 401) return;
       clear(body);
@@ -2015,6 +2151,8 @@
     setVersion(currentVersion);
 
     const certList = Array.isArray(certs) ? certs : [];
+    const recentAttackEntries =
+      recentBlocks && Array.isArray(recentBlocks.entries) ? recentBlocks.entries : [];
     state.certs = certList;
     const nowMs = Date.now();
     const expiring = certList
@@ -2041,6 +2179,24 @@
           String(expiring.length),
           expiring.length ? "action recommended" : "all clear",
           expiring.length ? "warn" : "ok"
+        ),
+        statCard(
+          "Total requests",
+          String(status && status.total_requests != null ? status.total_requests : 0),
+          "all traffic logged",
+          "info"
+        ),
+        statCard(
+          "Blocked requests",
+          String(status && status.blocked_requests != null ? status.blocked_requests : 0),
+          "403 / 429 / 413",
+          status && status.blocked_requests > 0 ? "danger" : "ok"
+        ),
+        statCard(
+          "Monitored requests",
+          String(status && status.monitored_requests != null ? status.monitored_requests : 0),
+          "log only",
+          "info"
         )
       )
     );
@@ -2115,6 +2271,76 @@
       panel.appendChild(el("div", { class: "table-wrap" }, table));
     }
     body.appendChild(panel);
+
+    const attacksPanel = el("section", { class: "panel", "aria-labelledby": "recent-attacks-title" });
+    attacksPanel.appendChild(
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Security watch" }),
+          el("h2", { id: "recent-attacks-title", text: "Recent attacks" })
+        ),
+        el("button", {
+          type: "button",
+          class: "btn btn-small",
+          text: "Open logs",
+          onclick: () => navigate("logs"),
+        })
+      )
+    );
+    if (!recentAttackEntries.length) {
+      attacksPanel.appendChild(
+        el(
+          "div",
+          { class: "empty-state empty-ok" },
+          el("span", { class: "empty-mark", "aria-hidden": "true", text: "OK" }),
+          el("p", { text: "No blocked requests logged yet." }),
+          el("p", { class: "muted", text: "Blocked attacks and WAF detections will appear here." })
+        )
+      );
+    } else {
+      const table = el("table", { class: "data-table" });
+      table.appendChild(
+        el(
+          "thead",
+          null,
+          el(
+            "tr",
+            null,
+            el("th", { scope: "col", text: "Time" }),
+            el("th", { scope: "col", text: "Status" }),
+            el("th", { scope: "col", text: "Client IP" }),
+            el("th", { scope: "col", text: "Host" }),
+            el("th", { scope: "col", text: "Request" }),
+            el("th", { scope: "col", text: "Reason / Rules" })
+          )
+        )
+      );
+      const tbody = el("tbody");
+      for (const entry of recentAttackEntries) {
+        const rules = Array.isArray(entry.matched_rules) && entry.matched_rules.length
+          ? `${entry.reason} · ${entry.matched_rules.join(", ")}`
+          : String(entry.reason || "—");
+        tbody.appendChild(
+          el(
+            "tr",
+            null,
+            el("td", { class: "mono", text: formatLogTime(entry.timestamp_unix) }),
+            el("td", { class: "mono", text: String(entry.status || 0) }),
+            el("td", { class: "mono", text: String(entry.client_ip || "—") }),
+            el("td", { class: "mono", text: String(entry.host || "—") }),
+            el("td", { class: "mono cell-path", text: `${entry.method || "GET"} ${entry.path || "/"}` }),
+            el("td", { class: "mono cell-rules", text: entry.risk_score ? `${rules} (${entry.risk_score})` : rules })
+          )
+        );
+      }
+      table.appendChild(tbody);
+      attacksPanel.appendChild(el("div", { class: "table-wrap" }, table));
+    }
+    body.appendChild(attacksPanel);
   }
 
   /* ---------- Proxy Hosts ---------- */
@@ -4246,6 +4472,54 @@
       spellcheck: false,
       autocomplete: "off",
     });
+    const ipInput = el("input", {
+      id: "log-ip-filter",
+      type: "text",
+      class: "log-filter-input",
+      placeholder: t("Client IP"),
+      spellcheck: false,
+      autocomplete: "off",
+    });
+    const hostInput = el("input", {
+      id: "log-host-filter",
+      type: "text",
+      class: "log-filter-input",
+      placeholder: t("Host"),
+      spellcheck: false,
+      autocomplete: "off",
+    });
+    const reasonInput = el("input", {
+      id: "log-reason-filter",
+      type: "text",
+      class: "log-filter-input",
+      placeholder: t("Reason (e.g. waf)"),
+      spellcheck: false,
+      autocomplete: "off",
+    });
+    const statusInput = el("input", {
+      id: "log-status-filter",
+      type: "number",
+      min: "100",
+      max: "599",
+      step: "1",
+      class: "log-filter-input",
+      placeholder: t("Status"),
+      autocomplete: "off",
+    });
+    const exportCsvLink = el("a", {
+      id: "log-export-csv",
+      class: "btn btn-small",
+      href: "/api/logs/export?format=csv",
+      download: "rwaf-logs.csv",
+      text: "Export CSV",
+    });
+    const exportJsonLink = el("a", {
+      id: "log-export-json",
+      class: "btn btn-small",
+      href: "/api/logs/export?format=json",
+      download: "rwaf-logs.json",
+      text: "Export JSON",
+    });
     const autoCheckbox = el("input", { id: "log-auto-refresh", type: "checkbox" });
     autoCheckbox.checked = true;
     const autoLabel = el(
@@ -4266,10 +4540,17 @@
       { class: "log-toolbar" },
       actionSelect,
       searchInput,
+      ipInput,
+      hostInput,
+      reasonInput,
+      statusInput,
+      exportCsvLink,
+      exportJsonLink,
       autoLabel,
       refreshBtn,
       clearBtn
     );
+    const analyticsSlot = el("div", { class: "log-analytics" });
     const listBody = el("div", { class: "panel-body-flush" });
     const footerSlot = el("div", { class: "log-footer", hidden: true });
     const loadOlderBtn = el("button", {
@@ -4294,6 +4575,7 @@
     );
     panel.appendChild(alertSlot);
     panel.appendChild(toolbar);
+    panel.appendChild(analyticsSlot);
     panel.appendChild(listBody);
     panel.appendChild(footerSlot);
 
@@ -4312,14 +4594,36 @@
     let pollTimer = null;
     let lastPageCount = 0;
 
-    function buildQuery(beforeId) {
+    function filterParams() {
       const qs = new URLSearchParams();
-      qs.set("limit", "100");
       if (actionSelect.value) qs.set("action", actionSelect.value);
       const q = searchInput.value.trim();
       if (q) qs.set("search", q);
+      const ip = ipInput.value.trim();
+      if (ip) qs.set("ip", ip);
+      const host = hostInput.value.trim();
+      if (host) qs.set("host", host);
+      const reason = reasonInput.value.trim();
+      if (reason) qs.set("reason", reason);
+      const status = statusInput.value.trim();
+      if (status) qs.set("status", status);
+      return qs;
+    }
+
+    function buildQuery(beforeId) {
+      const qs = filterParams();
+      qs.set("limit", "100");
       if (beforeId != null) qs.set("before_id", String(beforeId));
       return `/api/logs?${qs.toString()}`;
+    }
+
+    function updateExportLinks() {
+      const csv = filterParams();
+      csv.set("format", "csv");
+      exportCsvLink.href = `/api/logs/export?${csv.toString()}`;
+      const json = filterParams();
+      json.set("format", "json");
+      exportJsonLink.href = `/api/logs/export?${json.toString()}`;
     }
 
     function renderStats(stats) {
@@ -4332,6 +4636,114 @@
         statCard("Honeypot", String(s.honeypot_requests || 0), "decoy", (s.honeypot_requests || 0) > 0 ? "warn" : "ok"),
         statCard("Monitored", String(s.monitored_requests || 0), "log only", "info")
       );
+    }
+
+    function analyticsList(title, items) {
+      const list = el("ul", { class: "analytics-list" });
+      const rows = Array.isArray(items) ? items : [];
+      if (!rows.length) {
+        list.appendChild(el("li", { class: "analytics-empty", text: "No data yet." }));
+      } else {
+        for (const item of rows) {
+          list.appendChild(
+            el(
+              "li",
+              null,
+              el("span", { class: "analytics-name", text: String(item.name || "—") }),
+              el("span", { class: "analytics-count", text: String(item.count || 0) })
+            )
+          );
+        }
+      }
+      return el(
+        "div",
+        { class: "analytics-card" },
+        el("h3", { text: title }),
+        list
+      );
+    }
+
+    function renderAnalytics(analytics) {
+      clear(analyticsSlot);
+      if (!analytics) return;
+      const buckets = Array.isArray(analytics.buckets) ? analytics.buckets : [];
+      const maxTotal = buckets.reduce((max, bucket) => Math.max(max, bucket.total || 0), 0) || 1;
+      const bars = buckets.map((bucket) => {
+        const total = bucket.total || 0;
+        const blocked = bucket.blocked || 0;
+        const totalPct = Math.round((total / maxTotal) * 100);
+        const blockedPct = Math.round((blocked / maxTotal) * 100);
+        const label = `${formatLogTime(bucket.minute_start)} — total ${total}, blocked ${blocked}`;
+        const bar = el("div", { class: "log-bar", title: label, "aria-label": label });
+        if (totalPct > 0) {
+          bar.appendChild(el("span", { class: "log-bar-total", style: `height:${totalPct}%` }));
+        }
+        if (blockedPct > 0) {
+          bar.appendChild(el("span", { class: "log-bar-blocked", style: `height:${blockedPct}%` }));
+        }
+        return bar;
+      });
+      const firstBucket = buckets.length ? buckets[0].minute_start : null;
+      const lastBucket = buckets.length ? buckets[buckets.length - 1].minute_start : null;
+      analyticsSlot.appendChild(
+        el(
+          "div",
+          { class: "analytics-card analytics-chart" },
+          el("h3", { text: "Traffic per minute (last 60 minutes)" }),
+          el("div", { class: "log-chart" }, bars),
+          el(
+            "div",
+            { class: "log-chart-axis" },
+            el("span", { text: firstBucket != null ? formatLogTime(firstBucket) : "—" }),
+            el("span", { text: lastBucket != null ? formatLogTime(lastBucket) : "—" })
+          )
+        )
+      );
+      const grid = el(
+        "div",
+        { class: "analytics-grid" },
+        analyticsList("Top attacker IPs", analytics.top_ips),
+        analyticsList("Top triggered rules", analytics.top_rules),
+        analyticsList("Top blocked paths", analytics.top_paths),
+        analyticsList("Reason breakdown", analytics.by_reason)
+      );
+      analyticsSlot.appendChild(grid);
+    }
+
+    async function applyIpPolicy(ip, mode) {
+      try {
+        const current = await api("/api/settings");
+        const targetKey = mode === "block" ? "blacklist_ips" : "allowlist_ips";
+        const otherKey = mode === "block" ? "allowlist_ips" : "blacklist_ips";
+        const target = Array.isArray(current[targetKey]) ? current[targetKey].slice() : [];
+        if (!target.includes(ip)) target.push(ip);
+        current[targetKey] = target;
+        if (Array.isArray(current[otherKey])) {
+          current[otherKey] = current[otherKey].filter((item) => item !== ip);
+        }
+        await api("/api/settings", { method: "PUT", body: current });
+        toast(mode === "block" ? "IP added to blacklist." : "IP added to allowlist.", "ok");
+      } catch (err) {
+        if (err.status !== 401) toast(err.message || "Failed to update settings.", "error");
+      }
+    }
+
+    async function excludePathPolicy(path) {
+      if (!path || !path.startsWith("/")) return;
+      try {
+        const current = await api("/api/settings");
+        const excluded =
+          current.body_inspection && Array.isArray(current.body_inspection.excluded_paths)
+            ? current.body_inspection.excluded_paths.slice()
+            : [];
+        if (!excluded.includes(path)) excluded.push(path);
+        if (!current.body_inspection) current.body_inspection = {};
+        current.body_inspection.excluded_paths = excluded;
+        await api("/api/settings", { method: "PUT", body: current });
+        toast("Path added to body inspection exclusions.", "ok");
+      } catch (err) {
+        if (err.status !== 401) toast(err.message || "Failed to update settings.", "error");
+      }
     }
 
     function renderRows() {
@@ -4363,7 +4775,8 @@
             el("th", { scope: "col", text: "Host" }),
             el("th", { scope: "col", text: "Request" }),
             el("th", { scope: "col", text: "Reason / Rules" }),
-            el("th", { scope: "col", text: "Latency" })
+            el("th", { scope: "col", text: "Latency" }),
+            el("th", { scope: "col", class: "col-actions", text: "Actions" })
           )
         )
       );
@@ -4392,7 +4805,35 @@
               reqIdShort ? el("div", { class: "log-req-id", text: reqIdShort }) : null
             ),
             el("td", { class: "mono cell-rules", text: entry.risk_score ? `${rules} (${entry.risk_score})` : rules }),
-            el("td", { class: "mono", text: `${entry.latency_ms != null ? entry.latency_ms : 0} ms` })
+            el("td", { class: "mono", text: `${entry.latency_ms != null ? entry.latency_ms : 0} ms` }),
+            el(
+              "td",
+              { class: "col-actions log-row-actions" },
+              entry.client_ip && entry.client_ip !== "—"
+                ? el("button", {
+                    type: "button",
+                    class: "btn btn-small btn-danger-ghost",
+                    text: "Block IP",
+                    onclick: () => applyIpPolicy(entry.client_ip, "block"),
+                  })
+                : null,
+              entry.client_ip && entry.client_ip !== "—"
+                ? el("button", {
+                    type: "button",
+                    class: "btn btn-small",
+                    text: "Allow IP",
+                    onclick: () => applyIpPolicy(entry.client_ip, "allow"),
+                  })
+                : null,
+              entry.path && String(entry.path).startsWith("/")
+                ? el("button", {
+                    type: "button",
+                    class: "btn btn-small",
+                    text: "Exclude path",
+                    onclick: () => excludePathPolicy(entry.path),
+                  })
+                : null
+            )
           )
         );
       }
@@ -4416,6 +4857,7 @@
         lastPageCount = page.length;
         entries = append ? entries.concat(page) : page;
         renderStats(data && data.stats);
+        renderAnalytics(data && data.analytics);
         renderRows();
         setAlert(alertSlot, "", "error");
       } catch (err) {
@@ -4442,15 +4884,22 @@
       }, 3000);
     }
 
-    actionSelect.addEventListener("change", () => {
-      void fetchLogs({ append: false });
-    });
-    searchInput.addEventListener("input", () => {
+    function scheduleFetch() {
+      updateExportLinks();
       if (debounceTimer) window.clearTimeout(debounceTimer);
       debounceTimer = window.setTimeout(() => {
         void fetchLogs({ append: false });
       }, 250);
+    }
+
+    actionSelect.addEventListener("change", () => {
+      updateExportLinks();
+      void fetchLogs({ append: false });
     });
+    for (const input of [searchInput, ipInput, hostInput, reasonInput, statusInput]) {
+      input.addEventListener("input", scheduleFetch);
+    }
+    updateExportLinks();
     autoCheckbox.addEventListener("change", schedulePoll);
     refreshBtn.addEventListener("click", () => {
       void fetchLogs({ append: false });
@@ -5123,6 +5572,213 @@
     );
     body.appendChild(responseProtectionSection);
 
+    const alCfg = settings && settings.alerting ? settings.alerting : {};
+    const alEnabledCheckbox = el("input", { id: "set-al-enabled", type: "checkbox" });
+    alEnabledCheckbox.checked = Boolean(alCfg.enabled);
+    const alWebhookInput = el("input", {
+      id: "set-al-webhook",
+      type: "text",
+      placeholder: "https://example.com/webhook",
+      spellcheck: false,
+      autocomplete: "off",
+    });
+    if (alCfg.webhook_url) alWebhookInput.value = String(alCfg.webhook_url);
+    const alTgTokenInput = el("input", {
+      id: "set-al-tg-token",
+      type: "password",
+      placeholder: "Telegram bot token",
+      spellcheck: false,
+      autocomplete: "off",
+    });
+    if (alCfg.telegram_bot_token) alTgTokenInput.value = String(alCfg.telegram_bot_token);
+    const alTgChatInput = el("input", {
+      id: "set-al-tg-chat",
+      type: "text",
+      placeholder: "Chat ID or @channel",
+      spellcheck: false,
+      autocomplete: "off",
+    });
+    if (alCfg.telegram_chat_id) alTgChatInput.value = String(alCfg.telegram_chat_id);
+    const alWindowInput = el("input", {
+      id: "set-al-window",
+      type: "number",
+      min: "5",
+      max: "3600",
+      step: "1",
+      placeholder: "60",
+    });
+    if (alCfg.window_secs != null) alWindowInput.value = String(alCfg.window_secs);
+    const alThresholdInput = el("input", {
+      id: "set-al-threshold",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "20",
+    });
+    if (alCfg.block_threshold != null) alThresholdInput.value = String(alCfg.block_threshold);
+    const alCooldownInput = el("input", {
+      id: "set-al-cooldown",
+      type: "number",
+      min: "0",
+      max: "3600",
+      step: "1",
+      placeholder: "60",
+    });
+    if (alCfg.cooldown_secs != null) alCooldownInput.value = String(alCfg.cooldown_secs);
+    const alReasonsInput = el("textarea", {
+      id: "set-al-reasons",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "waf\nblacklist\nresponse_leak",
+    });
+    alReasonsInput.value = Array.isArray(alCfg.watch_reasons)
+      ? alCfg.watch_reasons.join("\n")
+      : "";
+    const alNewIpCheckbox = el("input", { id: "set-al-new-ip", type: "checkbox" });
+    alNewIpCheckbox.checked = Boolean(alCfg.alert_new_ip);
+    const alTestFeedback = el("p", {
+      id: "set-al-test-result",
+      class: "hint",
+      role: "status",
+      hidden: true,
+    });
+    const alTestBtn = el("button", {
+      id: "set-al-test",
+      type: "button",
+      class: "btn btn-small",
+      text: "Send test alert",
+    });
+    const alertHistoryList = el("div", { id: "set-al-history", class: "alert-history" });
+
+    async function loadAlertHistory() {
+      clear(alertHistoryList);
+      alertHistoryList.appendChild(el("p", { class: "hint", text: "Loading alerts…" }));
+      try {
+        const data = await api("/api/alerts/history");
+        const entries = Array.isArray(data && data.entries) ? data.entries : [];
+        clear(alertHistoryList);
+        if (!entries.length) {
+          alertHistoryList.appendChild(el("p", { class: "hint", text: "No alerts sent yet." }));
+          return;
+        }
+        const list = el("ul", { class: "analytics-list" });
+        for (const item of entries) {
+          const delivered = Array.isArray(item.delivered_channels) ? item.delivered_channels : [];
+          const failed = Array.isArray(item.failed_channels) ? item.failed_channels : [];
+          const meta = delivered.length
+            ? tf("sent: {channels}", { channels: delivered.join(", ") })
+            : failed.length
+              ? tf("failed: {channels}", { channels: failed.join(", ") })
+              : "recorded";
+          list.appendChild(
+            el(
+              "li",
+              null,
+              el(
+                "span",
+                {
+                  class: "analytics-name",
+                  text: `${formatLogTime(item.timestamp_unix)} · ${String(item.event || "alert")}`,
+                }
+              ),
+              el("span", { class: "analytics-count", text: meta }),
+              el("span", { class: "alert-summary", text: String(item.summary || "") })
+            )
+          );
+        }
+        alertHistoryList.appendChild(list);
+      } catch (err) {
+        if (err.status === 401) return;
+        clear(alertHistoryList);
+        alertHistoryList.appendChild(
+          el("p", { class: "hint", text: err.message || "Failed to load alert history." })
+        );
+      }
+    }
+
+    alTestBtn.addEventListener("click", async () => {
+      setPending(alTestBtn, true, "Sending…", "Send test alert");
+      alTestFeedback.hidden = true;
+      try {
+        const result = await api("/api/alerts/test", { method: "POST" });
+        const delivered = Array.isArray(result && result.delivered_channels)
+          ? result.delivered_channels
+          : [];
+        const errors = Array.isArray(result && result.errors) ? result.errors : [];
+        if (delivered.length) {
+          alTestFeedback.textContent = tf("Test alert sent via {channels}.", {
+            channels: delivered.join(", "),
+          });
+          alTestFeedback.className = "hint alert-result-ok";
+          toast("Test alert sent.", "ok");
+        } else {
+          alTestFeedback.textContent = errors.length
+            ? tf("Test alert failed: {error}", { error: errors.join("; ") })
+            : "Test alert failed.";
+          alTestFeedback.className = "hint alert-result-error";
+          toast("Test alert failed.", "error");
+        }
+        alTestFeedback.hidden = false;
+        await loadAlertHistory();
+      } catch (err) {
+        if (err.status === 401) return;
+        alTestFeedback.textContent = err.message || "Test alert failed.";
+        alTestFeedback.className = "hint alert-result-error";
+        alTestFeedback.hidden = false;
+      } finally {
+        setPending(alTestBtn, false, "Sending…", "Send test alert");
+      }
+    });
+
+    const alertingSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-alerting-title" },
+      el("h3", { id: "set-alerting-title", text: "Alerting" }),
+      el(
+        "p",
+        {
+          class: "hint",
+          text: "Send webhook or Telegram notifications when blocks spike or watched reasons trigger.",
+        }
+      ),
+      checkboxField(
+        "Enable alerting",
+        alEnabledCheckbox,
+        "Requires a webhook URL or a Telegram bot token and chat ID."
+      ),
+      field("Webhook URL", alWebhookInput, "Optional HTTP(S) endpoint that receives alert JSON payloads."),
+      el(
+        "div",
+        { class: "form-grid form-grid-upstream" },
+        field("Telegram bot token", alTgTokenInput, "Optional Telegram bot token from BotFather."),
+        field("Telegram chat ID", alTgChatInput, "Chat ID or @channel receiving Telegram alerts.")
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field("Block alert window (s)", alWindowInput, "Observe blocked requests over this sliding window (5–3600s)."),
+        field("Block alert threshold", alThresholdInput, "Alert when blocked requests reach this count in the window."),
+        field("Alert cooldown (s)", alCooldownInput, "Minimum seconds between repeat alerts (0–3600).")
+      ),
+      field(
+        "Watched reasons (one per line)",
+        alReasonsInput,
+        "Send an immediate alert when any listed log reason occurs (e.g. waf, blacklist, response_leak, upstream_5xx)."
+      ),
+      checkboxField(
+        "Alert on new attacker IP",
+        alNewIpCheckbox,
+        "Send an alert the first time a blocked request is seen from an IP."
+      ),
+      el("div", { class: "form-actions-inline" }, alTestBtn),
+      alTestFeedback,
+      el("h4", { class: "sub-title", text: "Recent alerts" }),
+      alertHistoryList
+    );
+    body.appendChild(alertingSection);
+    void loadAlertHistory();
+
     const rulesEditor = createRulesEditor(
       Array.isArray(settings && settings.rules) ? settings.rules : [],
       "No custom rules yet. Built-in protections stay active in Auto mode."
@@ -5362,6 +6018,57 @@
           return;
         }
       }
+      const alEnabled = alEnabledCheckbox.checked;
+      const alWebhook = alWebhookInput.value.trim();
+      const alToken = alTgTokenInput.value.trim();
+      const alChat = alTgChatInput.value.trim();
+      if (alWebhook && (!/^https?:\/\/\S+$/.test(alWebhook) || /[\r\n]/.test(alWebhook))) {
+        setFieldError(errorNode, "Webhook URL must start with http:// or https:// and contain no whitespace.");
+        alWebhookInput.focus();
+        return;
+      }
+      if (alToken || alChat) {
+        if (!alToken || !alChat) {
+          setFieldError(errorNode, "Both Telegram bot token and chat ID are required.");
+          (alToken ? alTgChatInput : alTgTokenInput).focus();
+          return;
+        }
+        if (/\s/.test(alToken) || /\s/.test(alChat)) {
+          setFieldError(errorNode, "Telegram bot token and chat ID must not contain whitespace.");
+          (alToken ? alTgTokenInput : alTgChatInput).focus();
+          return;
+        }
+      }
+      if (alEnabled && !alWebhook && !(alToken && alChat)) {
+        setFieldError(errorNode, "Enable alerting requires a webhook URL or Telegram bot token and chat ID.");
+        alWebhookInput.focus();
+        return;
+      }
+      const parseAlertInt = (input, min, max, fallback, label) => {
+        const raw = input.value.trim();
+        if (raw === "") return fallback;
+        const num = Number(raw);
+        if (!Number.isInteger(num) || num < min || num > max) {
+          setFieldError(errorNode, tf("{label} must be an integer between {min} and {max}.", { label: label, min: min, max: max }));
+          input.focus();
+          return undefined;
+        }
+        return num;
+      };
+      const alWindow = parseAlertInt(alWindowInput, 5, 3600, 60, "Block alert window");
+      if (alWindow === undefined) return;
+      const alThreshold = parseAlertInt(alThresholdInput, 1, 1000000, 20, "Block alert threshold");
+      if (alThreshold === undefined) return;
+      const alCooldown = parseAlertInt(alCooldownInput, 0, 3600, 60, "Alert cooldown");
+      if (alCooldown === undefined) return;
+      const alReasons = splitLines(alReasonsInput.value).map((reason) => reason.toLowerCase());
+      for (const reason of alReasons) {
+        if (!/^[a-z0-9_-]{1,64}$/.test(reason)) {
+          setFieldError(errorNode, "Invalid reason in watched reasons list.");
+          alReasonsInput.focus();
+          return;
+        }
+      }
       const payload = {
         rate_limit: {
           requests_per_second: rps,
@@ -5424,6 +6131,17 @@
           mode: rpModeSelect.value === "monitor" ? "monitor" : "mask",
           max_inspect_bytes: rpMaxBytes,
           content_types: rpTypes,
+        },
+        alerting: {
+          enabled: alEnabled,
+          webhook_url: alWebhook || null,
+          telegram_bot_token: alToken || null,
+          telegram_chat_id: alChat || null,
+          window_secs: alWindow,
+          block_threshold: alThreshold,
+          cooldown_secs: alCooldown,
+          watch_reasons: alReasons,
+          alert_new_ip: alNewIpCheckbox.checked,
         },
       };
 

@@ -117,6 +117,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Arc::clone(&runtime.geoip),
         Arc::clone(&runtime.js_challenge),
         Arc::clone(&runtime.logs),
+        Arc::clone(&runtime.alerts),
         config.web.listen,
     );
 

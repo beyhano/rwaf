@@ -458,6 +458,63 @@ impl Default for ResponseInspectionSettings {
     }
 }
 
+pub const DEFAULT_ALERTING_WINDOW_SECS: u32 = 60;
+pub const DEFAULT_ALERTING_BLOCK_THRESHOLD: u32 = 20;
+pub const DEFAULT_ALERTING_COOLDOWN_SECS: u32 = 60;
+pub const MIN_ALERTING_WINDOW_SECS: u32 = 5;
+pub const MAX_ALERTING_WINDOW_SECS: u32 = 3600;
+pub const MAX_ALERTING_COOLDOWN_SECS: u32 = 3600;
+
+fn default_alerting_window_secs() -> u32 {
+    DEFAULT_ALERTING_WINDOW_SECS
+}
+
+fn default_alerting_block_threshold() -> u32 {
+    DEFAULT_ALERTING_BLOCK_THRESHOLD
+}
+
+fn default_alerting_cooldown_secs() -> u32 {
+    DEFAULT_ALERTING_COOLDOWN_SECS
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertingSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub webhook_url: Option<String>,
+    #[serde(default)]
+    pub telegram_bot_token: Option<String>,
+    #[serde(default)]
+    pub telegram_chat_id: Option<String>,
+    #[serde(default = "default_alerting_window_secs")]
+    pub window_secs: u32,
+    #[serde(default = "default_alerting_block_threshold")]
+    pub block_threshold: u32,
+    #[serde(default = "default_alerting_cooldown_secs")]
+    pub cooldown_secs: u32,
+    #[serde(default)]
+    pub watch_reasons: Vec<String>,
+    #[serde(default)]
+    pub alert_new_ip: bool,
+}
+
+impl Default for AlertingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            webhook_url: None,
+            telegram_bot_token: None,
+            telegram_chat_id: None,
+            window_secs: default_alerting_window_secs(),
+            block_threshold: default_alerting_block_threshold(),
+            cooldown_secs: default_alerting_cooldown_secs(),
+            watch_reasons: Vec::new(),
+            alert_new_ip: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HttpHealthCheckConfig {
     #[serde(default = "default_health_check_path")]
@@ -603,6 +660,8 @@ pub struct WafSettings {
     pub honeypot: HoneypotSettings,
     #[serde(default)]
     pub response_inspection: ResponseInspectionSettings,
+    #[serde(default)]
+    pub alerting: AlertingSettings,
 }
 
 impl Default for WafSettings {
@@ -626,6 +685,7 @@ impl Default for WafSettings {
             request_headers: RequestHeadersSettings::default(),
             honeypot: HoneypotSettings::default(),
             response_inspection: ResponseInspectionSettings::default(),
+            alerting: AlertingSettings::default(),
         }
     }
 }
@@ -787,6 +847,100 @@ fn validate_health_check_http(
         {
             return Err(StateError::Invalid(format!(
                 "host '{host_id}' health_check_http.host must be a non-empty host header value without whitespace"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_alerting(settings: &AlertingSettings) -> Result<(), StateError> {
+    let webhook = settings
+        .webhook_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(raw) = settings.webhook_url.as_deref() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || !trimmed.is_ascii()
+            || trimmed
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            || !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        {
+            return Err(StateError::Invalid(
+                "alerting.webhook_url must be an http:// or https:// URL without whitespace"
+                    .to_string(),
+            ));
+        }
+    }
+    let token = settings
+        .telegram_bot_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(raw) = settings.telegram_bot_token.as_deref()
+        && (raw.trim().is_empty()
+            || raw
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control()))
+    {
+        return Err(StateError::Invalid(
+            "alerting.telegram_bot_token must not be empty or contain whitespace".to_string(),
+        ));
+    }
+    let chat_id = settings
+        .telegram_chat_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(raw) = settings.telegram_chat_id.as_deref()
+        && (raw.trim().is_empty()
+            || raw
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control()))
+    {
+        return Err(StateError::Invalid(
+            "alerting.telegram_chat_id must not be empty or contain whitespace".to_string(),
+        ));
+    }
+    if token.is_some() != chat_id.is_some() {
+        return Err(StateError::Invalid(
+            "alerting.telegram_bot_token and alerting.telegram_chat_id must be set together"
+                .to_string(),
+        ));
+    }
+    if settings.enabled && webhook.is_none() && token.is_none() {
+        return Err(StateError::Invalid(
+            "alerting.enabled requires alerting.webhook_url or Telegram bot token and chat id"
+                .to_string(),
+        ));
+    }
+    if !(MIN_ALERTING_WINDOW_SECS..=MAX_ALERTING_WINDOW_SECS).contains(&settings.window_secs) {
+        return Err(StateError::Invalid(format!(
+            "alerting.window_secs must be between {MIN_ALERTING_WINDOW_SECS} and {MAX_ALERTING_WINDOW_SECS}"
+        )));
+    }
+    if settings.block_threshold == 0 {
+        return Err(StateError::Invalid(
+            "alerting.block_threshold must be greater than 0".to_string(),
+        ));
+    }
+    if settings.cooldown_secs > MAX_ALERTING_COOLDOWN_SECS {
+        return Err(StateError::Invalid(format!(
+            "alerting.cooldown_secs must be between 0 and {MAX_ALERTING_COOLDOWN_SECS}"
+        )));
+    }
+    for reason in &settings.watch_reasons {
+        let trimmed = reason.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 64
+            || !trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Err(StateError::Invalid(format!(
+                "alerting.watch_reasons contains invalid reason '{reason}'"
             )));
         }
     }
@@ -1275,6 +1429,7 @@ impl AppState {
                 )));
             }
         }
+        validate_alerting(&settings.alerting)?;
         validate_builtin_categories(
             &settings.disabled_builtin_categories,
             "disabled_builtin_categories",
@@ -1365,6 +1520,7 @@ mod tests {
                 request_headers: RequestHeadersSettings::default(),
                 honeypot: HoneypotSettings::default(),
                 response_inspection: ResponseInspectionSettings::default(),
+                alerting: AlertingSettings::default(),
             },
             acme_account: None,
             challenge_secret: None,
@@ -1774,6 +1930,80 @@ mod tests {
     }
 
     #[test]
+    fn validates_alerting_settings() {
+        let mut enabled_no_channel = valid_state();
+        enabled_no_channel.settings.alerting = AlertingSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            enabled_no_channel.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        let mut ok = valid_state();
+        ok.settings.alerting = AlertingSettings {
+            enabled: true,
+            webhook_url: Some("https://hooks.example.test/rwaf".to_string()),
+            window_secs: 30,
+            block_threshold: 5,
+            cooldown_secs: 10,
+            watch_reasons: vec!["waf".to_string(), "response_leak".to_string()],
+            alert_new_ip: true,
+            ..Default::default()
+        };
+        assert!(ok.validate().is_ok());
+
+        for (webhook, token, chat) in [
+            (Some("ftp://hook".to_string()), None, None),
+            (Some("https://bad hook".to_string()), None, None),
+            (Some(String::new()), None, None),
+            (None, Some("token".to_string()), None),
+            (None, None, Some("chat".to_string())),
+            (
+                None,
+                Some("bad token".to_string()),
+                Some("chat".to_string()),
+            ),
+            (None, Some("token".to_string()), Some(" ".to_string())),
+        ] {
+            let mut bad = valid_state();
+            bad.settings.alerting.enabled = true;
+            bad.settings.alerting.webhook_url = webhook.clone();
+            bad.settings.alerting.telegram_bot_token = token.clone();
+            bad.settings.alerting.telegram_chat_id = chat.clone();
+            if webhook.is_none() && token.is_none() && chat.is_none() {
+                continue;
+            }
+            assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
+        }
+
+        let mut telegram_ok = valid_state();
+        telegram_ok.settings.alerting.enabled = true;
+        telegram_ok.settings.alerting.telegram_bot_token = Some("123456:ABC-DEF".to_string());
+        telegram_ok.settings.alerting.telegram_chat_id = Some("-100123456".to_string());
+        assert!(telegram_ok.validate().is_ok());
+
+        for mutate in [
+            |a: &mut AlertingSettings| a.window_secs = 4,
+            |a: &mut AlertingSettings| a.window_secs = 3601,
+            |a: &mut AlertingSettings| a.block_threshold = 0,
+            |a: &mut AlertingSettings| a.cooldown_secs = 3601,
+            |a: &mut AlertingSettings| a.watch_reasons = vec!["bad reason".to_string()],
+            |a: &mut AlertingSettings| a.watch_reasons = vec![String::new()],
+        ] {
+            let mut bad = valid_state();
+            bad.settings.alerting.webhook_url = Some("http://127.0.0.1:9000/hook".to_string());
+            mutate(&mut bad.settings.alerting);
+            assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
+        }
+
+        let mut disabled = valid_state();
+        disabled.settings.alerting = AlertingSettings::default();
+        assert!(disabled.validate().is_ok());
+    }
+
+    #[test]
     fn validates_http_health_check_config_and_defaults() {
         let mut ok = valid_state();
         ok.hosts[0].health_check_http = Some(HttpHealthCheckConfig {
@@ -2049,6 +2279,19 @@ mod tests {
             DEFAULT_RESPONSE_INSPECT_BYTES
         );
         assert!(!legacy.response_inspection.content_types.is_empty());
+        assert!(!legacy.alerting.enabled);
+        assert!(legacy.alerting.webhook_url.is_none());
+        assert_eq!(legacy.alerting.window_secs, DEFAULT_ALERTING_WINDOW_SECS);
+        assert_eq!(
+            legacy.alerting.block_threshold,
+            DEFAULT_ALERTING_BLOCK_THRESHOLD
+        );
+        assert_eq!(
+            legacy.alerting.cooldown_secs,
+            DEFAULT_ALERTING_COOLDOWN_SECS
+        );
+        assert!(legacy.alerting.watch_reasons.is_empty());
+        assert!(!legacy.alerting.alert_new_ip);
     }
 
     #[test]

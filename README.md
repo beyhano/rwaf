@@ -36,7 +36,10 @@ all run in the same process, and the admin frontend is embedded into the binary.
   GeoIP/score-threshold/per-host triggers, non-blocking in-memory ring buffer +
   async `logs.redb` persistence with Live Logs UI, and structured JSON logs
   (`request_id`, `client_ip`, `reason`, `risk_score`, `matched_rules`,
-  `X-Request-Id`).
+  `X-Request-Id`), log analytics (`/api/logs` with 60-minute buckets and top
+  IP/rule/path/reason breakdowns), CSV/JSON log export, webhook/Telegram
+  alerting (block burst, watched reasons, new attacker IP) with alert history
+  and test endpoint.
 - **Nginx Proxy Manager-like management:** Proxy Hosts CRUD (domain → upstream
   HTTP/HTTPS, multi-upstream round-robin failover with passive retry, active TCP
   or HTTP health checks and per-host timeouts, path-based routing to separate
@@ -97,7 +100,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.9.0`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.10.0`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -112,7 +115,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.9.0` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.10.0` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -176,7 +179,11 @@ On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
    - **SSL Certificates** — upload PEM certificate/key, request Let's Encrypt
      (HTTP-01), see status/expiry/last error, delete (blocked while in use).
    - **Logs** — live request logs with action filters (`allow`, `block`,
-     `monitor`, `challenge`, `honeypot`), search by request ID/IP/host/rule,
+     `monitor`, `challenge`, `honeypot`) plus IP/host/reason/status filters and
+     full-text search (request ID, IP, host, path, reason, rule); attack
+     analytics panel (60-minute traffic chart, top attacker IPs, top triggered
+     rules, top blocked paths, reason breakdown); CSV/JSON export; quick row
+     actions to block/allow an IP or exclude a path from body inspection;
      pagination and clear.
    - **Settings** — rate limit (per-IP and per-URI), anomaly threshold, CIDR
      allowlist/blocklist/trusted proxies, rule mode/builtin categories/body
@@ -319,6 +326,39 @@ sync with any config schema change (see `AGENTS.md`).
   `X-Request-Id` is a per-request UUIDv4 also written to logs, responses, and
   block pages for end-to-end correlation.
 
+## Log analytics and alerting
+
+- **Analytics:** `GET /api/logs` returns `entries`, `stats`, and `analytics`
+  (`by_action`, `by_reason`, top attacker IPs, top triggered rules, top blocked
+  paths, top hosts, and 60 one-minute `buckets` with total/blocked counts).
+  Aggregates are updated incrementally on every recorded request, restored from
+  `logs.redb` on startup, and reset by **Clear logs**.
+- **Filtering and export:** `GET /api/logs` supports `action`, `reason`, `ip`,
+  `host`, `status`, `before_id`, `search`, and `limit` query parameters.
+  `GET /api/logs/export?format=csv|json` downloads up to 10,000 filtered entries
+  as an attachment (CSV includes id, timestamp, request_id, client_ip, country,
+  method, host, path, status, action, reason, risk_score, matched_rules,
+  latency_ms).
+- **Alert settings (`settings.alerting`):** disabled by default. Configure one
+  or both channels:
+  - `webhook_url` — HTTP(S) endpoint that receives JSON payloads:
+    `{source, version, event, timestamp_unix, message, details}` with an
+    `X-Rwaf-Event` header.
+  - `telegram_bot_token` + `telegram_chat_id` — Telegram Bot API `sendMessage`.
+  - Rules: `window_secs` + `block_threshold` (block burst over a sliding window,
+    default 60s / 20 blocks), `watch_reasons` (immediate alert when any listed
+    log reason occurs, e.g. `waf`, `blacklist`, `response_leak`, `upstream_5xx`),
+    and `alert_new_ip` (first blocked request from a new IP). `cooldown_secs`
+    suppresses repeat alerts.
+  - Delivery runs asynchronously off the request path; failures are recorded in
+    alert history and technical logs without exposing webhook URLs or bot
+    tokens. `GET /api/alerts/history` lists the latest 50 attempts and
+    `POST /api/alerts/test` (auth + CSRF) sends a test alert through the
+    configured channels. Settings → Alerting shows recent alerts and a test
+    button.
+- **Dashboard:** shows total, blocked, and monitored request cards plus the
+  latest five blocked requests under **Recent attacks**.
+
 ## Live state reload
 
 - The persisted state file (`storage.path`, JSON or redb) is polled every 2
@@ -392,7 +432,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.9.0    # pin a release
+sh ./install.sh --version v0.10.0    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -419,7 +459,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.9.0
+.\install.ps1 -Version v0.10.0
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -458,7 +498,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.9.0 && git push origin v0.9.0`.
+- Create a release: `git tag v0.10.0 && git push origin v0.10.0`.
 
 ## Troubleshooting
 

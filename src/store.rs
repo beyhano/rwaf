@@ -349,6 +349,7 @@ mod tests {
                 request_headers: crate::state::RequestHeadersSettings::default(),
                 honeypot: crate::state::HoneypotSettings::default(),
                 response_inspection: crate::state::ResponseInspectionSettings::default(),
+                alerting: crate::state::AlertingSettings::default(),
             },
             acme_account: Some("{\"account\":\"secret\"}".to_string()),
             challenge_secret: None,

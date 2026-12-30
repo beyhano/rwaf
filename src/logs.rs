@@ -1,6 +1,6 @@
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -13,6 +13,10 @@ pub const DEFAULT_RING_CAPACITY: usize = 2_000;
 pub const DEFAULT_MAX_PERSISTED_ENTRIES: usize = 50_000;
 const DEFAULT_QUERY_LIMIT: usize = 100;
 const MAX_QUERY_LIMIT: usize = 500;
+const MAX_EXPORT_LIMIT: usize = 10_000;
+const ANALYTICS_RING_MINUTES: i64 = 60;
+const ANALYTICS_TOP_LIMIT: usize = 10;
+const ANALYTICS_MAX_KEYS: usize = 4_096;
 const DISK_CHANNEL_CAPACITY: usize = 4_096;
 const WRITER_BATCH_MAX: usize = 128;
 const WRITER_FLUSH_INTERVAL: Duration = Duration::from_millis(250);
@@ -26,6 +30,18 @@ pub enum LogAction {
     Monitor,
     Challenge,
     Honeypot,
+}
+
+impl LogAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Block => "block",
+            Self::Monitor => "monitor",
+            Self::Challenge => "challenge",
+            Self::Honeypot => "honeypot",
+        }
+    }
 }
 
 fn deserialize_request_id<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -94,6 +110,128 @@ pub struct LogStats {
     pub persisted_enabled: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedCount {
+    pub name: String,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogBucket {
+    pub minute_start: i64,
+    pub total: u64,
+    pub blocked: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct LogAnalytics {
+    pub by_action: Vec<NamedCount>,
+    pub by_reason: Vec<NamedCount>,
+    pub top_ips: Vec<NamedCount>,
+    pub top_rules: Vec<NamedCount>,
+    pub top_paths: Vec<NamedCount>,
+    pub top_hosts: Vec<NamedCount>,
+    pub buckets: Vec<LogBucket>,
+}
+
+fn increment_capped(map: &mut HashMap<String, u64>, key: &str, cap: usize) {
+    if let Some(count) = map.get_mut(key) {
+        *count = count.saturating_add(1);
+    } else if map.len() < cap {
+        map.insert(key.to_string(), 1);
+    }
+}
+
+fn sorted_top(map: &HashMap<String, u64>, limit: usize) -> Vec<NamedCount> {
+    let mut items: Vec<NamedCount> = map
+        .iter()
+        .map(|(name, count)| NamedCount {
+            name: name.clone(),
+            count: *count,
+        })
+        .collect();
+    items.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+    items.truncate(limit);
+    items
+}
+
+#[derive(Debug, Default)]
+struct AnalyticsState {
+    by_action: HashMap<&'static str, u64>,
+    by_reason: HashMap<String, u64>,
+    blocked_ips: HashMap<String, u64>,
+    rules: HashMap<String, u64>,
+    blocked_paths: HashMap<String, u64>,
+    blocked_hosts: HashMap<String, u64>,
+    buckets: BTreeMap<i64, (u64, u64)>,
+}
+
+impl AnalyticsState {
+    fn observe(&mut self, entry: &LogEntry) {
+        let action = entry.action.as_str();
+        let count = self.by_action.entry(action).or_insert(0);
+        *count = count.saturating_add(1);
+        increment_capped(&mut self.by_reason, &entry.reason, 256);
+        for rule in &entry.matched_rules {
+            increment_capped(&mut self.rules, rule, ANALYTICS_MAX_KEYS);
+        }
+        if entry.action == LogAction::Block {
+            if !entry.client_ip.is_empty() {
+                increment_capped(&mut self.blocked_ips, &entry.client_ip, ANALYTICS_MAX_KEYS);
+            }
+            increment_capped(&mut self.blocked_paths, &entry.path, ANALYTICS_MAX_KEYS);
+            if !entry.host.is_empty() {
+                increment_capped(&mut self.blocked_hosts, &entry.host, ANALYTICS_MAX_KEYS);
+            }
+        }
+        let minute = entry.timestamp_unix.div_euclid(60) * 60;
+        let bucket = self.buckets.entry(minute).or_insert((0, 0));
+        bucket.0 = bucket.0.saturating_add(1);
+        if entry.action == LogAction::Block {
+            bucket.1 = bucket.1.saturating_add(1);
+        }
+        let cutoff = minute.saturating_sub(24 * 3600);
+        while let Some((&first, _)) = self.buckets.iter().next() {
+            if first < cutoff {
+                self.buckets.remove(&first);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn snapshot(&self, now_unix: i64) -> LogAnalytics {
+        let by_action = ["allow", "block", "monitor", "challenge", "honeypot"]
+            .into_iter()
+            .map(|name| NamedCount {
+                name: name.to_string(),
+                count: self.by_action.get(name).copied().unwrap_or(0),
+            })
+            .collect();
+        let current_minute = now_unix.div_euclid(60) * 60;
+        let start = current_minute - (ANALYTICS_RING_MINUTES - 1) * 60;
+        let mut buckets = Vec::with_capacity(ANALYTICS_RING_MINUTES as usize);
+        for index in 0..ANALYTICS_RING_MINUTES {
+            let minute_start = start + index * 60;
+            let (total, blocked) = self.buckets.get(&minute_start).copied().unwrap_or((0, 0));
+            buckets.push(LogBucket {
+                minute_start,
+                total,
+                blocked,
+            });
+        }
+        LogAnalytics {
+            by_action,
+            by_reason: sorted_top(&self.by_reason, 15),
+            top_ips: sorted_top(&self.blocked_ips, ANALYTICS_TOP_LIMIT),
+            top_rules: sorted_top(&self.rules, ANALYTICS_TOP_LIMIT),
+            top_paths: sorted_top(&self.blocked_paths, ANALYTICS_TOP_LIMIT),
+            top_hosts: sorted_top(&self.blocked_hosts, ANALYTICS_TOP_LIMIT),
+            buckets,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LogQuery {
     pub limit: usize,
@@ -102,6 +240,7 @@ pub struct LogQuery {
     pub ip: Option<String>,
     pub host: Option<String>,
     pub reason: Option<String>,
+    pub status: Option<u16>,
     pub search: Option<String>,
 }
 
@@ -114,6 +253,7 @@ impl Default for LogQuery {
             ip: None,
             host: None,
             reason: None,
+            status: None,
             search: None,
         }
     }
@@ -142,6 +282,11 @@ impl LogQuery {
         }
         if let Some(reason) = self.reason.as_deref().filter(|v| !v.is_empty())
             && !entry.reason.eq_ignore_ascii_case(reason)
+        {
+            return false;
+        }
+        if let Some(status) = self.status
+            && entry.status != status
         {
             return false;
         }
@@ -239,6 +384,7 @@ fn ensure_private_file(path: &Path) -> Result<(), LogError> {
 
 pub struct LogStore {
     ring: Mutex<VecDeque<LogEntry>>,
+    analytics: Mutex<AnalyticsState>,
     ring_capacity: usize,
     next_id: AtomicU64,
     total_requests: AtomicU64,
@@ -264,6 +410,7 @@ impl LogStore {
         let cap = ring_capacity.max(1);
         Arc::new(Self {
             ring: Mutex::new(VecDeque::with_capacity(cap.min(256))),
+            analytics: Mutex::new(AnalyticsState::default()),
             ring_capacity: cap,
             next_id: AtomicU64::new(1),
             total_requests: AtomicU64::new(0),
@@ -303,6 +450,7 @@ impl LogStore {
         write_txn.commit().map_err(redb_error)?;
 
         let mut warm = Vec::new();
+        let mut analytics = AnalyticsState::default();
         let mut next_id = 1u64;
         let mut blocked_requests = 0u64;
         let mut monitored_requests = 0u64;
@@ -322,6 +470,7 @@ impl LogStore {
             let Ok(entry) = serde_json::from_slice::<LogEntry>(value.value()) else {
                 continue;
             };
+            analytics.observe(&entry);
             match entry.action {
                 LogAction::Block => blocked_requests = blocked_requests.saturating_add(1),
                 LogAction::Monitor => monitored_requests = monitored_requests.saturating_add(1),
@@ -350,6 +499,7 @@ impl LogStore {
         let (tx, rx) = mpsc::channel(DISK_CHANNEL_CAPACITY);
         let store = Arc::new(Self {
             ring: Mutex::new(ring),
+            analytics: Mutex::new(analytics),
             ring_capacity,
             next_id: AtomicU64::new(next_id),
             total_requests: AtomicU64::new(total_requests),
@@ -399,6 +549,11 @@ impl LogStore {
             None
         };
 
+        self.analytics
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .observe(&entry);
+
         {
             let mut ring = self
                 .ring
@@ -422,7 +577,16 @@ impl LogStore {
     /// in-memory ring buffer first, then falls back to `logs.redb` for older
     /// entries beyond the ring buffer without duplicates.
     pub fn query(&self, filter: &LogQuery) -> Vec<LogEntry> {
-        let limit = filter.limit.clamp(1, MAX_QUERY_LIMIT);
+        self.query_inner(filter, MAX_QUERY_LIMIT)
+    }
+
+    /// Queries up to `MAX_EXPORT_LIMIT` entries for CSV/JSON export.
+    pub fn query_export(&self, filter: &LogQuery) -> Vec<LogEntry> {
+        self.query_inner(filter, MAX_EXPORT_LIMIT)
+    }
+
+    fn query_inner(&self, filter: &LogQuery, max_limit: usize) -> Vec<LogEntry> {
+        let limit = filter.limit.clamp(1, max_limit);
         let search_lower = filter
             .search
             .as_deref()
@@ -488,6 +652,14 @@ impl LogStore {
         results
     }
 
+    pub fn analytics(&self) -> LogAnalytics {
+        let analytics = self
+            .analytics
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        analytics.snapshot(unix_now_secs())
+    }
+
     pub fn stats(&self) -> LogStats {
         let buffered_entries = self
             .ring
@@ -514,6 +686,10 @@ impl LogStore {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             ring.clear();
         }
+        *self
+            .analytics
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = AnalyticsState::default();
         self.total_requests.store(0, Ordering::Relaxed);
         self.blocked_requests.store(0, Ordering::Relaxed);
         self.monitored_requests.store(0, Ordering::Relaxed);
@@ -561,6 +737,58 @@ pub fn write_batch_to_db(
     }
     write_txn.commit().map_err(redb_error)?;
     Ok(())
+}
+
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| i64::try_from(duration.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+fn csv_escape(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        let mut out = String::with_capacity(value.len() + 2);
+        out.push('"');
+        for ch in value.chars() {
+            if ch == '"' {
+                out.push('"');
+            }
+            out.push(ch);
+        }
+        out.push('"');
+        out
+    } else {
+        value.to_string()
+    }
+}
+
+/// Serializes log entries as CSV (header plus one row per entry).
+pub fn entries_to_csv(entries: &[LogEntry]) -> String {
+    let mut out = String::from(
+        "id,timestamp_unix,request_id,client_ip,country,method,host,path,status,action,reason,risk_score,matched_rules,latency_ms\n",
+    );
+    for entry in entries {
+        let fields = [
+            entry.id.to_string(),
+            entry.timestamp_unix.to_string(),
+            csv_escape(&entry.request_id),
+            csv_escape(&entry.client_ip),
+            csv_escape(entry.country.as_deref().unwrap_or("")),
+            csv_escape(&entry.method),
+            csv_escape(&entry.host),
+            csv_escape(&entry.path),
+            entry.status.to_string(),
+            entry.action.as_str().to_string(),
+            csv_escape(&entry.reason),
+            entry.risk_score.to_string(),
+            csv_escape(&entry.matched_rules.join(";")),
+            entry.latency_ms.to_string(),
+        ];
+        out.push_str(&fields.join(","));
+        out.push('\n');
+    }
+    out
 }
 
 /// Background Tokio task that coalesces queued log entries and commits them in
@@ -841,5 +1069,123 @@ mod tests {
         reopened.clear().unwrap();
         assert_eq!(reopened.stats().total_requests, 0);
         assert!(reopened.query(&LogQuery::default()).is_empty());
+    }
+    #[test]
+    fn analytics_and_status_filter_and_csv_export() {
+        let store = LogStore::in_memory(20);
+        let now = unix_now_secs();
+        let entries = [
+            (
+                "192.0.2.1",
+                "/ok",
+                LogAction::Allow,
+                "allow",
+                200,
+                Vec::new(),
+            ),
+            (
+                "203.0.113.5",
+                "/admin",
+                LogAction::Block,
+                "waf",
+                403,
+                vec!["sqli-tautology"],
+            ),
+            (
+                "203.0.113.5",
+                "/admin",
+                LogAction::Block,
+                "waf",
+                403,
+                vec!["xss-script-tag"],
+            ),
+            (
+                "198.51.100.9",
+                "/api",
+                LogAction::Monitor,
+                "response_leak",
+                200,
+                vec!["resp-leak-card"],
+            ),
+            (
+                "198.51.100.9",
+                "/api",
+                LogAction::Block,
+                "rate_limit",
+                429,
+                Vec::new(),
+            ),
+        ];
+        for (ip, path, action, reason, status, rules) in entries {
+            let mut entry = sample_entry(ip, "app.test", path, action, reason, rules);
+            entry.status = status;
+            entry.timestamp_unix = now;
+            store.record(entry);
+        }
+        let analytics = store.analytics();
+        let action_count = |name: &str| {
+            analytics
+                .by_action
+                .iter()
+                .find(|item| item.name == name)
+                .map(|item| item.count)
+                .unwrap_or(0)
+        };
+        assert_eq!(action_count("allow"), 1);
+        assert_eq!(action_count("block"), 3);
+        assert_eq!(action_count("monitor"), 1);
+        assert_eq!(analytics.top_ips[0].name, "203.0.113.5");
+        assert_eq!(analytics.top_ips[0].count, 2);
+        assert_eq!(analytics.top_paths[0].name, "/admin");
+        assert_eq!(analytics.top_paths[0].count, 2);
+        assert_eq!(analytics.top_rules.len(), 3);
+        assert_eq!(analytics.by_reason[0].name, "waf");
+        assert_eq!(analytics.by_reason[0].count, 2);
+        assert_eq!(analytics.buckets.len(), 60);
+        let total_in_buckets: u64 = analytics.buckets.iter().map(|bucket| bucket.total).sum();
+        assert_eq!(total_in_buckets, 5);
+        let blocked_in_buckets: u64 = analytics.buckets.iter().map(|bucket| bucket.blocked).sum();
+        assert_eq!(blocked_in_buckets, 3);
+
+        let blocked_only = store.query(&LogQuery {
+            status: Some(403),
+            limit: 10,
+            ..Default::default()
+        });
+        assert_eq!(blocked_only.len(), 2);
+        assert!(blocked_only.iter().all(|entry| entry.status == 403));
+
+        let csv = entries_to_csv(&blocked_only);
+        assert!(csv.starts_with("id,timestamp_unix,request_id,client_ip,country,method,host,path,status,action,reason,risk_score,matched_rules,latency_ms\n"));
+        assert!(csv.contains("203.0.113.5,,\n") || csv.contains("203.0.113.5"));
+        assert!(csv.contains("sqli-tautology") || csv.contains("xss-script-tag"));
+
+        let escaped = entries_to_csv(&[LogEntry {
+            path: "/a,b \"quoted\"".to_string(),
+            ..sample_entry(
+                "192.0.2.1",
+                "a.test",
+                "/x",
+                LogAction::Allow,
+                "allow",
+                Vec::new(),
+            )
+        }]);
+        assert!(
+            escaped.contains("\"/a,b \"\"quoted\"\"\""),
+            "csv: {escaped}"
+        );
+
+        store.clear().unwrap();
+        let cleared = store.analytics();
+        assert_eq!(
+            cleared
+                .by_action
+                .iter()
+                .find(|item| item.name == "block")
+                .map(|item| item.count),
+            Some(0)
+        );
+        assert!(cleared.top_ips.is_empty());
     }
 }

@@ -1,3 +1,4 @@
+use crate::alerts::AlertManager;
 use crate::challenges::AcmeChallenges;
 use crate::geoip::{DynamicGeoIp, GeoIpAction};
 use crate::js_challenge::{
@@ -252,6 +253,7 @@ pub struct RwafProxy {
     geoip: Arc<DynamicGeoIp>,
     js_challenge: Arc<JsChallengeEngine>,
     logs: Arc<LogStore>,
+    alerts: Arc<AlertManager>,
     web_upstream: SocketAddr,
 }
 
@@ -265,6 +267,7 @@ impl RwafProxy {
         geoip: Arc<DynamicGeoIp>,
         js_challenge: Arc<JsChallengeEngine>,
         logs: Arc<LogStore>,
+        alerts: Arc<AlertManager>,
         web_upstream: SocketAddr,
     ) -> Self {
         Self {
@@ -275,6 +278,7 @@ impl RwafProxy {
             geoip,
             js_challenge,
             logs,
+            alerts,
             web_upstream,
         }
     }
@@ -1641,7 +1645,7 @@ impl ProxyHttp for RwafProxy {
         } else {
             ctx.log_reason
         };
-        let _ = self.logs.record(LogEntry {
+        let entry = LogEntry {
             id: 0,
             timestamp_unix: unix_now_secs(),
             request_id: ctx.request_id.clone(),
@@ -1656,7 +1660,9 @@ impl ProxyHttp for RwafProxy {
             risk_score: ctx.risk_score,
             matched_rules: ctx.matched_rules.iter().map(|r| r.id.to_string()).collect(),
             latency_ms,
-        });
+        };
+        let _ = self.logs.record(entry.clone());
+        self.alerts.observe(&entry);
         if ctx.blocked {
             return;
         }
@@ -1702,6 +1708,9 @@ mod tests {
             geoip,
             js_challenge,
             logs,
+            Arc::new(crate::alerts::AlertManager::new(
+                &crate::state::AlertingSettings::default(),
+            )),
             "127.0.0.1:9001".parse().unwrap(),
         )
     }

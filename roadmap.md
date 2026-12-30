@@ -1,6 +1,6 @@
 # rwaf Roadmap
 
-Status as of v0.9.0 (2026-12-30).
+Status as of v0.10.0 (2026-12-30).
 
 ## Completed
 
@@ -49,6 +49,23 @@ Status as of v0.9.0 (2026-12-30).
   version to `0.9.0`, run fmt/clippy/tests/JS checks, commit and release
   `v0.9.0`.
 
+## Completed in v0.10.0 — Log Analytics + Alerting
+
+- [x] **Log analytics backend/UI:** incremental action/reason/top-IP/top-rule/
+  top-path/top-host aggregates and 60 one-minute buckets in `LogStore`, rebuilt
+  from `logs.redb` on startup and exposed via `GET /api/logs` `analytics`;
+  Admin Logs screen adds traffic chart, top lists, reason/Ip/host/status
+  filters, CSV/JSON export, and row quick actions (Block IP, Allow IP,
+  Exclude path).
+- [x] **Alerting:** persisted `settings.alerting` with webhook + Telegram
+  channels, block-burst threshold/window, watched reasons, new attacker IP,
+  cooldown, async delivery, bounded alert history (`/api/alerts/history`), and
+  test endpoint (`/api/alerts/test`); Settings → Alerting UI and EN/TR/DE
+  translations.
+- [x] **Dashboard traffic summary:** total/blocked/monitored cards and Recent
+  attacks panel; `/api/status` exposes all log counters.
+- [x] Unit, jsdom and live E2E tests, docs/changelog/version `0.10.0`.
+
 ## Deferred / known limitations
 
 - **Empty-body 5xx responses:** Pingora finalizes bodyless upstream responses
@@ -69,8 +86,8 @@ Status as of v0.9.0 (2026-12-30).
 - **TCP/UDP stream proxying:** proxy scope is HTTP/HTTPS only.
 - **Host types:** redirect-only and 404-only host types, access lists, and
   per-user roles/audit log are not implemented.
-- **Dashboard statistics:** advanced dashboards beyond current counters and
-  periodic rate-limiter eviction are pending.
+- **Dashboard statistics:** deeper historical dashboards beyond the current
+  log analytics/alert summaries and periodic rate-limiter eviction are pending.
 - **Windows managed restart:** the Windows Scheduled Task does not automatically
   restart after admin UI self-update (`install.ps1` also needs a real Windows
   runtime test).

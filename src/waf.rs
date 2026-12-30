@@ -350,6 +350,7 @@ pub fn effective_host_settings(global: &WafSettings, policy: &HostWafPolicy) -> 
         request_headers: global.request_headers.clone(),
         honeypot: global.honeypot.clone(),
         response_inspection: global.response_inspection.clone(),
+        alerting: global.alerting.clone(),
     }
 }
 
@@ -716,6 +717,7 @@ mod tests {
             request_headers: RequestHeadersSettings::default(),
             honeypot: HoneypotSettings::default(),
             response_inspection: ResponseInspectionSettings::default(),
+            alerting: crate::state::AlertingSettings::default(),
         }
     }
 

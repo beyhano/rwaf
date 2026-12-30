@@ -1,7 +1,7 @@
 use crate::certs::{
     CertsError, build_certified_key, domain_covered, parse_cert_domains, parse_cert_expiry,
 };
-use crate::logs::{LogAction, LogQuery};
+use crate::logs::{LogAction, LogQuery, entries_to_csv};
 use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
     AdminAccount, CertSource, CertStatus, CertificateRecord, HostWafPolicy, HttpHealthCheckConfig,
@@ -16,7 +16,7 @@ use argon2::{
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, Path, Query, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, SET_COOKIE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -806,6 +806,10 @@ async fn admin_status(
         "geoip_loaded": state.runtime.geoip.is_loaded(),
         "total_requests": log_stats.total_requests,
         "blocked_requests": log_stats.blocked_requests,
+        "monitored_requests": log_stats.monitored_requests,
+        "challenged_requests": log_stats.challenged_requests,
+        "honeypot_requests": log_stats.honeypot_requests,
+        "persisted_enabled": log_stats.persisted_enabled,
     })))
 }
 
@@ -1102,7 +1106,24 @@ struct LogsQueryParams {
     ip: Option<String>,
     host: Option<String>,
     reason: Option<String>,
+    status: Option<u16>,
     search: Option<String>,
+    format: Option<String>,
+}
+
+impl LogsQueryParams {
+    fn into_log_query(self, default_limit: usize) -> LogQuery {
+        LogQuery {
+            limit: self.limit.unwrap_or(default_limit),
+            before_id: self.before_id,
+            action: self.action,
+            ip: self.ip,
+            host: self.host,
+            reason: self.reason,
+            status: self.status,
+            search: self.search,
+        }
+    }
 }
 
 async fn get_logs(
@@ -1111,21 +1132,71 @@ async fn get_logs(
     Query(params): Query<LogsQueryParams>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin(&state, &headers)?;
-    let query = LogQuery {
-        limit: params.limit.unwrap_or(100),
-        before_id: params.before_id,
-        action: params.action,
-        ip: params.ip,
-        host: params.host,
-        reason: params.reason,
-        search: params.search,
-    };
+    let query = params.into_log_query(100);
     let entries = state.runtime.logs.query(&query);
     let stats = state.runtime.logs.stats();
+    let analytics = state.runtime.logs.analytics();
     Ok(Json(json!({
         "entries": entries,
         "stats": stats,
+        "analytics": analytics,
     })))
+}
+
+async fn export_logs(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    Query(params): Query<LogsQueryParams>,
+) -> Result<Response, ApiError> {
+    require_admin(&state, &headers)?;
+    let format = params
+        .format
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| "csv".to_string());
+    let query = params.into_log_query(5_000);
+    let entries = state.runtime.logs.query_export(&query);
+    let (content_type, filename, body) = if format == "json" {
+        let body = serde_json::to_string_pretty(&entries)
+            .map_err(|err| ApiError::internal("failed to serialize log export", err))?;
+        ("application/json; charset=utf-8", "rwaf-logs.json", body)
+    } else {
+        (
+            "text/csv; charset=utf-8",
+            "rwaf-logs.csv",
+            entries_to_csv(&entries),
+        )
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, content_type)
+        .header(
+            CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{filename}\""),
+        )
+        .header(CACHE_CONTROL, "no-store")
+        .body(axum::body::Body::from(body))
+        .map_err(|err| ApiError::internal("failed to build log export response", err))
+}
+
+async fn alert_history(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&state, &headers)?;
+    Ok(Json(json!({
+        "entries": state.runtime.alerts.history(),
+    })))
+}
+
+async fn alert_test(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<crate::alerts::AlertDeliveryResult>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let result = state.runtime.alerts.send_test().await;
+    Ok(Json(result))
 }
 
 async fn clear_logs(
@@ -1217,6 +1288,9 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
         .route("/api/certificates/{id}", delete(delete_certificate))
         .route("/api/settings", get(get_settings).put(update_settings))
         .route("/api/logs", get(get_logs).delete(clear_logs))
+        .route("/api/logs/export", get(export_logs))
+        .route("/api/alerts/history", get(alert_history))
+        .route("/api/alerts/test", post(alert_test))
         .with_state(state)
 }
 
@@ -3041,6 +3115,17 @@ mod tests {
                     "text/javascript",
                 ],
             },
+            "alerting": {
+                "enabled": true,
+                "webhook_url": "https://hooks.example.test/rwaf",
+                "telegram_bot_token": null,
+                "telegram_chat_id": null,
+                "window_secs": 30,
+                "block_threshold": 5,
+                "cooldown_secs": 15,
+                "watch_reasons": ["waf", "response_leak"],
+                "alert_new_ip": true,
+            },
         });
 
         let (status, _, body) = send(
@@ -3061,6 +3146,19 @@ mod tests {
         assert_eq!(state.settings.rate_limit.uri_requests_per_second, Some(10));
         assert_eq!(state.settings.rate_limit.uri_burst_size, Some(20));
         assert_eq!(state.settings.threshold, 9);
+        assert!(state.settings.alerting.enabled);
+        assert_eq!(
+            state.settings.alerting.webhook_url.as_deref(),
+            Some("https://hooks.example.test/rwaf")
+        );
+        assert_eq!(state.settings.alerting.window_secs, 30);
+        assert_eq!(state.settings.alerting.block_threshold, 5);
+        assert_eq!(state.settings.alerting.cooldown_secs, 15);
+        assert_eq!(
+            state.settings.alerting.watch_reasons,
+            vec!["waf".to_string(), "response_leak".to_string()]
+        );
+        assert!(state.settings.alerting.alert_new_ip);
         assert_eq!(state.settings.mode, crate::state::WafMode::Monitor);
         assert_eq!(state.settings.max_request_body_bytes, Some(1_048_576));
         let loopback: std::net::IpAddr = "127.0.0.1".parse().expect("parse loopback");
