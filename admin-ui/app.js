@@ -584,7 +584,9 @@
       "ACME email is required when a directory URL is set.": "Bir dizin URL'si ayarlandığında ACME e-postası gereklidir.",
       "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires ACME email configured in Settings and port 80 reachable from the internet. An existing matching ACME certificate is reused.": "Host'u kaydeder ve yukarıdaki alan adları için bir Let's Encrypt (ACME HTTP-01) sertifikası ister. Ayarlar bölümünde ACME e-postası yapılandırılmış olmasını ve internetten 80 portuna erişilebilirliği gerektirir. Eşleşen mevcut bir ACME sertifikası yeniden kullanılır.",
       "Skip backend TLS verification (insecure)": "Backend TLS doğrulamasını atla (güvensiz)",
-      "Disables backend certificate and hostname checks. Prefer Backend CA when possible.": "Backend sertifika ve hostname kontrollerini devre dışı bırakır. Mümkünse Backend CA kullanın."
+      "Disables backend certificate and hostname checks. Prefer Backend CA when possible.": "Backend sertifika ve hostname kontrollerini devre dışı bırakır. Mümkünse Backend CA kullanın.",
+      "Total": "Toplam",
+      "Chart legend": "Grafik açıklaması"
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -1151,7 +1153,9 @@
       "ACME email is required when a directory URL is set.": "Bei gesetzter Verzeichnis-URL ist eine ACME-E-Mail erforderlich.",
       "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires ACME email configured in Settings and port 80 reachable from the internet. An existing matching ACME certificate is reused.": "Speichert den Host und fordert ein Let's-Encrypt-(ACME-HTTP-01)-Zertifikat für die oben genannten Domains an. Erfordert in den Einstellungen konfigurierte ACME-E-Mail und Port 80 aus dem Internet erreichbar. Ein vorhandenes passendes ACME-Zertifikat wird wiederverwendet.",
       "Skip backend TLS verification (insecure)": "Backend-TLS-Prüfung überspringen (unsicher)",
-      "Disables backend certificate and hostname checks. Prefer Backend CA when possible.": "Deaktiviert Zertifikat- und Hostname-Prüfung des Backends. Wenn möglich, lieber Backend-CA verwenden."
+      "Disables backend certificate and hostname checks. Prefer Backend CA when possible.": "Deaktiviert Zertifikat- und Hostname-Prüfung des Backends. Wenn möglich, lieber Backend-CA verwenden.",
+      "Total": "Gesamt",
+      "Chart legend": "Diagrammlegende"
     }
   };
 
@@ -4743,7 +4747,17 @@
         el(
           "div",
           { class: "analytics-card analytics-chart" },
-          el("h3", { text: "Traffic per minute (last 60 minutes)" }),
+          el(
+            "div",
+            { class: "log-chart-head" },
+            el("h3", { text: "Traffic per minute (last 60 minutes)" }),
+            el(
+              "div",
+              { class: "log-chart-legend", "aria-label": "Chart legend" },
+              el("span", null, el("i", { class: "legend-total" }), "Total"),
+              el("span", null, el("i", { class: "legend-blocked" }), "Blocked")
+            )
+          ),
           el("div", { class: "log-chart" }, bars),
           el(
             "div",

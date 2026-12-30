@@ -1,6 +1,6 @@
 # rwaf Roadmap
 
-Status as of v0.12.1 (2026-12-31).
+Status as of v0.12.2 (2026-12-31).
 
 ## Completed
 
@@ -97,11 +97,11 @@ Status as of v0.12.1 (2026-12-31).
 - [x] Dependency license audit (`cargo metadata --locked`, 364 packages, no
   missing license, no mandatory copyleft); CI passed; release `v0.11.1`.
 
-## Completed in v0.12.1 — insecure_skip_verify upstream TLS option
+## Completed in v0.12.2 — insecure_skip_verify upstream TLS option
 
 - [x] Added `upstream_tls.insecure_skip_verify` host/path-route option with
   admin UI checkboxes and warning, proxy/health-probe integration, tests and
-  live E2E; docs/changelog/version `0.12.1`.
+  live E2E; docs/changelog/version `0.12.2`.
 
 ## Deferred / known limitations
 

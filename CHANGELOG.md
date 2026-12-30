@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.12.2] - 2026-12-31
+
+### Changed
+
+- **Log traffic chart colors:** total bars now use a cyan/blue gradient and
+  blocked overlay uses a red gradient instead of plain gray, with a subtle
+  chart background tint, hover highlight and a `Total` / `Blocked` legend
+  (localized in TR/DE).
+- Version bumped to `0.12.2` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.12.1] - 2026-12-31
 
 ### Fixed
