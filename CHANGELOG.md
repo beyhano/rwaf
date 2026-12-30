@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.2.9] - 2026-12-30
+
+### Changed
+
+- Version bump for end-to-end verification of the admin-UI self-update flow
+  (v0.2.8 automatic service restart). No functional changes.
+
 ## [0.2.8] - 2026-12-30
 
 ### Added
