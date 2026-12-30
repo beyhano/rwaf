@@ -401,6 +401,63 @@ impl Default for SecurityHeadersSettings {
     }
 }
 
+pub const DEFAULT_RESPONSE_INSPECT_BYTES: u64 = 256 * 1024;
+pub const MIN_RESPONSE_INSPECT_BYTES: u64 = 1024;
+pub const MAX_RESPONSE_INSPECT_BYTES: u64 = 5 * 1024 * 1024;
+
+fn default_response_inspect_bytes() -> u64 {
+    DEFAULT_RESPONSE_INSPECT_BYTES
+}
+
+pub fn default_response_content_types() -> Vec<String> {
+    vec![
+        "text/html".to_string(),
+        "application/json".to_string(),
+        "text/plain".to_string(),
+        "text/xml".to_string(),
+        "application/xml".to_string(),
+        "application/javascript".to_string(),
+        "text/javascript".to_string(),
+    ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponseInspectMode {
+    #[default]
+    Mask,
+    Monitor,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResponseInspectionSettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub hide_upstream_errors: bool,
+    #[serde(default = "default_true")]
+    pub inspect_body_leaks: bool,
+    #[serde(default)]
+    pub mode: ResponseInspectMode,
+    #[serde(default = "default_response_inspect_bytes")]
+    pub max_inspect_bytes: u64,
+    #[serde(default = "default_response_content_types")]
+    pub content_types: Vec<String>,
+}
+
+impl Default for ResponseInspectionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hide_upstream_errors: true,
+            inspect_body_leaks: true,
+            mode: ResponseInspectMode::Mask,
+            max_inspect_bytes: default_response_inspect_bytes(),
+            content_types: default_response_content_types(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyHost {
     pub id: String,
@@ -528,6 +585,8 @@ pub struct WafSettings {
     pub request_headers: RequestHeadersSettings,
     #[serde(default)]
     pub honeypot: HoneypotSettings,
+    #[serde(default)]
+    pub response_inspection: ResponseInspectionSettings,
 }
 
 impl Default for WafSettings {
@@ -550,6 +609,7 @@ impl Default for WafSettings {
             body_inspection: BodyInspectionSettings::default(),
             request_headers: RequestHeadersSettings::default(),
             honeypot: HoneypotSettings::default(),
+            response_inspection: ResponseInspectionSettings::default(),
         }
     }
 }
@@ -1141,6 +1201,24 @@ impl AppState {
                 ));
             }
         }
+        if !(MIN_RESPONSE_INSPECT_BYTES..=MAX_RESPONSE_INSPECT_BYTES)
+            .contains(&settings.response_inspection.max_inspect_bytes)
+        {
+            return Err(StateError::Invalid(format!(
+                "response_inspection.max_inspect_bytes must be between {MIN_RESPONSE_INSPECT_BYTES} and {MAX_RESPONSE_INSPECT_BYTES}"
+            )));
+        }
+        for content_type in &settings.response_inspection.content_types {
+            let trimmed = content_type.trim();
+            if trimmed.is_empty()
+                || !trimmed.is_ascii()
+                || trimmed.bytes().any(|b| b.is_ascii_whitespace())
+            {
+                return Err(StateError::Invalid(format!(
+                    "response_inspection.content_types contains invalid media type '{content_type}'"
+                )));
+            }
+        }
         validate_builtin_categories(
             &settings.disabled_builtin_categories,
             "disabled_builtin_categories",
@@ -1229,6 +1307,7 @@ mod tests {
                 body_inspection: BodyInspectionSettings::default(),
                 request_headers: RequestHeadersSettings::default(),
                 honeypot: HoneypotSettings::default(),
+                response_inspection: ResponseInspectionSettings::default(),
             },
             acme_account: None,
             challenge_secret: None,
@@ -1854,6 +1933,15 @@ mod tests {
         assert!(legacy.request_headers.strip_spoofing_headers);
         assert!(!legacy.honeypot.enabled);
         assert!(legacy.honeypot.route_blocked_waf);
+        assert!(legacy.response_inspection.enabled);
+        assert!(legacy.response_inspection.hide_upstream_errors);
+        assert!(legacy.response_inspection.inspect_body_leaks);
+        assert_eq!(legacy.response_inspection.mode, ResponseInspectMode::Mask);
+        assert_eq!(
+            legacy.response_inspection.max_inspect_bytes,
+            DEFAULT_RESPONSE_INSPECT_BYTES
+        );
+        assert!(!legacy.response_inspection.content_types.is_empty());
     }
 
     #[test]
@@ -1899,6 +1987,23 @@ mod tests {
         hp_zero_score.settings.honeypot.score_threshold = Some(0);
         assert!(matches!(
             hp_zero_score.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        // Response inspection validation.
+        for bad_max in [
+            0,
+            MIN_RESPONSE_INSPECT_BYTES - 1,
+            MAX_RESPONSE_INSPECT_BYTES + 1,
+        ] {
+            let mut state = valid_state();
+            state.settings.response_inspection.max_inspect_bytes = bad_max;
+            assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
+        }
+        let mut bad_resp_type = valid_state();
+        bad_resp_type.settings.response_inspection.content_types = vec!["text bad".to_string()];
+        assert!(matches!(
+            bad_resp_type.validate(),
             Err(StateError::Invalid(_))
         ));
 

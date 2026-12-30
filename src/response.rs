@@ -3,7 +3,9 @@ use crate::state::{
     UNTRUSTED_CLIENT_IP_HEADERS,
 };
 use pingora::http::{RequestHeader, ResponseHeader};
+use regex::Regex;
 use serde_json::json;
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseFormat {
@@ -130,6 +132,181 @@ dd{{margin:0;color:#e8eef3;overflow-wrap:anywhere}}\
 <h1>{title}</h1>\
 <p>{message}</p>\
 <dl><dt>Reason</dt><dd>{safe_reason}</dd><dt>Request ID</dt><dd>{safe_request_id}</dd></dl>\
+</main>\
+</body>\
+</html>"
+            );
+            (body, "text/html; charset=utf-8")
+        }
+    }
+}
+
+pub const RESPONSE_LEAK_CARD_ID: &str = "resp-leak-card";
+pub const RESPONSE_LEAK_API_KEY_ID: &str = "resp-leak-api-key";
+pub const RESPONSE_LEAK_PRIVATE_KEY_ID: &str = "resp-leak-private-key";
+pub const RESPONSE_LEAK_STACK_TRACE_ID: &str = "resp-leak-stack-trace";
+pub const RESPONSE_LEAK_DB_ERROR_ID: &str = "resp-leak-db-error";
+
+struct ResponseLeakRule {
+    id: &'static str,
+    regex: Regex,
+    require_luhn: bool,
+}
+
+static RESPONSE_LEAK_RULES: LazyLock<Vec<ResponseLeakRule>> = LazyLock::new(|| {
+    let specs: [(&'static str, &str, bool); 5] = [
+        (RESPONSE_LEAK_CARD_ID, r"\b\d(?:[ -]?\d){12,18}\b", true),
+        (
+            RESPONSE_LEAK_API_KEY_ID,
+            r"(?i)(?:sk_(?:live|test)_[A-Za-z0-9]{12,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})",
+            false,
+        ),
+        (
+            RESPONSE_LEAK_PRIVATE_KEY_ID,
+            r"(?s)-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----",
+            false,
+        ),
+        (
+            RESPONSE_LEAK_STACK_TRACE_ID,
+            r#"(?i)(?:Traceback \(most recent call last\):|File "[^"\r\n]+", line \d+(?:, in [^\r\n<]+)?|Exception in thread [^\r\n<]+|goroutine \d+ \[running\]:|at\s+[A-Za-z_$][\w.$]*(?:\([^)\r\n]*:\d+(?::\d+)?\)|:\d+(?::\d+)?)|[A-Za-z_$][\w.$]*(?:Exception|Error): [^\r\n<]+)"#,
+            false,
+        ),
+        (
+            RESPONSE_LEAK_DB_ERROR_ID,
+            r"(?i)(?:SQLSTATE\[[0-9A-Z]{5}\][^\r\n<]*|ORA-\d{4,5}[^\r\n<]*|syntax error at or near[^\r\n<]*|You have an error in your SQL syntax[^\r\n<]*|(?:psycopg2|sqlite3|pymysql|mysql\.connector)\.[A-Za-z_]+[^\r\n<]*|(?:PostgreSQL|MySQL|MariaDB|SQLite|SQL Server)[^\r\n<]{0,80}(?:error|exception)[^\r\n<]*)",
+            false,
+        ),
+    ];
+    specs
+        .into_iter()
+        .filter_map(|(id, pattern, require_luhn)| {
+            Regex::new(pattern).ok().map(|regex| ResponseLeakRule {
+                id,
+                regex,
+                require_luhn,
+            })
+        })
+        .collect()
+});
+
+fn luhn_valid(input: &str) -> bool {
+    let digits: Vec<u32> = input
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .map(|b| u32::from(b - b'0'))
+        .collect();
+    if !(13..=19).contains(&digits.len()) {
+        return false;
+    }
+    let mut sum = 0u32;
+    let mut double = false;
+    for digit in digits.iter().rev() {
+        let mut value = *digit;
+        if double {
+            value *= 2;
+            if value > 9 {
+                value -= 9;
+            }
+        }
+        sum = sum.saturating_add(value);
+        double = !double;
+    }
+    sum.is_multiple_of(10)
+}
+
+/// Detects sensitive response-body leaks (card numbers, API/private keys, stack
+/// traces, database error messages) and optionally masks matched bytes in place
+/// with `*` preserving the original byte length (so Content-Length stays valid).
+pub fn inspect_response_body_leaks(body: &mut [u8], mask: bool) -> Vec<&'static str> {
+    let Ok(text) = std::str::from_utf8(body) else {
+        return Vec::new();
+    };
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut ids: Vec<&'static str> = Vec::new();
+    for rule in RESPONSE_LEAK_RULES.iter() {
+        let mut matched_rule = false;
+        for found in rule.regex.find_iter(text) {
+            if rule.require_luhn && !luhn_valid(found.as_str()) {
+                continue;
+            }
+            ranges.push((found.start(), found.end()));
+            matched_rule = true;
+        }
+        if matched_rule && !ids.contains(&rule.id) {
+            ids.push(rule.id);
+        }
+    }
+    if mask {
+        for (start, end) in ranges {
+            if let Some(slice) = body.get_mut(start..end) {
+                for byte in slice {
+                    if !matches!(*byte, b'\r' | b'\n' | b'\t' | b' ') {
+                        *byte = b'*';
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+fn upstream_error_title(status: u16) -> &'static str {
+    match status {
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "Server Error",
+    }
+}
+
+/// Builds a sanitized custom error page for upstream 5xx responses so raw
+/// backend error bodies never reach the client.
+pub fn build_upstream_error_response(
+    status: u16,
+    request_id: &str,
+    format: ResponseFormat,
+) -> (String, &'static str) {
+    let title = upstream_error_title(status);
+    match format {
+        ResponseFormat::Json => {
+            let body = json!({
+                "error": title,
+                "status": status,
+                "reason": "upstream_error",
+                "request_id": request_id,
+            })
+            .to_string();
+            (body, "application/json; charset=utf-8")
+        }
+        ResponseFormat::Html => {
+            let safe_request_id = escape_html(request_id);
+            let body = format!(
+                "<!DOCTYPE html>\
+<html lang=\"en\">\
+<head>\
+<meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+<meta name=\"color-scheme\" content=\"dark\">\
+<title>{status} {title} — rwaf</title>\
+<style>\
+*{{box-sizing:border-box}}\
+body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#0a0d10;color:#e8eef3;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;line-height:1.5}}\
+main{{width:min(480px,100%);padding:28px;background:#11171d;border:1px solid #24303a;border-top:2px solid #ff6b6b;border-radius:2px}}\
+.code{{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.82rem;letter-spacing:.14em;text-transform:uppercase;color:#ff6b6b}}\
+h1{{margin:8px 0 12px;font-size:1.5rem;font-weight:650}}\
+p{{margin:0 0 18px;color:#9aa9b6;font-size:.92rem}}\
+dl{{margin:0;padding-top:14px;border-top:1px solid #24303a;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.76rem}}\
+dt{{color:#7f8e9b;text-transform:uppercase;letter-spacing:.08em}}\
+dd{{margin:0;color:#e8eef3;overflow-wrap:anywhere}}\
+</style>\
+</head>\
+<body>\
+<main>\
+<p class=\"code\">HTTP {status}</p>\
+<h1>{title}</h1>\
+<p>The upstream service is temporarily unavailable. Please try again later.</p>\
+<dl><dt>Request ID</dt><dd>{safe_request_id}</dd></dl>\
 </main>\
 </body>\
 </html>"
@@ -375,6 +552,52 @@ mod tests {
         assert!(trusted_req.headers.get("cf-connecting-ip").is_some());
         assert!(trusted_req.headers.get("x-original-url").is_none());
         assert!(trusted_req.headers.get("x-internal-secret").is_none());
+    }
+
+    #[test]
+    fn response_leak_detection_masks_cards_keys_and_traces() {
+        let fake_key = concat!("sk_", "live_", "abcdefghijklmnopqrstuvwxyz123456");
+        let original = format!(
+            "hello card 4111 1111 1111 1111 token {fake_key} trace\nTraceback (most recent call last):\n  File \"x.py\", line 1\nSQLSTATE[42P01] missing table\n"
+        );
+        let mut body = original.as_bytes().to_vec();
+        let ids = inspect_response_body_leaks(&mut body, true);
+        assert!(ids.contains(&RESPONSE_LEAK_CARD_ID));
+        assert!(ids.contains(&RESPONSE_LEAK_API_KEY_ID));
+        assert!(ids.contains(&RESPONSE_LEAK_STACK_TRACE_ID));
+        assert!(ids.contains(&RESPONSE_LEAK_DB_ERROR_ID));
+        let masked = String::from_utf8(body.clone()).unwrap();
+        assert!(!masked.contains("4111 1111 1111 1111"));
+        assert!(!masked.contains(fake_key));
+        assert!(!masked.contains("SQLSTATE[42P01]"));
+        assert_eq!(masked.len(), original.len());
+        assert!(masked.contains("hello card"));
+
+        // monitor mode detects without mutating
+        let mut unchanged = original.as_bytes().to_vec();
+        let ids2 = inspect_response_body_leaks(&mut unchanged, false);
+        assert!(!ids2.is_empty());
+        assert_eq!(unchanged, original.as_bytes());
+
+        // invalid Luhn number is not treated as a card
+        let mut not_card = b"order 4111 1111 1111 1112".to_vec();
+        let ids3 = inspect_response_body_leaks(&mut not_card, true);
+        assert!(!ids3.contains(&RESPONSE_LEAK_CARD_ID));
+    }
+
+    #[test]
+    fn build_upstream_error_response_hides_backend_details() {
+        let (json_body, ct) = build_upstream_error_response(502, "req-<1>", ResponseFormat::Json);
+        assert_eq!(ct, "application/json; charset=utf-8");
+        let parsed: Value = serde_json::from_str(&json_body).unwrap();
+        assert_eq!(parsed["status"], 502);
+        assert_eq!(parsed["reason"], "upstream_error");
+        assert_eq!(parsed["request_id"], "req-<1>");
+        let (html, ct) = build_upstream_error_response(500, "req-<1>", ResponseFormat::Html);
+        assert_eq!(ct, "text/html; charset=utf-8");
+        assert!(html.contains("Internal Server Error"));
+        assert!(html.contains("req-&lt;1&gt;"));
+        assert!(!html.contains("req-<1>"));
     }
 
     #[test]

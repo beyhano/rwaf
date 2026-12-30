@@ -4,6 +4,42 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.8.0] - 2026-12-30
+
+### Added
+
+- **Response body leak protection (`response_body_filter`):** new persisted
+  `WafSettings.response_inspection` (`enabled`, `hide_upstream_errors`,
+  `inspect_body_leaks`, `mode: mask|monitor`, `max_inspect_bytes` default
+  256 KiB / max 5 MiB, `content_types` default HTML/JSON/text/XML/JS).
+  `inspect_response_body_leaks` detects valid Luhn card numbers, API keys/JWTs,
+  PEM private keys, stack traces (Python/Java/JS/Go frames) and SQL/DB error
+  messages (`resp-leak-*` rule IDs). In `mask` mode matched bytes are replaced
+  with `*` in place preserving byte length and `Content-Length`; `monitor` mode
+  leaves the body intact. Detections log `reason: "response_leak"`,
+  `action: "monitor"` and matched rule IDs. Compressed responses and non-listed
+  content types are skipped; inspection buffers up to the configured limit.
+- **Upstream 5xx error hiding:** `upstream_response_filter` intercepts upstream
+  responses with status ≥ 500 and returns a sanitized rwaf HTML/JSON error page
+  (content-negotiated via `Accept`, includes `X-Request-Id`, status preserved)
+  instead of raw backend error bodies; strips backend `Server`/`X-Powered-By`
+  and body headers (`content-length`, `content-encoding`, `etag`, etc.).
+  Logged as `reason: "upstream_5xx"`. Empty-body 5xx responses remain sanitized
+  (`500` with no raw body) as Pingora finalizes bodyless upstream responses.
+- **Admin UI Settings → Response protection:** enables/disables response
+  protection, 5xx hiding and body leak inspection; `mask` vs `monitor` mode,
+  max inspected bytes and content-type list; EN/TR/DE translations.
+- Response leak unit tests and live response-protection tests; settings test
+  covers `response_inspection`.
+
+### Changed
+
+- `WafEngine` snapshots and live `apply_settings` carry
+  `ResponseInspectionSettings`; state validation enforces
+  `max_inspect_bytes` range and valid content-type tokens.
+- Version bumped to `0.8.0` across `Cargo.toml`, `Cargo.lock`, `README.md`, and
+  `install.sh`.
+
 ## [0.7.0] - 2026-12-30
 
 ### Added

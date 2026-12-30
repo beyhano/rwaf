@@ -7,11 +7,11 @@ use crate::js_challenge::{
 use crate::logs::{LogAction, LogEntry, LogStore};
 use crate::ratelimit::{DynamicGuard, TrafficVerdict};
 use crate::response::{
-    apply_security_headers, build_block_response, negotiate_format,
-    sanitize_upstream_request_headers,
+    apply_security_headers, build_block_response, build_upstream_error_response,
+    inspect_response_body_leaks, negotiate_format, sanitize_upstream_request_headers,
 };
 use crate::routes::{HostRoute, RouteTable};
-use crate::state::UpstreamScheme;
+use crate::state::{ResponseInspectMode, UpstreamScheme};
 use crate::waf::{MatchedRule, WafEngine};
 use arc_swap::ArcSwap;
 use async_trait::async_trait;
@@ -163,6 +163,10 @@ pub struct RequestCtx {
     pub body_inspected: bool,
     pub block_status: Option<u16>,
     pub block_reason: Option<&'static str>,
+    pub response_hide_5xx: bool,
+    pub response_override_body: Option<Bytes>,
+    pub response_inspect_active: bool,
+    pub response_inspect_buffer: Vec<u8>,
 }
 
 /// Builds the outbound `X-Forwarded-For` value. When the direct peer is
@@ -274,6 +278,32 @@ impl RwafProxy {
 
     fn active_waf<'a>(&'a self, ctx: &'a RequestCtx) -> &'a WafEngine {
         ctx.waf_engine.as_deref().unwrap_or(&self.engine)
+    }
+
+    fn record_response_leaks(&self, ctx: &mut RequestCtx, ids: &[&'static str]) {
+        if ids.is_empty() {
+            return;
+        }
+        for id in ids {
+            if !ctx.matched_rules.iter().any(|rule| rule.id.as_ref() == *id) {
+                ctx.matched_rules.push(MatchedRule {
+                    id: Arc::from(*id),
+                    category: Arc::from("response_leak"),
+                    score: 0,
+                });
+            }
+        }
+        if ctx.log_reason == "allow" || ctx.log_reason == "waf_monitor" {
+            ctx.log_reason = "response_leak";
+        }
+        if ctx.log_action == LogAction::Allow {
+            ctx.log_action = LogAction::Monitor;
+        }
+        tracing::warn!(
+            request_id = %ctx.request_id,
+            rules = ?ids,
+            "sensitive data detected in upstream response body"
+        );
     }
 }
 
@@ -551,6 +581,10 @@ impl ProxyHttp for RwafProxy {
             body_inspected: false,
             block_status: None,
             block_reason: None,
+            response_hide_5xx: false,
+            response_override_body: None,
+            response_inspect_active: false,
+            response_inspect_buffer: Vec::new(),
         }
     }
 
@@ -1324,6 +1358,148 @@ impl ProxyHttp for RwafProxy {
             upstream_request.insert_header("X-Rwaf-Honeypot", "1")?;
         }
         Ok(())
+    }
+
+    async fn upstream_response_filter(
+        &self,
+        session: &mut Session,
+        upstream_response: &mut ResponseHeader,
+        ctx: &mut Self::CTX,
+    ) -> Result<()>
+    where
+        Self::CTX: Send + Sync,
+    {
+        let cfg = self.engine.response_inspection();
+        if !cfg.enabled {
+            return Ok(());
+        }
+        let status = upstream_response.status.as_u16();
+        if cfg.hide_upstream_errors && status >= 500 {
+            let accept = session
+                .req_header()
+                .headers
+                .get("accept")
+                .and_then(|value| value.to_str().ok());
+            let format = negotiate_format(accept);
+            let (body, content_type) =
+                build_upstream_error_response(status, &ctx.request_id, format);
+            ctx.response_hide_5xx = true;
+            ctx.response_override_body = Some(Bytes::from(body));
+            ctx.response_inspect_active = false;
+            ctx.response_inspect_buffer.clear();
+            if ctx.log_reason == "allow" || ctx.log_reason == "waf_monitor" {
+                ctx.log_reason = "upstream_5xx";
+            }
+            for header in [
+                "content-length",
+                "content-encoding",
+                "transfer-encoding",
+                "content-range",
+                "etag",
+                "last-modified",
+            ] {
+                upstream_response.remove_header(header);
+            }
+            upstream_response.insert_header("content-type", content_type)?;
+            upstream_response.insert_header("cache-control", "no-store")?;
+            return Ok(());
+        }
+        if cfg.inspect_body_leaks
+            && status != 204
+            && status != 304
+            && !ctx.method.eq_ignore_ascii_case("HEAD")
+        {
+            let content_type = upstream_response
+                .headers
+                .get("content-type")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("");
+            let media_type = content_type
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let encoding_ok = upstream_response
+                .headers
+                .get("content-encoding")
+                .and_then(|value| value.to_str().ok())
+                .map(|value| {
+                    let v = value.trim();
+                    v.is_empty() || v.eq_ignore_ascii_case("identity")
+                })
+                .unwrap_or(true);
+            let content_match = cfg.content_types.iter().any(|pattern| {
+                let p = pattern.trim().to_ascii_lowercase();
+                if p.ends_with('/') {
+                    media_type.starts_with(&p)
+                } else {
+                    media_type == p
+                }
+            });
+            if encoding_ok && content_match {
+                ctx.response_inspect_active = true;
+                ctx.response_inspect_buffer.clear();
+            }
+        }
+        Ok(())
+    }
+
+    fn response_body_filter(
+        &self,
+        _session: &mut Session,
+        body: &mut Option<Bytes>,
+        end_of_stream: bool,
+        ctx: &mut Self::CTX,
+    ) -> Result<Option<std::time::Duration>>
+    where
+        Self::CTX: Send + Sync,
+    {
+        if ctx.response_hide_5xx {
+            *body = ctx.response_override_body.take();
+            return Ok(None);
+        }
+        if !ctx.response_inspect_active {
+            return Ok(None);
+        }
+        let cfg = self.engine.response_inspection();
+        let max = usize::try_from(cfg.max_inspect_bytes).unwrap_or(usize::MAX);
+        let mask = cfg.mode == ResponseInspectMode::Mask;
+        let mut flush = false;
+        let mut overflow: Option<Bytes> = None;
+        if let Some(chunk) = body.take() {
+            let remaining = max.saturating_sub(ctx.response_inspect_buffer.len());
+            if chunk.len() <= remaining {
+                ctx.response_inspect_buffer.extend_from_slice(&chunk);
+                flush = end_of_stream;
+            } else {
+                if remaining > 0 {
+                    ctx.response_inspect_buffer
+                        .extend_from_slice(&chunk[..remaining]);
+                }
+                overflow = Some(chunk.slice(remaining..));
+                flush = true;
+            }
+        } else if end_of_stream {
+            flush = true;
+        }
+        if flush {
+            let ids = inspect_response_body_leaks(&mut ctx.response_inspect_buffer, mask);
+            self.record_response_leaks(ctx, &ids);
+            let mut output = std::mem::take(&mut ctx.response_inspect_buffer);
+            if let Some(tail) = overflow {
+                output.extend_from_slice(&tail);
+            }
+            ctx.response_inspect_active = false;
+            *body = if output.is_empty() {
+                None
+            } else {
+                Some(Bytes::from(output))
+            };
+        } else {
+            *body = None;
+        }
+        Ok(None)
     }
 
     async fn response_filter(

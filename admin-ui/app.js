@@ -479,7 +479,23 @@
       "log only": "sadece log",
       "redb + memory": "redb + bellek",
       "Configure custom backend TLS / mTLS for this path": "Bu path için özel backend TLS / mTLS yapılandır",
-      "Override SNI, trust a custom backend CA, or present an mTLS client certificate to this path's pool.": "Bu path havuzu için SNI'ı değiştirin, özel backend CA'sına güvenin veya mTLS istemci sertifikası sunun."
+      "Override SNI, trust a custom backend CA, or present an mTLS client certificate to this path's pool.": "Bu path havuzu için SNI'ı değiştirin, özel backend CA'sına güvenin veya mTLS istemci sertifikası sunun.",
+      "Response protection": "Yanıt koruması",
+      "Enable response protection": "Yanıt korumasını etkinleştir",
+      "Hide upstream 5xx error pages and inspect response bodies for sensitive data leaks.": "Üst kaynak 5xx hata sayfalarını gizle ve yanıt gövdelerini hassas veri sızıntıları için incele.",
+      "Hide upstream 5xx errors": "Üst kaynak 5xx hatalarını gizle",
+      "Show a sanitized rwaf error page instead of raw backend 5xx bodies.": "Ham backend 5xx gövdeleri yerine temizlenmiş bir rwaf hata sayfası göster.",
+      "Mask sensitive data in response bodies": "Yanıt gövdelerindeki hassas verileri maskele",
+      "Detect credit cards, API/private keys, stack traces and database errors; mask matches or only log them.": "Kredi kartlarını, API/özel anahtarları, stack trace'leri ve veritabanı hatalarını tespit et; eşleşmeleri maskele veya yalnızca logla.",
+      "Response leak mode": "Yanıt sızıntısı modu",
+      "Mask matches": "Eşleşmeleri maskele",
+      "Monitor only (log)": "Yalnızca izle (log)",
+      "Response inspection limit (bytes)": "Yanıt inceleme sınırı (bayt)",
+      "Inspect at most this many response body bytes (1024–5242880).": "En fazla bu kadar yanıt gövdesi baytını incele (1024–5242880).",
+      "Inspected response content types (one per line)": "İncelenecek yanıt içerik türleri (satır başına bir tane)",
+      "Response body inspection is skipped for compressed responses.": "Sıkıştırılmış yanıtlarda gövde incelemesi atlanır.",
+      "Response inspection limit must be between 1024 and 5242880 bytes.": "Yanıt inceleme sınırı 1024 ile 5242880 bayt arasında olmalıdır.",
+      "Invalid content type in response inspection list.": "Yanıt inceleme listesinde geçersiz içerik türü."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -943,7 +959,23 @@
       "log only": "nur Protokoll",
       "redb + memory": "redb + Speicher",
       "Configure custom backend TLS / mTLS for this path": "Benutzerdefiniertes Backend-TLS / mTLS für diesen Pfad konfigurieren",
-      "Override SNI, trust a custom backend CA, or present an mTLS client certificate to this path's pool.": "SNI für diesen Pfad-Pool überschreiben, eigener Backend-CA vertrauen oder mTLS-Client-Zertifikat senden."
+      "Override SNI, trust a custom backend CA, or present an mTLS client certificate to this path's pool.": "SNI für diesen Pfad-Pool überschreiben, eigener Backend-CA vertrauen oder mTLS-Client-Zertifikat senden.",
+      "Response protection": "Antwortschutz",
+      "Enable response protection": "Antwortschutz aktivieren",
+      "Hide upstream 5xx error pages and inspect response bodies for sensitive data leaks.": "Upstream-5xx-Fehlerseiten ausblenden und Antwortkörper auf sensible Datenlecks prüfen.",
+      "Hide upstream 5xx errors": "Upstream-5xx-Fehler ausblenden",
+      "Show a sanitized rwaf error page instead of raw backend 5xx bodies.": "Eine bereinigte rwaf-Fehlerseite statt roher Backend-5xx-Körper anzeigen.",
+      "Mask sensitive data in response bodies": "Sensible Daten in Antwortkörpern maskieren",
+      "Detect credit cards, API/private keys, stack traces and database errors; mask matches or only log them.": "Kreditkarten, API-/private Schlüssel, Stacktraces und Datenbankfehler erkennen; Treffer maskieren oder nur protokollieren.",
+      "Response leak mode": "Modus für Antwort-Leaks",
+      "Mask matches": "Treffer maskieren",
+      "Monitor only (log)": "Nur überwachen (Protokoll)",
+      "Response inspection limit (bytes)": "Antwortprüfungslimit (Bytes)",
+      "Inspect at most this many response body bytes (1024–5242880).": "Höchstens so viele Antwortkörper-Bytes prüfen (1024–5242880).",
+      "Inspected response content types (one per line)": "Zu prüfende Antwort-Inhaltstypen (einer pro Zeile)",
+      "Response body inspection is skipped for compressed responses.": "Die Antwortkörperprüfung wird bei komprimierten Antworten übersprungen.",
+      "Response inspection limit must be between 1024 and 5242880 bytes.": "Das Antwortprüfungslimit muss zwischen 1024 und 5242880 Bytes liegen.",
+      "Invalid content type in response inspection list.": "Ungültiger Inhaltstyp in der Antwortprüfungsliste."
     }
   };
 
@@ -4907,6 +4939,85 @@
     );
     body.appendChild(honeypotSection);
 
+    const rpCfg = settings && settings.response_inspection ? settings.response_inspection : {};
+    const rpEnabledCheckbox = el("input", { id: "set-rp-enabled", type: "checkbox" });
+    rpEnabledCheckbox.checked = rpCfg.enabled !== false;
+    const rpHideCheckbox = el("input", { id: "set-rp-hide", type: "checkbox" });
+    rpHideCheckbox.checked = rpCfg.hide_upstream_errors !== false;
+    const rpBodyCheckbox = el("input", { id: "set-rp-body", type: "checkbox" });
+    rpBodyCheckbox.checked = rpCfg.inspect_body_leaks !== false;
+    const rpModeSelect = el(
+      "select",
+      { id: "set-rp-mode" },
+      el("option", { value: "mask", text: "Mask matches" }),
+      el("option", { value: "monitor", text: "Monitor only (log)" })
+    );
+    rpModeSelect.value = rpCfg.mode === "monitor" ? "monitor" : "mask";
+    const rpMaxInput = el("input", {
+      id: "set-rp-max",
+      type: "number",
+      min: "1024",
+      max: "5242880",
+      step: "1",
+      placeholder: "262144",
+    });
+    if (rpCfg.max_inspect_bytes != null) rpMaxInput.value = String(rpCfg.max_inspect_bytes);
+    const DEFAULT_RESPONSE_TYPES = [
+      "text/html",
+      "application/json",
+      "text/plain",
+      "text/xml",
+      "application/xml",
+      "application/javascript",
+      "text/javascript",
+    ];
+    const rpTypesInput = el("textarea", {
+      id: "set-rp-types",
+      rows: "3",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "text/html\napplication/json",
+    });
+    rpTypesInput.value = Array.isArray(rpCfg.content_types)
+      ? rpCfg.content_types.join("\n")
+      : DEFAULT_RESPONSE_TYPES.join("\n");
+    const responseProtectionSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-response-title" },
+      el("h3", { id: "set-response-title", text: "Response protection" }),
+      checkboxField(
+        "Enable response protection",
+        rpEnabledCheckbox,
+        "Hide upstream 5xx error pages and inspect response bodies for sensitive data leaks."
+      ),
+      checkboxField(
+        "Hide upstream 5xx errors",
+        rpHideCheckbox,
+        "Show a sanitized rwaf error page instead of raw backend 5xx bodies."
+      ),
+      checkboxField(
+        "Mask sensitive data in response bodies",
+        rpBodyCheckbox,
+        "Detect credit cards, API/private keys, stack traces and database errors; mask matches or only log them."
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-upstream" },
+        field("Response leak mode", rpModeSelect),
+        field(
+          "Response inspection limit (bytes)",
+          rpMaxInput,
+          "Inspect at most this many response body bytes (1024–5242880)."
+        )
+      ),
+      field(
+        "Inspected response content types (one per line)",
+        rpTypesInput,
+        "Response body inspection is skipped for compressed responses."
+      )
+    );
+    body.appendChild(responseProtectionSection);
+
     const rulesEditor = createRulesEditor(
       Array.isArray(settings && settings.rules) ? settings.rules : [],
       "No custom rules yet. Built-in protections stay active in Auto mode."
@@ -5129,6 +5240,23 @@
           return;
         }
       }
+      let rpMaxBytes = 262144;
+      if (rpMaxInput.value.trim() !== "") {
+        rpMaxBytes = Number(rpMaxInput.value.trim());
+        if (!Number.isInteger(rpMaxBytes) || rpMaxBytes < 1024 || rpMaxBytes > 5242880) {
+          setFieldError(errorNode, "Response inspection limit must be between 1024 and 5242880 bytes.");
+          rpMaxInput.focus();
+          return;
+        }
+      }
+      const rpTypes = splitLines(rpTypesInput.value);
+      for (const ct of rpTypes) {
+        if (!/^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+*-]*$/.test(ct)) {
+          setFieldError(errorNode, "Invalid content type in response inspection list.");
+          rpTypesInput.focus();
+          return;
+        }
+      }
       const payload = {
         rate_limit: {
           requests_per_second: rps,
@@ -5183,6 +5311,14 @@
           upstream_port: hpPort,
           score_threshold: hpScore,
           route_blocked_waf: hpBlockedCheckbox.checked,
+        },
+        response_inspection: {
+          enabled: rpEnabledCheckbox.checked,
+          hide_upstream_errors: rpHideCheckbox.checked,
+          inspect_body_leaks: rpBodyCheckbox.checked,
+          mode: rpModeSelect.value === "monitor" ? "monitor" : "mask",
+          max_inspect_bytes: rpMaxBytes,
+          content_types: rpTypes,
         },
       };
 

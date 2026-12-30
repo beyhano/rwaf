@@ -120,6 +120,14 @@ Single process, single binary:
      configured headers, overwrites `X-Real-IP`, `X-Forwarded-For`,
      `X-Forwarded-Proto`, `X-Forwarded-Host`, and writes the UUIDv4
      `X-Request-Id` (same ID in response, block pages, logs, and backend).
+   - Response protection: `upstream_response_filter` replaces backend `5xx`
+     bodies with a sanitized rwaf HTML/JSON error page (status preserved,
+     `X-Request-Id`, upstream body headers stripped); `response_filter` strips
+     version headers and injects configured security headers; `response_body_filter`
+     buffers inspectable uncompressed text/HTML/JSON/XML/JS responses up to
+     `max_inspect_bytes`, detects card/API-key/private-key/stack-trace/DB-error
+     leaks (`resp-leak-*`), masks matches in place (`mask`) or logs only
+     (`monitor`) with `reason: "response_leak"`.
    - Allow or block: matched host routes are forwarded to the configured upstream
      pool; unmatched hosts fall back to the embedded web server. Blocked requests
      return `403` and a structured JSON log containing `request_id`, `client_ip`,
@@ -132,13 +140,14 @@ Single process, single binary:
    with single-admin login (Argon2 password hash, no default password; first-run
    setup via `/api/setup`), in-memory session cookie (`HttpOnly`, `SameSite=Strict`),
    CSRF header on mutations, login rate limiting, JSON API for hosts/certificates/
-   settings, and the embedded SPA assets from `admin-ui/`. Plain HTTP on any bind
+   settings (including response protection), and the embedded SPA assets from
+   `admin-ui/`. Plain HTTP on any bind
    address is allowed (login + CSRF protected); with `0.0.0.0` exposure restrict
    access via firewall and use TLS/SSH tunnel or a front proxy for remote admin.
 5. **Persistent state and live apply** — `AppState` (admin account, proxy hosts
    with enabled/upstream pools/path routes/backend TLS/mTLS/WAF policies,
    certificates with private keys, WAF/rate-limit/header/honeypot/GeoIP/JS
-   challenge/Security-header settings, ACME credentials) is persisted through
+   challenge/Security-header/response-inspection settings, ACME credentials) is persisted through
    `StateStore` selected by `storage.backend` (`json` or `redb`), written
    atomically with `0600` permissions. `Runtime::apply` validates and compiles
    all derived components before persisting, then atomically swaps the state
@@ -222,11 +231,11 @@ statistics beyond current counters.
 | `src/geoip.rs` | Optional MaxMind `.mmdb` GeoIP country evaluation and live swap |
 | `src/js_challenge.rs` | Stateless HMAC-SHA256 JS proof-of-work challenge tokens/cookies |
 | `src/logs.rs` | Ring-buffer + `logs.redb` request log store, queries/stats, request-id search |
-| `src/response.rs` | Negotiated block responses, request header sanitization, response security headers |
+| `src/response.rs` | Negotiated block and sanitized 5xx error pages, request header sanitization, response security headers, response leak detection/masking |
 | `src/normalize.rs` | Percent-decoding, query `+` decoding, repeated-decode anti-bypass, borrowed fast path |
 | `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
 | `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist, `DynamicGuard` live swap |
-| `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, WAF/GeoIP/JS challenge/honeypot routing, upstream_peer pool selection, upstream_request_filter header hygiene, UUID `X-Request-Id`, structured logs |
+| `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, WAF/GeoIP/JS challenge/honeypot routing, upstream_peer pool selection, upstream_request_filter header hygiene, response_filter security headers, upstream 5xx hiding + response_body_filter leak masking, UUID `X-Request-Id`, structured logs |
 | `src/web.rs` | Embedded Axum default router + server lifecycle (bind errors surfaced cleanly) |
 | `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`) with Türkçe/English/Deutsch i18n, compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |

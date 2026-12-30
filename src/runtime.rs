@@ -395,6 +395,7 @@ mod tests {
                 body_inspection: crate::state::BodyInspectionSettings::default(),
                 request_headers: crate::state::RequestHeadersSettings::default(),
                 honeypot: crate::state::HoneypotSettings::default(),
+                response_inspection: crate::state::ResponseInspectionSettings::default(),
             },
             acme_account: None,
             challenge_secret: None,

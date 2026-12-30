@@ -3001,6 +3001,22 @@ mod tests {
                 "score_threshold": 4,
                 "route_blocked_waf": true,
             },
+            "response_inspection": {
+                "enabled": true,
+                "hide_upstream_errors": true,
+                "inspect_body_leaks": true,
+                "mode": "mask",
+                "max_inspect_bytes": 262144,
+                "content_types": [
+                    "text/html",
+                    "application/json",
+                    "text/plain",
+                    "text/xml",
+                    "application/xml",
+                    "application/javascript",
+                    "text/javascript",
+                ],
+            },
         });
 
         let (status, _, body) = send(

@@ -3,7 +3,7 @@ use crate::normalize;
 use crate::state::{
     BodyInspectionMode, BodyInspectionSettings, DEFAULT_BODY_INSPECTION_LIMIT_BYTES,
     DEFAULT_MAX_REQUEST_BODY_BYTES, HoneypotSettings, HostWafPolicy, RequestHeadersSettings,
-    RuleMode, SecurityHeadersSettings, WafMode, WafSettings,
+    ResponseInspectionSettings, RuleMode, SecurityHeadersSettings, WafMode, WafSettings,
 };
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use arc_swap::ArcSwap;
@@ -187,6 +187,7 @@ struct RuleSet {
     security_headers: Arc<SecurityHeadersSettings>,
     request_headers: Arc<RequestHeadersSettings>,
     honeypot: Arc<HoneypotSettings>,
+    response_inspection: Arc<ResponseInspectionSettings>,
     prefilter: AhoCorasick,
     prefilter_rules: Vec<RuleSpec>,
     deep: regex::RegexSet,
@@ -205,6 +206,7 @@ impl RuleSet {
         security_headers: Arc<SecurityHeadersSettings>,
         request_headers: Arc<RequestHeadersSettings>,
         honeypot: Arc<HoneypotSettings>,
+        response_inspection: Arc<ResponseInspectionSettings>,
     ) -> Result<Self, WafError> {
         if threshold == 0 {
             return Err(WafError::Invalid(
@@ -258,6 +260,7 @@ impl RuleSet {
             security_headers,
             request_headers,
             honeypot,
+            response_inspection,
             prefilter,
             prefilter_rules,
             deep,
@@ -346,6 +349,7 @@ pub fn effective_host_settings(global: &WafSettings, policy: &HostWafPolicy) -> 
             .unwrap_or_else(|| global.body_inspection.clone()),
         request_headers: global.request_headers.clone(),
         honeypot: global.honeypot.clone(),
+        response_inspection: global.response_inspection.clone(),
     }
 }
 
@@ -380,6 +384,7 @@ fn build_rule_set(settings: &WafSettings) -> Result<RuleSet, WafError> {
         Arc::new(settings.security_headers.clone()),
         Arc::new(settings.request_headers.clone()),
         Arc::new(settings.honeypot.clone()),
+        Arc::new(settings.response_inspection.clone()),
     )
 }
 
@@ -411,6 +416,7 @@ impl WafEngine {
             Arc::new(SecurityHeadersSettings::default()),
             Arc::new(RequestHeadersSettings::default()),
             Arc::new(HoneypotSettings::default()),
+            Arc::new(ResponseInspectionSettings::default()),
         )?;
         Ok(Self {
             rules: ArcSwap::from_pointee(set),
@@ -450,6 +456,10 @@ impl WafEngine {
 
     pub fn honeypot(&self) -> Arc<HoneypotSettings> {
         Arc::clone(&self.rules.load().honeypot)
+    }
+
+    pub fn response_inspection(&self) -> Arc<ResponseInspectionSettings> {
+        Arc::clone(&self.rules.load().response_inspection)
     }
 
     /// Evaluates whether a request body should be inspected under the active
@@ -509,6 +519,7 @@ impl WafEngine {
             Arc::clone(&current.security_headers),
             Arc::clone(&current.request_headers),
             Arc::clone(&current.honeypot),
+            Arc::clone(&current.response_inspection),
         )?;
         self.rules.store(Arc::new(set));
         Ok(())
@@ -704,6 +715,7 @@ mod tests {
             body_inspection: BodyInspectionSettings::default(),
             request_headers: RequestHeadersSettings::default(),
             honeypot: HoneypotSettings::default(),
+            response_inspection: ResponseInspectionSettings::default(),
         }
     }
 

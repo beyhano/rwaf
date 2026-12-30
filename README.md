@@ -26,7 +26,9 @@ all run in the same process, and the admin frontend is embedded into the binary.
   category toggles (`sqli`, `xss`, `lfi`, `rce`, `scanner`), `Auto` / `Custom` /
   `Off` body inspection (`content_types`, `excluded_paths`), `Block` and
   `Monitor` modes, content-negotiated HTML/JSON block pages, response security
-  header hardening (`response_filter`), outbound request header cleanup +
+  header hardening (`response_filter`), response body leak masking/monitoring
+  (`response_body_filter`) and sanitized custom 5xx error pages, outbound
+  request header cleanup +
   authoritative forwarding headers and UUIDv4 `X-Request-Id`
   (`upstream_request_filter`), GeoIP `.mmdb` country filtering (`maxminddb`),
   stateless SHA-256 Proof-of-Work JS Challenge (`sha2` + `hmac`) with
@@ -94,7 +96,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.7.0`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.8.0`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -109,7 +111,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.7.0` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.8.0` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -177,7 +179,8 @@ On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
    - **Settings** — rate limit (per-IP and per-URI), anomaly threshold, CIDR
      allowlist/blocklist/trusted proxies, rule mode/builtin categories/body
      inspection, WAF custom rules, request header cleanup, honeypot routing,
-     GeoIP country rules, JS challenge policy, and response security headers.
+     response protection (5xx hiding + body leak masking/monitoring), GeoIP
+     country rules, JS challenge policy, and response security headers.
 
 Language: the admin UI supports Türkçe / English / Deutsch via the selector on
 the login screen and masthead (`localStorage` key `rwaf.lang`; initial language
@@ -280,6 +283,22 @@ sync with any config schema change (see `AGENTS.md`).
   `X-Rwaf-Honeypot: 1` and logs record `action: "honeypot"`. Large streaming
   bodies inspected after upstream selection still return `403` on a body WAF
   hit (pre-read body decisions up to the retry buffer can route to honeypot).
+- **Response protection:** `settings.response_inspection` controls outbound
+  response hardening. `hide_upstream_errors` replaces raw backend `5xx` bodies
+  with a content-negotiated rwaf error page (status preserved, `X-Request-Id`
+  included, upstream `Server`/`X-Powered-By` and body headers stripped).
+  `inspect_body_leaks` scans response bodies (text/HTML/JSON/XML/JS content
+  types, uncompressed) up to `max_inspect_bytes` (default 256 KiB, max 5 MiB):
+  - Detects Luhn-valid card numbers, API keys/JWTs, PEM private keys, stack
+    traces and database error messages (`resp-leak-*` rules).
+  - `mode: "mask"` replaces matched bytes with `*` in place (byte length and
+    `Content-Length` unchanged); `mode: "monitor"` logs only.
+  - Detections set log `reason: "response_leak"`, `action: "monitor"` and add
+    `resp-leak-*` IDs to `matched_rules`. Compressed responses are skipped.
+  - Because Pingora streams response headers before body chunks, body-leak
+    handling is mask/monitor (a post-header status rewrite to 500 is not
+    possible); 5xx hiding happens in `upstream_response_filter` before headers
+    are sent.
 - **Request header hygiene:** `settings.request_headers` controls outbound
   sanitization: default strip list plus custom `strip_headers`; untrusted peers
   cannot spoof `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`,
@@ -346,7 +365,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.7.0    # pin a release
+sh ./install.sh --version v0.8.0    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -373,7 +392,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.7.0
+.\install.ps1 -Version v0.8.0
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -412,7 +431,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.7.0 && git push origin v0.7.0`.
+- Create a release: `git tag v0.8.0 && git push origin v0.8.0`.
 
 ## Troubleshooting
 
