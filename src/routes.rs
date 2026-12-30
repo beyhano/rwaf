@@ -1,7 +1,9 @@
-use crate::certs::{CertsError, CompiledUpstreamTls, compile_upstream_tls};
+use crate::certs::{
+    CertsError, CompiledUpstreamTls, build_health_tls_config, compile_upstream_tls,
+};
 use crate::state::{
-    AppState, UpstreamScheme, UpstreamTarget, UpstreamTlsConfig, normalize_domain,
-    normalize_path_prefix,
+    AppState, HttpHealthCheckConfig, UpstreamScheme, UpstreamTarget, UpstreamTlsConfig,
+    normalize_domain, normalize_path_prefix,
 };
 use crate::waf::{WafEngine, WafError, effective_host_settings};
 use arc_swap::ArcSwap;
@@ -10,6 +12,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const DEFAULT_CONNECT_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_READ_TIMEOUT_MS: u64 = 30_000;
@@ -88,6 +91,7 @@ pub struct UpstreamPool {
     pub read_timeout: Duration,
     pub write_timeout: Duration,
     pub upstream_tls: Option<CompiledUpstreamTls>,
+    pub health_tls: Option<Arc<rustls::ClientConfig>>,
 }
 
 impl UpstreamPool {
@@ -113,6 +117,14 @@ impl UpstreamPool {
             (Some(cfg), false) => compile_upstream_tls(cfg).ok(),
             (None, _) => None,
         };
+        let health_tls = if scheme == UpstreamScheme::Https {
+            match (tls_cfg, strict) {
+                (_, true) => Some(build_health_tls_config(tls_cfg)?),
+                (_, false) => build_health_tls_config(tls_cfg).ok(),
+            }
+        } else {
+            None
+        };
         Ok(Self {
             scheme,
             upstreams,
@@ -125,6 +137,7 @@ impl UpstreamPool {
                 write_timeout_ms.unwrap_or(DEFAULT_WRITE_TIMEOUT_MS),
             ),
             upstream_tls,
+            health_tls,
         })
     }
 
@@ -181,6 +194,29 @@ pub struct CompiledPathRoute {
     pub pool: UpstreamPool,
 }
 
+/// Compiled per-host HTTP health check probe configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpHealthCheck {
+    pub path: String,
+    pub expected_status: Option<u16>,
+    pub host: Option<String>,
+}
+
+impl From<&HttpHealthCheckConfig> for HttpHealthCheck {
+    fn from(cfg: &HttpHealthCheckConfig) -> Self {
+        Self {
+            path: cfg.path.trim().to_string(),
+            expected_status: cfg.expected_status,
+            host: cfg
+                .host
+                .as_deref()
+                .map(str::trim)
+                .filter(|host| !host.is_empty())
+                .map(str::to_string),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct HostRoute {
     pub host_id: String,
@@ -191,6 +227,7 @@ pub struct HostRoute {
     pub default_pool: UpstreamPool,
     pub path_routes: Vec<CompiledPathRoute>,
     pub health_check_interval: Option<Duration>,
+    pub health_check_http: Option<HttpHealthCheck>,
     pub certificate_id: Option<String>,
     pub waf_enabled: bool,
     pub waf_engine: Option<Arc<WafEngine>>,
@@ -325,6 +362,7 @@ impl RouteTable {
                 default_pool,
                 path_routes,
                 health_check_interval,
+                health_check_http: host.health_check_http.as_ref().map(HttpHealthCheck::from),
                 certificate_id: host.certificate_id.clone(),
                 waf_enabled: host.waf_enabled,
                 waf_engine,
@@ -390,8 +428,10 @@ impl RouteTable {
     }
 }
 
-/// Periodically probes upstream endpoints over TCP for routes with an active
-/// health check interval and updates their health state in place.
+/// Periodically probes upstream endpoints for routes with an active health
+/// check interval and updates their health state in place. Routes without an
+/// HTTP health check config use a TCP connect probe; routes with one send an
+/// HTTP GET probe (plain HTTP or TLS for HTTPS upstreams).
 pub async fn health_check_loop(routes: Arc<ArcSwap<RouteTable>>) {
     let mut last_checked: HashMap<String, Instant> = HashMap::new();
     loop {
@@ -415,13 +455,10 @@ pub async fn health_check_loop(routes: Arc<ArcSwap<RouteTable>>) {
                 continue;
             }
             last_checked.insert(route.host_id.clone(), now);
+            let default_host = route.domains.first().map(String::as_str);
             for (index, endpoint) in route.default_pool.upstreams.iter().enumerate() {
-                let probe = tokio::time::timeout(
-                    HEALTH_CHECK_TIMEOUT,
-                    tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port)),
-                )
-                .await;
-                if matches!(probe, Ok(Ok(_))) {
+                if probe_upstream(route.as_ref(), &route.default_pool, endpoint, default_host).await
+                {
                     route.default_pool.mark_healthy(index);
                 } else {
                     route.default_pool.mark_unhealthy(index);
@@ -429,12 +466,7 @@ pub async fn health_check_loop(routes: Arc<ArcSwap<RouteTable>>) {
             }
             for pr in &route.path_routes {
                 for (index, endpoint) in pr.pool.upstreams.iter().enumerate() {
-                    let probe = tokio::time::timeout(
-                        HEALTH_CHECK_TIMEOUT,
-                        tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port)),
-                    )
-                    .await;
-                    if matches!(probe, Ok(Ok(_))) {
+                    if probe_upstream(route.as_ref(), &pr.pool, endpoint, default_host).await {
                         pr.pool.mark_healthy(index);
                     } else {
                         pr.pool.mark_unhealthy(index);
@@ -442,6 +474,154 @@ pub async fn health_check_loop(routes: Arc<ArcSwap<RouteTable>>) {
                 }
             }
         }
+    }
+}
+
+async fn probe_upstream(
+    route: &HostRoute,
+    pool: &UpstreamPool,
+    endpoint: &UpstreamEndpoint,
+    default_host: Option<&str>,
+) -> bool {
+    let Some(http_cfg) = route.health_check_http.as_ref() else {
+        return probe_tcp(endpoint).await;
+    };
+    match pool.scheme {
+        UpstreamScheme::Http => probe_http(endpoint, http_cfg, default_host).await,
+        UpstreamScheme::Https => {
+            let Some(tls_config) = pool.health_tls.as_ref() else {
+                return probe_tcp(endpoint).await;
+            };
+            let sni = pool
+                .upstream_tls
+                .as_ref()
+                .and_then(|tls| tls.sni.clone())
+                .unwrap_or_else(|| endpoint.host.clone());
+            probe_https(endpoint, http_cfg, default_host, tls_config, &sni).await
+        }
+    }
+}
+
+async fn probe_tcp(endpoint: &UpstreamEndpoint) -> bool {
+    tokio::time::timeout(
+        HEALTH_CHECK_TIMEOUT,
+        tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port)),
+    )
+    .await
+    .map(|result| result.is_ok())
+    .unwrap_or(false)
+}
+
+async fn probe_http(
+    endpoint: &UpstreamEndpoint,
+    cfg: &HttpHealthCheck,
+    default_host: Option<&str>,
+) -> bool {
+    let host_header = cfg.host.as_deref().or(default_host).unwrap_or("localhost");
+    let fut = async {
+        let Ok(stream) =
+            tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port)).await
+        else {
+            return false;
+        };
+        send_http_probe(stream, cfg, host_header).await
+    };
+    tokio::time::timeout(HEALTH_CHECK_TIMEOUT, fut)
+        .await
+        .unwrap_or(false)
+}
+
+async fn probe_https(
+    endpoint: &UpstreamEndpoint,
+    cfg: &HttpHealthCheck,
+    default_host: Option<&str>,
+    tls_config: &Arc<rustls::ClientConfig>,
+    sni: &str,
+) -> bool {
+    let host_header = cfg.host.as_deref().or(default_host).unwrap_or("localhost");
+    let sni_owned = sni.to_string();
+    let tls_config = Arc::clone(tls_config);
+    let fut = async {
+        let Some(server_name) = server_name_for(&sni_owned) else {
+            return false;
+        };
+        let Ok(stream) =
+            tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port)).await
+        else {
+            return false;
+        };
+        let connector = tokio_rustls::TlsConnector::from(tls_config);
+        let Ok(tls_stream) = connector.connect(server_name, stream).await else {
+            return false;
+        };
+        send_http_probe(tls_stream, cfg, host_header).await
+    };
+    tokio::time::timeout(HEALTH_CHECK_TIMEOUT, fut)
+        .await
+        .unwrap_or(false)
+}
+
+fn server_name_for(host: &str) -> Option<rustls::pki_types::ServerName<'static>> {
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        Some(rustls::pki_types::ServerName::IpAddress(ip.into()))
+    } else {
+        rustls::pki_types::ServerName::try_from(host.to_string()).ok()
+    }
+}
+
+async fn send_http_probe<S>(mut stream: S, cfg: &HttpHealthCheck, host_header: &str) -> bool
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let request = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: rwaf-health-check\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+        cfg.path, host_header
+    );
+    if stream.write_all(request.as_bytes()).await.is_err() {
+        return false;
+    }
+    let _ = stream.flush().await;
+    let mut received = Vec::new();
+    let mut buf = [0u8; 512];
+    loop {
+        match stream.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => {
+                received.extend_from_slice(&buf[..n]);
+                if received.windows(2).any(|window| window == b"\r\n") || received.len() >= 4096 {
+                    break;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    let Some(status) = parse_http_status_line(&received) else {
+        return false;
+    };
+    health_status_ok(status, cfg.expected_status)
+}
+
+/// Extracts the numeric HTTP status code from the first response line.
+pub fn parse_http_status_line(response: &[u8]) -> Option<u16> {
+    let line_end = response
+        .windows(2)
+        .position(|window| window == b"\r\n")
+        .unwrap_or(response.len());
+    let line = std::str::from_utf8(response.get(..line_end)?).ok()?;
+    let mut parts = line.split_whitespace();
+    let version = parts.next()?;
+    if !version.starts_with("HTTP/") {
+        return None;
+    }
+    parts.next()?.parse::<u16>().ok()
+}
+
+/// Returns whether the health probe status code is acceptable. Without an
+/// explicit expected status, any 2xx/3xx response is considered healthy.
+pub fn health_status_ok(status: u16, expected_status: Option<u16>) -> bool {
+    match expected_status {
+        Some(expected) => status == expected,
+        None => (200..=399).contains(&status),
     }
 }
 
@@ -469,6 +649,7 @@ mod tests {
             read_timeout_ms: None,
             write_timeout_ms: None,
             health_check_interval_secs: None,
+            health_check_http: None,
             certificate_id: Some("cert-1".to_string()),
             waf_enabled,
             challenge_enabled: false,
@@ -635,6 +816,24 @@ mod tests {
         assert_eq!(table.len(), 1);
         let route = table.lookup("example.com").expect("route exists");
         assert_eq!(route.host_id, "host-first");
+    }
+
+    #[test]
+    fn parses_http_health_status_lines_and_acceptance() {
+        assert_eq!(
+            parse_http_status_line(b"HTTP/1.1 204 No Content\r\n"),
+            Some(204)
+        );
+        assert_eq!(parse_http_status_line(b"HTTP/2 503\r\n"), Some(503));
+        assert_eq!(parse_http_status_line(b"garbage\r\n"), None);
+        assert_eq!(parse_http_status_line(b"HTTP/1.1 abc\r\n"), None);
+        assert!(health_status_ok(200, None));
+        assert!(health_status_ok(302, None));
+        assert!(!health_status_ok(404, None));
+        assert!(!health_status_ok(503, None));
+        assert!(health_status_ok(204, Some(204)));
+        assert!(health_status_ok(200, Some(200)));
+        assert!(!health_status_ok(200, Some(204)));
     }
 
     #[test]

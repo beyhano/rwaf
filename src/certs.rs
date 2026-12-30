@@ -2,9 +2,9 @@ use crate::state::{AppState, CertStatus, UpstreamTlsConfig, normalize_domain};
 use arc_swap::ArcSwap;
 use pingora::protocols::tls::CaType;
 use pingora::utils::tls::{CertKey, WrappedX509, parse_x509};
-use rustls::RootCertStore;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::sign::CertifiedKey;
+use rustls::{ClientConfig, RootCertStore};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt;
@@ -225,6 +225,67 @@ pub fn compile_upstream_tls(cfg: &UpstreamTlsConfig) -> Result<CompiledUpstreamT
         ca,
         client_cert_key,
     })
+}
+
+/// Builds a rustls client configuration for HTTP health probes against HTTPS
+/// upstreams. Uses the configured custom CA when present, otherwise the
+/// bundled webpki roots, and presents the configured mTLS client certificate
+/// when both certificate and key are set.
+// rustls 0.23.49 deprecates the ring default provider constructor in favor of
+// post-quantum providers, but ring remains the project's pure-Rust provider and
+// this is the only public constructor for it.
+#[allow(deprecated)]
+pub fn build_health_tls_config(
+    tls_cfg: Option<&UpstreamTlsConfig>,
+) -> Result<Arc<ClientConfig>, CertsError> {
+    let mut roots = RootCertStore::empty();
+    let ca_pem = tls_cfg
+        .and_then(|cfg| cfg.ca_pem.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match ca_pem {
+        Some(pem) => {
+            for cert in parse_cert_chain(pem)? {
+                roots.add(cert).map_err(|err| {
+                    CertsError::CertPem(format!(
+                        "failed to add CA certificate to root store: {err}"
+                    ))
+                })?;
+            }
+        }
+        None => {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        }
+    }
+    let builder =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|err| CertsError::Build(format!("failed to build TLS client config: {err}")))?
+            .with_root_certificates(roots);
+    let cert_pem = tls_cfg
+        .and_then(|cfg| cfg.client_cert_pem.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let key_pem = tls_cfg
+        .and_then(|cfg| cfg.client_key_pem.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let config = match (cert_pem, key_pem) {
+        (Some(cert), Some(key)) => {
+            let chain = parse_cert_chain(cert)?;
+            let key = parse_private_key(key)?;
+            builder.with_client_auth_cert(chain, key).map_err(|err| {
+                CertsError::Build(format!("failed to set mTLS client cert: {err}"))
+            })?
+        }
+        (None, None) => builder.with_no_client_auth(),
+        _ => {
+            return Err(CertsError::Build(
+                "both client_cert_pem and client_key_pem are required for mTLS".to_string(),
+            ));
+        }
+    };
+    Ok(Arc::new(config))
 }
 
 #[derive(Debug, Default)]

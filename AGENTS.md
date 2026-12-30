@@ -55,6 +55,9 @@ is used. All work must obey the hard constraints below without exception.
    - `ureq` (`rustls-no-provider`, `rustls-webpki-roots`, `gzip`; ring provider
      installed at runtime), `tar`, `flate2` (`zlib-ng`), `zip`
      (`deflate-flate2`) for the admin self-update downloader/extractor
+   - `brotli` (`3.5.0`) for `br` response body inspection decoding;
+     `tokio-rustls` (features `ring`, `tls12`, `logging`) and `webpki-roots` for
+     HTTPS upstream HTTP health probes
    - Dev-only: `tower` (feature `util`) for Axum router tests
    - Note: transitive pure-Rust `openssl-probe` (from `rustls-native-certs`) is
      allowed — it does not link OpenSSL. Banned remain `openssl-sys`/libpcre/
@@ -116,18 +119,27 @@ Single process, single binary:
      round-robin healthy endpoint, applies per-pool timeouts, and configures
      HTTPS with optional SNI, custom CA, and mTLS client cert/key; connect
      failures mark the endpoint unhealthy and retry the next untried endpoint.
+     Background health checks (`routes::health_check_loop`) run TCP connect
+     probes by default, or HTTP `GET` probes when a host configured
+     `health_check_http` (`path`, optional `expected_status` 200–399 default,
+     optional `host`), using `tokio-rustls` with verified webpki roots, custom
+     CA, and mTLS for HTTPS upstreams.
    - Outbound request filter (`upstream_request_filter`): strips spoofable /
      configured headers, overwrites `X-Real-IP`, `X-Forwarded-For`,
      `X-Forwarded-Proto`, `X-Forwarded-Host`, and writes the UUIDv4
      `X-Request-Id` (same ID in response, block pages, logs, and backend).
    - Response protection: `upstream_response_filter` replaces backend `5xx`
      bodies with a sanitized rwaf HTML/JSON error page (status preserved,
-     `X-Request-Id`, upstream body headers stripped); `response_filter` strips
-     version headers and injects configured security headers; `response_body_filter`
-     buffers inspectable uncompressed text/HTML/JSON/XML/JS responses up to
-     `max_inspect_bytes`, detects card/API-key/private-key/stack-trace/DB-error
+     `X-Request-Id`, upstream body headers stripped); `fail_to_proxy` returns the
+     same sanitized HTML/JSON error page for upstream connect/timeout/internal
+     proxy failures (with configured security headers and `X-Request-Id`);
+     `response_filter` strips version headers and injects configured security
+     headers; `response_body_filter` buffers inspectable text/HTML/JSON/XML/JS
+     responses up to `max_inspect_bytes`, stream-decodes `gzip`/`x-gzip`, `br`
+     and `deflate` bodies (removing `Content-Encoding` and stale
+     `Content-Length`), detects card/API-key/private-key/stack-trace/DB-error
      leaks (`resp-leak-*`), masks matches in place (`mask`) or logs only
-     (`monitor`) with `reason: "response_leak"`.
+     (`monitor`) with `reason: "response_leak"`. Unknown encodings are skipped.
    - Allow or block: matched host routes are forwarded to the configured upstream
      pool; unmatched hosts fall back to the embedded web server. Blocked requests
      return `403` and a structured JSON log containing `request_id`, `client_ip`,
@@ -145,15 +157,19 @@ Single process, single binary:
    address is allowed (login + CSRF protected); with `0.0.0.0` exposure restrict
    access via firewall and use TLS/SSH tunnel or a front proxy for remote admin.
 5. **Persistent state and live apply** — `AppState` (admin account, proxy hosts
-   with enabled/upstream pools/path routes/backend TLS/mTLS/WAF policies,
-   certificates with private keys, WAF/rate-limit/header/honeypot/GeoIP/JS
-   challenge/Security-header/response-inspection settings, ACME credentials) is persisted through
+   with enabled/upstream pools/path routes/backend TLS/mTLS/health check config/
+   WAF policies, certificates with private keys,
+   WAF/rate-limit/header/honeypot/GeoIP/JS challenge/Security-header/
+   response-inspection settings, ACME credentials) is persisted through
    `StateStore` selected by `storage.backend` (`json` or `redb`), written
    atomically with `0600` permissions. `Runtime::apply` validates and compiles
    all derived components before persisting, then atomically swaps the state
    snapshot, `RouteTable`, `CertStore`, `WafEngine` and `DynamicGuard`
-   (`ArcSwap`/live reload) without restart. Logs (ring + `logs.redb`) are
-   separate; request logs carry UUIDv4 `request_id`.
+   (`ArcSwap`/live reload) without restart. `Runtime::reload_from_store`
+   reloads externally edited state without re-persisting; `main` runs a 2s
+   state-file watcher and a Unix `SIGHUP` handler for immediate reload (invalid
+   files are logged and ignored). Logs (ring + `logs.redb`) are separate;
+   request logs carry UUIDv4 `request_id`.
 6. **ACME HTTP-01 issuance and renewal** — `src/acme.rs` creates/restores the ACME
    account, runs HTTP-01 orders using the shared challenge map, stores pending/
    active/error certificate records, and drives a background renewal loop (initial
@@ -162,7 +178,8 @@ Single process, single binary:
 7. **Startup order** — initialize JSON tracing → load config (`RWAF_CONFIG` env or
    `./config.json`) → open state store → `Runtime::load` (state defaults/validate,
    build routes/certs/WAF/guard) → build proxy → start embedded web server → start
-   admin server → spawn ACME renewal runtime/task → start Pingora server
+   admin server → spawn ACME renewal, health-check, state-file watcher and
+   `SIGHUP` reload tasks on the background runtime → start Pingora server
    (HTTP/HTTPS listeners) → `run_forever`. Startup failures return/log structured
    errors, not panics. When `RWAF_MANAGED=1` (installer service units) a
    successful admin-UI self-update triggers a graceful Pingora shutdown through
@@ -207,39 +224,40 @@ Bootstrap-only schema (`serde(deny_unknown_fields)`):
   `config.example.json` in the same change (keep the example valid and passing
   `Config::load`). Local `config.json` and runtime `data/` stay untracked/gitignored.
 
-Known non-goals for v1: periodic rate-limiter eviction, wildcard domains,
-DNS-01/wildcard certificate automation (deferred), TCP/UDP streams, access lists,
-redirect/404-only hosts, user roles, audit log, and advanced dashboard
-statistics beyond current counters.
+Known non-goals for v1: periodic rate-limiter eviction, connection draining on
+pool replacement, wildcard domains, DNS-01/wildcard certificate automation
+(deferred), TCP/UDP streams, access lists, redirect/404-only hosts, user roles,
+audit log, and advanced dashboard statistics beyond current counters. See
+`roadmap.md` for current progress and deferred items.
 
 ## Module map
 
 | File | Responsibility |
 | --- | --- |
 | `src/lib.rs` | Crate root, `#![forbid(unsafe_code)]`, module declarations |
-| `src/main.rs` | `#![forbid(unsafe_code)]`, tracing JSON init, config load, store/runtime init, web + admin server start, ACME renewal runtime spawn, Pingora server + HTTP/HTTPS dynamic SNI listeners |
+| `src/main.rs` | `#![forbid(unsafe_code)]`, tracing JSON init, config load, store/runtime init, web + admin server start, background runtime tasks (ACME renewal, health checks, state-file watcher, SIGHUP reload), Pingora server + HTTP/HTTPS dynamic SNI listeners |
 | `src/config.rs` | Bootstrap JSON config (`serde`, `deny_unknown_fields`), validation, `ConfigError` |
-| `src/state.rs` | Persisted `AppState` model (admin, hosts with enabled/path routes/upstream TLS, certificates, WAF/request-header/honeypot/GeoIP/challenge/security settings, ACME account), defaults, validation |
+| `src/state.rs` | Persisted `AppState` model (admin, hosts with enabled/path routes/upstream TLS/HTTP health check, certificates, WAF/request-header/honeypot/GeoIP/challenge/security/response-inspection settings, ACME account), defaults, validation |
 | `src/store.rs` | `StateStore` trait, JSON and redb backends, atomic writes, `0600` permissions, `open_store` |
-| `src/certs.rs` | PEM parsing, expiry parsing, `CertStore`, `DynamicCertResolver`, upstream CA/mTLS client key compilation |
+| `src/certs.rs` | PEM parsing, expiry parsing, `CertStore`, `DynamicCertResolver`, upstream CA/mTLS client key compilation, rustls client config for HTTPS health probes |
 | `src/challenges.rs` | In-memory ACME HTTP-01 challenge token map |
-| `src/routes.rs` | `RouteTable` from enabled proxy hosts, path-route longest-prefix matching, upstream pools (round-robin/failover/health checks), pool TLS/mTLS |
-| `src/runtime.rs` | `Runtime` snapshot and live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard) |
+| `src/routes.rs` | `RouteTable` from enabled proxy hosts, path-route longest-prefix matching, upstream pools (round-robin/failover), TCP/HTTP(S) health check loop, pool TLS/mTLS |
+| `src/runtime.rs` | `Runtime` snapshot, live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard), `reload_from_store`, state-file watcher and SIGHUP reload loops |
 | `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, embedded SPA assets |
 | `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
 | `src/update.rs` | Version constant usage, GitHub release check, platform asset mapping, archive binary extraction, atomic binary replacement (self-update), `restarting` result flag |
 | `src/geoip.rs` | Optional MaxMind `.mmdb` GeoIP country evaluation and live swap |
 | `src/js_challenge.rs` | Stateless HMAC-SHA256 JS proof-of-work challenge tokens/cookies |
 | `src/logs.rs` | Ring-buffer + `logs.redb` request log store, queries/stats, request-id search |
-| `src/response.rs` | Negotiated block and sanitized 5xx error pages, request header sanitization, response security headers, response leak detection/masking |
+| `src/response.rs` | Negotiated block and sanitized 5xx/proxy error pages, request header sanitization, response security headers, response leak detection/masking, gzip/br/deflate streaming decoders |
 | `src/normalize.rs` | Percent-decoding, query `+` decoding, repeated-decode anti-bypass, borrowed fast path |
 | `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
 | `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist, `DynamicGuard` live swap |
-| `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, WAF/GeoIP/JS challenge/honeypot routing, upstream_peer pool selection, upstream_request_filter header hygiene, response_filter security headers, upstream 5xx hiding + response_body_filter leak masking, UUID `X-Request-Id`, structured logs |
+| `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, WAF/GeoIP/JS challenge/honeypot routing, upstream_peer pool selection, upstream_request_filter header hygiene, response_filter security headers, upstream 5xx hiding, fail_to_proxy custom error pages, response_body_filter compressed leak masking, UUID `X-Request-Id`, structured logs |
 | `src/web.rs` | Embedded Axum default router + server lifecycle (bind errors surfaced cleanly) |
 | `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`) with Türkçe/English/Deutsch i18n, compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |
-| `README.md` / `CHANGELOG.md` | User documentation: features, setup, install, release notes |
+| `README.md` / `CHANGELOG.md` / `roadmap.md` | User documentation: features, setup, install, release notes, roadmap |
 | `install.sh` / `install.ps1` | Linux (systemd or OpenRC service / local) and Windows (Scheduled Task) release installers |
 | `dev.sh` | Linux source-checkout launcher (build + setcap + run) |
 

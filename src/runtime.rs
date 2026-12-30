@@ -11,7 +11,12 @@ use crate::store::{StateStore, StoreError};
 use crate::waf::{WafEngine, WafError};
 use arc_swap::ArcSwap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Poll interval for detecting external edits to the persisted state file.
+pub const STATE_WATCH_INTERVAL_SECS: u64 = 2;
 
 /// Builds a [`TrafficGuard`] from persisted WAF settings. When `burst_size` is
 /// unset, the burst equals `requests_per_second`.
@@ -202,7 +207,7 @@ impl Runtime {
             .write_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.apply_locked(new_state)
+        self.apply_locked(new_state, true)
     }
 
     /// Runs a read-modify-write transaction against the latest runtime state.
@@ -219,8 +224,30 @@ impl Runtime {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let current = self.state.load().as_ref().clone();
         let next = f(&current)?;
-        self.apply_locked(next.clone())?;
+        self.apply_locked(next.clone(), true)?;
         Ok(next)
+    }
+
+    /// Reloads persisted state from the store and swaps it into the live
+    /// components without persisting again. Returns `Ok(false)` when the
+    /// stored state matches the current live state. Used by the state-file
+    /// watcher and `SIGHUP` handler.
+    pub fn reload_from_store(&self) -> Result<bool, RuntimeError> {
+        let _guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(mut loaded) = self.store.load()? else {
+            return Ok(false);
+        };
+        if loaded.challenge_secret.is_none() {
+            loaded.challenge_secret = Some(self.js_challenge.secret_hex().to_string());
+        }
+        if self.state.load().as_ref() == &loaded {
+            return Ok(false);
+        }
+        self.apply_locked(loaded, false)?;
+        Ok(true)
     }
 
     /// Validates and applies a new state. All derivable components are built
@@ -228,7 +255,7 @@ impl Runtime {
     /// both memory and disk unchanged. The persisted state is then swapped into
     /// the live route table, certificate store, WAF engine, traffic guard, and
     /// state snapshot.
-    fn apply_locked(&self, mut new_state: AppState) -> Result<(), RuntimeError> {
+    fn apply_locked(&self, mut new_state: AppState, persist: bool) -> Result<(), RuntimeError> {
         new_state.validate()?;
         if new_state.challenge_secret.is_none() {
             new_state.challenge_secret = Some(self.js_challenge.secret_hex().to_string());
@@ -241,7 +268,9 @@ impl Runtime {
         WafEngine::from_settings(&new_state.settings)?;
         let guard = build_guard(&new_state.settings)?;
 
-        self.store.save(&new_state)?;
+        if persist {
+            self.store.save(&new_state)?;
+        }
 
         self.routes.store(Arc::new(routes));
         self.certs.store(Arc::new(certs));
@@ -258,6 +287,73 @@ impl Runtime {
             .apply_settings(&new_state.settings.challenge);
         self.state.store(Arc::new(new_state));
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StateFileFingerprint {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+}
+
+fn state_file_fingerprint(path: &Path) -> Option<StateFileFingerprint> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(StateFileFingerprint {
+        modified: metadata.modified().ok(),
+        len: metadata.len(),
+    })
+}
+
+/// Watches the persisted state file for external modifications and reloads
+/// live configuration through [`Runtime::reload_from_store`]. Invalid or
+/// unreadable files are logged and the current live state is preserved.
+pub async fn state_file_watch_loop(runtime: Arc<Runtime>, path: PathBuf) {
+    let mut last_fingerprint = state_file_fingerprint(&path);
+    loop {
+        tokio::time::sleep(Duration::from_secs(STATE_WATCH_INTERVAL_SECS)).await;
+        let Some(fingerprint) = state_file_fingerprint(&path) else {
+            continue;
+        };
+        if last_fingerprint == Some(fingerprint) {
+            continue;
+        }
+        last_fingerprint = Some(fingerprint);
+        match runtime.reload_from_store() {
+            Ok(true) => tracing::info!(
+                state_path = %path.display(),
+                "persisted state reloaded from file"
+            ),
+            Ok(false) => {}
+            Err(err) => tracing::warn!(
+                state_path = %path.display(),
+                error = %err,
+                "failed to reload persisted state; keeping current configuration"
+            ),
+        }
+    }
+}
+
+/// Handles `SIGHUP` on Unix by immediately reloading persisted state from the
+/// store. Other shutdown signals remain owned by the Pingora server watcher.
+#[cfg(unix)]
+pub async fn sighup_reload_loop(runtime: Arc<Runtime>) {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut hangup = match signal(SignalKind::hangup()) {
+        Ok(stream) => stream,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to install SIGHUP reload handler");
+            return;
+        }
+    };
+    while hangup.recv().await.is_some() {
+        match runtime.reload_from_store() {
+            Ok(true) => tracing::info!("persisted state reloaded after SIGHUP"),
+            Ok(false) => tracing::info!("SIGHUP received; persisted state unchanged"),
+            Err(err) => tracing::warn!(
+                error = %err,
+                "failed to reload persisted state after SIGHUP"
+            ),
+        }
     }
 }
 
@@ -355,6 +451,7 @@ mod tests {
                 read_timeout_ms: None,
                 write_timeout_ms: None,
                 health_check_interval_secs: None,
+                health_check_http: None,
                 certificate_id: None,
                 waf_enabled: true,
                 challenge_enabled: false,
@@ -526,6 +623,7 @@ mod tests {
             read_timeout_ms: None,
             write_timeout_ms: None,
             health_check_interval_secs: None,
+            health_check_http: None,
             certificate_id: None,
             waf_enabled: true,
             challenge_enabled: false,
@@ -596,6 +694,7 @@ mod tests {
                 read_timeout_ms: None,
                 write_timeout_ms: None,
                 health_check_interval_secs: None,
+                health_check_http: None,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: true,
                 challenge_enabled: false,
@@ -698,6 +797,7 @@ mod tests {
                     read_timeout_ms: None,
                     write_timeout_ms: None,
                     health_check_interval_secs: None,
+                    health_check_http: None,
                     certificate_id: None,
                     waf_enabled: true,
                     challenge_enabled: false,
@@ -754,5 +854,43 @@ mod tests {
         assert_eq!(persisted, runtime.state.load().as_ref().clone());
         assert_eq!(persisted.hosts.len(), 2);
         assert_eq!(persisted.settings.threshold, 9);
+    }
+    #[test]
+    fn reload_from_store_updates_live_state_and_ignores_invalid_files() {
+        let dir = TempDir::new("reload");
+        let path = dir.join("state.json");
+        let runtime = load_runtime(&path);
+        runtime.apply(baseline_state()).expect("apply baseline");
+
+        // No-op reload when the stored state already matches live state.
+        assert!(!runtime.reload_from_store().expect("noop reload"));
+
+        // External edit: add a second host and change threshold.
+        let mut external = baseline_state();
+        external.settings.threshold = 11;
+        let mut second = baseline_state().hosts.remove(0);
+        second.id = "host-2".to_string();
+        second.domains = vec!["second.test".to_string()];
+        external.hosts.push(second);
+        JsonStore::new(&path)
+            .save(&external)
+            .expect("save external");
+
+        assert!(runtime.reload_from_store().expect("reload"));
+        assert_eq!(runtime.state.load().settings.threshold, 11);
+        assert_eq!(runtime.state.load().hosts.len(), 2);
+        assert!(runtime.routes.load().lookup("second.test").is_some());
+        // The reload must not rewrite the file or persist again.
+        let persisted = JsonStore::new(&path)
+            .load()
+            .expect("load persisted")
+            .expect("persisted");
+        assert_eq!(persisted.settings.threshold, 11);
+
+        // Invalid JSON is rejected and leaves live state intact.
+        fs::write(&path, b"{not valid json").expect("write invalid");
+        assert!(runtime.reload_from_store().is_err());
+        assert_eq!(runtime.state.load().settings.threshold, 11);
+        assert_eq!(runtime.state.load().hosts.len(), 2);
     }
 }

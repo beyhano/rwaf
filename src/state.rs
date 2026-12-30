@@ -459,6 +459,20 @@ impl Default for ResponseInspectionSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpHealthCheckConfig {
+    #[serde(default = "default_health_check_path")]
+    pub path: String,
+    #[serde(default)]
+    pub expected_status: Option<u16>,
+    #[serde(default)]
+    pub host: Option<String>,
+}
+
+fn default_health_check_path() -> String {
+    "/healthz".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyHost {
     pub id: String,
     pub domains: Vec<String>,
@@ -476,6 +490,8 @@ pub struct ProxyHost {
     pub write_timeout_ms: Option<u64>,
     #[serde(default)]
     pub health_check_interval_secs: Option<u64>,
+    #[serde(default)]
+    pub health_check_http: Option<HttpHealthCheckConfig>,
     #[serde(default)]
     pub certificate_id: Option<String>,
     #[serde(default = "default_true")]
@@ -740,6 +756,43 @@ fn validate_body_inspection(
     Ok(())
 }
 
+fn validate_health_check_http(
+    cfg: &HttpHealthCheckConfig,
+    host_id: &str,
+) -> Result<(), StateError> {
+    let path = cfg.path.trim();
+    if path.is_empty()
+        || !path.starts_with('/')
+        || path
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    {
+        return Err(StateError::Invalid(format!(
+            "host '{host_id}' health_check_http.path must start with '/' and contain no whitespace or control characters"
+        )));
+    }
+    if let Some(status) = cfg.expected_status
+        && !(100..=599).contains(&status)
+    {
+        return Err(StateError::Invalid(format!(
+            "host '{host_id}' health_check_http.expected_status must be a valid HTTP status code (100-599)"
+        )));
+    }
+    if let Some(host) = &cfg.host {
+        let trimmed = host.trim();
+        if trimmed.is_empty()
+            || trimmed
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        {
+            return Err(StateError::Invalid(format!(
+                "host '{host_id}' health_check_http.host must be a non-empty host header value without whitespace"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_upstream_tls(cfg: &UpstreamTlsConfig, context: &str) -> Result<(), StateError> {
     if let Some(sni) = cfg.sni.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         validate_domain(sni, &format!("{context}.sni"))?;
@@ -943,6 +996,9 @@ impl AppState {
                     "host '{}' health_check_interval_secs must be greater than 0 when set",
                     host.id
                 )));
+            }
+            if let Some(hc) = &host.health_check_http {
+                validate_health_check_http(hc, &host.id)?;
             }
             if host.max_request_body_bytes == Some(0) {
                 return Err(StateError::Invalid(format!(
@@ -1263,6 +1319,7 @@ mod tests {
                 read_timeout_ms: None,
                 write_timeout_ms: None,
                 health_check_interval_secs: None,
+                health_check_http: None,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: true,
                 challenge_enabled: false,
@@ -1428,6 +1485,7 @@ mod tests {
             read_timeout_ms: None,
             write_timeout_ms: None,
             health_check_interval_secs: None,
+            health_check_http: None,
             certificate_id: None,
             waf_enabled: true,
             challenge_enabled: false,
@@ -1713,6 +1771,55 @@ mod tests {
         state.settings.rate_limit.uri_requests_per_second = Some(10);
         state.settings.rate_limit.uri_burst_size = Some(20);
         assert!(state.validate().is_ok());
+    }
+
+    #[test]
+    fn validates_http_health_check_config_and_defaults() {
+        let mut ok = valid_state();
+        ok.hosts[0].health_check_http = Some(HttpHealthCheckConfig {
+            path: "/healthz".to_string(),
+            expected_status: Some(204),
+            host: Some("health.internal:8080".to_string()),
+        });
+        assert!(ok.validate().is_ok());
+
+        for (path, status, host) in [
+            ("healthz", None, None),
+            ("/health z", None, None),
+            ("/healthz\r\nX: y", None, None),
+            ("", None, None),
+            ("/healthz", Some(99), None),
+            ("/healthz", Some(600), None),
+            ("/healthz", None, Some("bad host")),
+            ("/healthz", None, Some("   ")),
+        ] {
+            let mut bad = valid_state();
+            bad.hosts[0].health_check_http = Some(HttpHealthCheckConfig {
+                path: path.to_string(),
+                expected_status: status,
+                host: host.map(str::to_string),
+            });
+            assert!(
+                matches!(bad.validate(), Err(StateError::Invalid(_))),
+                "expected ({path:?}, {status:?}, {host:?}) to be rejected"
+            );
+        }
+
+        let legacy_host: ProxyHost = serde_json::from_str(
+            r#"{
+                "id": "h1",
+                "domains": ["example.test"],
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 8080
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_host.health_check_http, None);
+
+        let defaulted: HttpHealthCheckConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaulted.path, "/healthz");
+        assert_eq!(defaulted.expected_status, None);
+        assert_eq!(defaulted.host, None);
     }
 
     #[test]

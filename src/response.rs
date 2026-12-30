@@ -2,9 +2,12 @@ use crate::state::{
     DEFAULT_STRIPPED_REQUEST_HEADERS, RequestHeadersSettings, SecurityHeadersSettings,
     UNTRUSTED_CLIENT_IP_HEADERS,
 };
+use brotli::DecompressorWriter;
+use flate2::write::{MultiGzDecoder, ZlibDecoder};
 use pingora::http::{RequestHeader, ResponseHeader};
 use regex::Regex;
 use serde_json::json;
+use std::io::Write;
 use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,11 +255,130 @@ pub fn inspect_response_body_leaks(body: &mut [u8], mask: bool) -> Vec<&'static 
 
 fn upstream_error_title(status: u16) -> &'static str {
     match status {
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        408 => "Request Timeout",
+        413 => "Payload Too Large",
+        429 => "Too Many Requests",
         500 => "Internal Server Error",
+        501 => "Not Implemented",
         502 => "Bad Gateway",
         503 => "Service Unavailable",
         504 => "Gateway Timeout",
         _ => "Server Error",
+    }
+}
+
+fn upstream_error_message(status: u16) -> &'static str {
+    match status {
+        502 => "The upstream service could not be reached. Please try again later.",
+        503 => "The upstream service is temporarily unavailable. Please try again later.",
+        504 => "The upstream service did not respond in time. Please try again later.",
+        500 => "The server encountered an internal error while processing the request.",
+        _ => "The request could not be completed. Please try again later.",
+    }
+}
+
+/// Content encodings supported for response body inspection decoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseEncoding {
+    Gzip,
+    Brotli,
+    Deflate,
+}
+
+/// Returned when a response uses an unsupported or stacked content encoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnsupportedResponseEncoding;
+
+/// Parses a `Content-Encoding` header value. Returns `Ok(None)` when no
+/// encoding (or `identity`) is applied, `Ok(Some(encoding))` for a single
+/// supported encoding, and `Err(UnsupportedResponseEncoding)` for unsupported
+/// or stacked encodings.
+pub fn parse_response_encoding(
+    value: Option<&str>,
+) -> Result<Option<ResponseEncoding>, UnsupportedResponseEncoding> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("identity") {
+        return Ok(None);
+    }
+    if trimmed.contains(',') {
+        return Err(UnsupportedResponseEncoding);
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "gzip" | "x-gzip" => Ok(Some(ResponseEncoding::Gzip)),
+        "br" => Ok(Some(ResponseEncoding::Brotli)),
+        "deflate" => Ok(Some(ResponseEncoding::Deflate)),
+        _ => Err(UnsupportedResponseEncoding),
+    }
+}
+
+/// Streaming decoder for supported response content encodings. Decoded bytes
+/// are appended to an internal `Vec<u8>` that callers drain after each feed.
+pub enum ResponseBodyDecoder {
+    Gzip(MultiGzDecoder<Vec<u8>>),
+    Brotli(Box<DecompressorWriter<Vec<u8>>>),
+    Deflate(ZlibDecoder<Vec<u8>>),
+}
+
+impl ResponseBodyDecoder {
+    pub fn new(encoding: ResponseEncoding) -> Self {
+        match encoding {
+            ResponseEncoding::Gzip => Self::Gzip(MultiGzDecoder::new(Vec::new())),
+            ResponseEncoding::Brotli => {
+                Self::Brotli(Box::new(DecompressorWriter::new(Vec::new(), 4096)))
+            }
+            ResponseEncoding::Deflate => Self::Deflate(ZlibDecoder::new(Vec::new())),
+        }
+    }
+
+    /// Feeds compressed bytes and returns decoded bytes produced so far.
+    pub fn feed(&mut self, input: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Gzip(dec) => {
+                if !input.is_empty() && dec.write_all(input).is_err() {
+                    return Vec::new();
+                }
+                let _ = dec.flush();
+                std::mem::take(dec.get_mut())
+            }
+            Self::Brotli(dec) => {
+                if !input.is_empty() && dec.write_all(input).is_err() {
+                    return Vec::new();
+                }
+                let _ = dec.flush();
+                std::mem::take(dec.get_mut())
+            }
+            Self::Deflate(dec) => {
+                if !input.is_empty() && dec.write_all(input).is_err() {
+                    return Vec::new();
+                }
+                let _ = dec.flush();
+                std::mem::take(dec.get_mut())
+            }
+        }
+    }
+
+    /// Finishes the stream and returns any remaining decoded bytes.
+    pub fn finish(&mut self) -> Vec<u8> {
+        match self {
+            Self::Gzip(dec) => {
+                let _ = dec.try_finish();
+                std::mem::take(dec.get_mut())
+            }
+            Self::Brotli(dec) => {
+                let _ = dec.close();
+                std::mem::take(dec.get_mut())
+            }
+            Self::Deflate(dec) => {
+                let _ = dec.try_finish();
+                std::mem::take(dec.get_mut())
+            }
+        }
     }
 }
 
@@ -281,6 +403,7 @@ pub fn build_upstream_error_response(
         }
         ResponseFormat::Html => {
             let safe_request_id = escape_html(request_id);
+            let message = upstream_error_message(status);
             let body = format!(
                 "<!DOCTYPE html>\
 <html lang=\"en\">\
@@ -305,7 +428,7 @@ dd{{margin:0;color:#e8eef3;overflow-wrap:anywhere}}\
 <main>\
 <p class=\"code\">HTTP {status}</p>\
 <h1>{title}</h1>\
-<p>The upstream service is temporarily unavailable. Please try again later.</p>\
+<p>{message}</p>\
 <dl><dt>Request ID</dt><dd>{safe_request_id}</dd></dl>\
 </main>\
 </body>\
@@ -583,6 +706,79 @@ mod tests {
         let mut not_card = b"order 4111 1111 1111 1112".to_vec();
         let ids3 = inspect_response_body_leaks(&mut not_card, true);
         assert!(!ids3.contains(&RESPONSE_LEAK_CARD_ID));
+    }
+
+    #[test]
+    fn parses_supported_response_encodings_and_rejects_unknown() {
+        assert_eq!(parse_response_encoding(None), Ok(None));
+        assert_eq!(parse_response_encoding(Some("")), Ok(None));
+        assert_eq!(parse_response_encoding(Some("identity")), Ok(None));
+        assert_eq!(
+            parse_response_encoding(Some("gzip")),
+            Ok(Some(ResponseEncoding::Gzip))
+        );
+        assert_eq!(
+            parse_response_encoding(Some("X-GZIP")),
+            Ok(Some(ResponseEncoding::Gzip))
+        );
+        assert_eq!(
+            parse_response_encoding(Some("br")),
+            Ok(Some(ResponseEncoding::Brotli))
+        );
+        assert_eq!(
+            parse_response_encoding(Some("deflate")),
+            Ok(Some(ResponseEncoding::Deflate))
+        );
+        assert!(parse_response_encoding(Some("compress")).is_err());
+        assert!(parse_response_encoding(Some("gzip, br")).is_err());
+    }
+
+    fn gzip_compress(input: &[u8]) -> Vec<u8> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(input).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn brotli_compress(input: &[u8]) -> Vec<u8> {
+        let mut encoder = brotli::CompressorWriter::new(Vec::new(), 4096, 5, 22);
+        encoder.write_all(input).unwrap();
+        encoder.into_inner()
+    }
+
+    fn deflate_compress(input: &[u8]) -> Vec<u8> {
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(input).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn decode_in_chunks(encoding: ResponseEncoding, compressed: &[u8]) -> Vec<u8> {
+        let mut decoder = ResponseBodyDecoder::new(encoding);
+        let mut output = Vec::new();
+        for chunk in compressed.chunks(7) {
+            output.extend_from_slice(&decoder.feed(chunk));
+        }
+        output.extend_from_slice(&decoder.finish());
+        output
+    }
+
+    #[test]
+    fn response_decoders_roundtrip_gzip_brotli_and_deflate() {
+        let original = b"hello card 4111 1111 1111 1111 token secret trace";
+        for (encoding, compressed) in [
+            (ResponseEncoding::Gzip, gzip_compress(original)),
+            (ResponseEncoding::Brotli, brotli_compress(original)),
+            (ResponseEncoding::Deflate, deflate_compress(original)),
+        ] {
+            let decoded = decode_in_chunks(encoding, &compressed);
+            assert_eq!(decoded.as_slice(), original.as_slice());
+            let mut body = decoded;
+            let ids = inspect_response_body_leaks(&mut body, true);
+            assert!(ids.contains(&RESPONSE_LEAK_CARD_ID));
+            let masked = String::from_utf8(body).unwrap();
+            assert!(!masked.contains("4111 1111 1111 1111"));
+            assert_eq!(masked.len(), original.len());
+        }
     }
 
     #[test]

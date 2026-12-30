@@ -27,8 +27,9 @@ all run in the same process, and the admin frontend is embedded into the binary.
   `Off` body inspection (`content_types`, `excluded_paths`), `Block` and
   `Monitor` modes, content-negotiated HTML/JSON block pages, response security
   header hardening (`response_filter`), response body leak masking/monitoring
-  (`response_body_filter`) and sanitized custom 5xx error pages, outbound
-  request header cleanup +
+  (`response_body_filter`, including gzip/br/deflate stream decoding) and
+  sanitized custom upstream `5xx` / proxy error pages (`upstream_response_filter`,
+  `fail_to_proxy`), outbound request header cleanup +
   authoritative forwarding headers and UUIDv4 `X-Request-Id`
   (`upstream_request_filter`), GeoIP `.mmdb` country filtering (`maxminddb`),
   stateless SHA-256 Proof-of-Work JS Challenge (`sha2` + `hmac`) with
@@ -38,8 +39,8 @@ all run in the same process, and the admin frontend is embedded into the binary.
   `X-Request-Id`).
 - **Nginx Proxy Manager-like management:** Proxy Hosts CRUD (domain → upstream
   HTTP/HTTPS, multi-upstream round-robin failover with passive retry, active TCP
-  health checks and per-host timeouts, path-based routing to separate upstream
-  pools, backend TLS with custom SNI/CA/mTLS, SSL certificate enable/source
+  or HTTP health checks and per-host timeouts, path-based routing to separate
+  upstream pools, backend TLS with custom SNI/CA/mTLS, SSL certificate enable/source
   selection, per-host enable/disable, body limit override, WAF toggle, and
   per-domain WAF policy overrides), WAF/rate-limit/CIDR/rules/request-header/
   security-header/honeypot settings, SSL certificate upload, ACME HTTP-01
@@ -96,7 +97,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.8.0`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.9.0`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -111,7 +112,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.8.0` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.9.0` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -161,8 +162,9 @@ On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
 3. Use the screens:
    - **Dashboard** — host/certificate counts and certificates expiring within 30 days.
    - **Proxy Hosts** — add domain → upstream mappings (scheme/host/port,
-     additional failover upstreams, per-host connect/read/write timeouts and
-     TCP health-check interval, path-based routing pools, backend TLS/mTLS/SNI,
+     additional failover upstreams, per-host connect/read/write timeouts,
+     health-check interval with optional HTTP probe path/expected status/Host
+     header, path-based routing pools, backend TLS/mTLS/SNI,
      SSL certificate toggle with source **Let's Encrypt (ACME)** or **Manual SSL
      certificate**, WAF on/off and per-domain WAF policy, host enabled/disabled),
      edit, delete. Each row shows status/certificate/WAF badges and has an
@@ -270,8 +272,12 @@ sync with any config schema change (see `AGENTS.md`).
   the host's default upstream pool.
 - **Upstream pools & failover:** default and path pools select endpoints
   round-robin, prefer healthy endpoints, retry the next untried endpoint on
-  connect failure (`fail_to_connect`), and run background TCP health probes
+  connect failure (`fail_to_connect`), and run background health probes
   (`health_check_interval_secs`, default 10s when multiple upstreams exist).
+  Optional per-host `health_check_http` (`path` for example `/healthz`,
+  optional `expected_status` default 200–399, optional `host` header) sends an
+  HTTP `GET` probe over HTTP or HTTPS (verified roots, custom CA, or mTLS);
+  when it is absent the existing TCP connect probe is used.
 - **Backend TLS / mTLS / SNI:** `upstream_tls` supports `sni` override,
   `ca_pem` custom CA verification, and `client_cert_pem` + `client_key_pem`
   mTLS. Private keys are validated/compiled before save, never returned by the
@@ -286,25 +292,46 @@ sync with any config schema change (see `AGENTS.md`).
 - **Response protection:** `settings.response_inspection` controls outbound
   response hardening. `hide_upstream_errors` replaces raw backend `5xx` bodies
   with a content-negotiated rwaf error page (status preserved, `X-Request-Id`
-  included, upstream `Server`/`X-Powered-By` and body headers stripped).
+  included, `Cache-Control: no-store`, upstream `Server`/`X-Powered-By` and body
+  headers stripped). Proxy transport failures (`fail_to_proxy`: upstream connect
+  errors, timeouts and internal errors) get the same sanitized HTML/JSON page
+  with `X-Request-Id` and configured security headers, logged as
+  `reason: "upstream_error"`.
   `inspect_body_leaks` scans response bodies (text/HTML/JSON/XML/JS content
-  types, uncompressed) up to `max_inspect_bytes` (default 256 KiB, max 5 MiB):
+  types) up to `max_inspect_bytes` (default 256 KiB, max 5 MiB):
   - Detects Luhn-valid card numbers, API keys/JWTs, PEM private keys, stack
     traces and database error messages (`resp-leak-*` rules).
-  - `mode: "mask"` replaces matched bytes with `*` in place (byte length and
-    `Content-Length` unchanged); `mode: "monitor"` logs only.
+  - `mode: "mask"` replaces matched bytes with `*` in place (byte length
+    unchanged); `mode: "monitor"` logs only.
   - Detections set log `reason: "response_leak"`, `action: "monitor"` and add
-    `resp-leak-*` IDs to `matched_rules`. Compressed responses are skipped.
+    `resp-leak-*` IDs to `matched_rules`.
+  - `gzip`/`x-gzip`, `br` and `deflate` responses are stream-decoded while
+    inspecting; `Content-Encoding` and stale `Content-Length` are removed and
+    the client receives decoded bytes (masked or intact per mode). Unknown or
+    stacked encodings are skipped and left untouched.
   - Because Pingora streams response headers before body chunks, body-leak
     handling is mask/monitor (a post-header status rewrite to 500 is not
-    possible); 5xx hiding happens in `upstream_response_filter` before headers
-    are sent.
+    possible); 5xx hiding and proxy error pages happen before headers are sent.
 - **Request header hygiene:** `settings.request_headers` controls outbound
   sanitization: default strip list plus custom `strip_headers`; untrusted peers
   cannot spoof `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`,
   `X-Forwarded-Host`, `Forwarded`, `True-Client-IP`, or `CF-Connecting-IP`.
   `X-Request-Id` is a per-request UUIDv4 also written to logs, responses, and
   block pages for end-to-end correlation.
+
+## Live state reload
+
+- The persisted state file (`storage.path`, JSON or redb) is polled every 2
+  seconds for external changes. A changed file is loaded, validated and the
+  derived routes, certificates, WAF engine, traffic guard, GeoIP and challenge
+  settings are swapped in atomically through `Runtime::reload_from_store()`
+  without restarting. Admin API writes that match the live state do not trigger
+  a rebuild.
+- On Unix, sending `SIGHUP` (`kill -HUP <pid>`) to the rwaf process triggers an
+  immediate reload of the persisted state file.
+- Invalid or unreadable state files are logged and the current live
+  configuration is preserved. `config.json` is bootstrap-only and is not
+  reloaded at runtime (listener changes still require a restart).
 
 ## Version and self-update
 
@@ -365,7 +392,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.8.0    # pin a release
+sh ./install.sh --version v0.9.0    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -392,7 +419,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.8.0
+.\install.ps1 -Version v0.9.0
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -431,7 +458,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.8.0 && git push origin v0.8.0`.
+- Create a release: `git tag v0.9.0 && git push origin v0.9.0`.
 
 ## Troubleshooting
 

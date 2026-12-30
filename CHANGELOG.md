@@ -4,6 +4,47 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.9.0] - 2026-12-30
+
+### Added
+
+- **Custom proxy error pages (`fail_to_proxy`):** upstream connect failures,
+  timeouts and internal proxy errors now return rwaf's own content-negotiated
+  HTML/JSON error page (`build_upstream_error_response`) with status preserved,
+  `X-Request-Id`, `Cache-Control: no-store`, configured security headers, and
+  HEAD handling instead of Pingora's generic error page. Logged as
+  `reason: "upstream_error"`.
+- **Compressed response body inspection:** `response_body_filter` now
+  stream-decodes `gzip`/`x-gzip`, `br` and `deflate` encoded response bodies
+  (`flate2`, `brotli`) before leak inspection, masks matched leaks in decoded
+  bytes, removes `Content-Encoding` and stale `Content-Length`, and delivers
+  decoded bytes to the client. Unknown or stacked encodings are skipped without
+  modifying the response.
+- **HTTP health checks:** per-host optional `health_check_http` config
+  (`path` default `/healthz`, optional `expected_status` default `200-399`,
+  optional `host` header). Health probes send HTTP `GET` over HTTP or HTTPS
+  (`rustls` with verified webpki roots, custom CA, and mTLS client cert/key via
+  `tokio-rustls`); hosts without the config keep the TCP connect probe.
+  UI host form and EN/TR/DE translations updated.
+- **File-based live reload:** background watcher polls `storage.path` every 2
+  seconds and reloads persisted state through `Runtime::reload_from_store()`
+  (validate, rebuild, swap via `ArcSwap`, no restart, no re-persist), skipping
+  no-op reloads for admin-originated writes. Unix `SIGHUP` triggers an immediate
+  reload. Invalid files are rejected with a warning and live state is kept.
+- Unit tests for response decoders (gzip/brotli/deflate), HTTP health status
+  parsing, `HttpHealthCheckConfig` validation/defaults, admin host roundtrip,
+  `Runtime::reload_from_store()` including invalid-file handling, plus live E2E
+  coverage for proxy error pages, gzip/br/deflate leak masking, HTTP/HTTPS
+  health checks, state-file reload, SIGHUP and invalid-file resilience.
+
+### Changed
+
+- Added direct dependencies `brotli 3.5.0`, `tokio-rustls` (ring/tls12/logging)
+  and `webpki-roots`.
+- `roadmap.md` added with completed, current and deferred items.
+- Version bumped to `0.9.0` across `Cargo.toml`, `Cargo.lock`, `README.md`, and
+  `install.sh`.
+
 ## [0.8.0] - 2026-12-30
 
 ### Added

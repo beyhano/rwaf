@@ -1,0 +1,79 @@
+# rwaf Roadmap
+
+Status as of v0.9.0 (2026-12-30).
+
+## Completed
+
+- **v0.7.0:** path-based routing, honeypot routing, backend TLS/mTLS/SNI,
+  request header cleanup, trusted proxies, UUIDv4 request IDs, multi-upstream
+  failover with timeouts, structured request logs (`reason`, `action`,
+  `matched_rules`, `request_id`).
+- **v0.8.0:** response protection — sanitized upstream `5xx` error pages and
+  response body leak detection/masking (`response_body_filter`) for Luhn card
+  numbers, API keys/JWTs, PEM private keys, stack traces and database errors;
+  Settings UI (EN/TR/DE) for response protection.
+
+## Completed in v0.9.0 (item 5 completion + item 6)
+
+### Item 5: response protection completion
+
+- [x] **`fail_to_proxy` custom error pages:** when the upstream cannot be
+  reached, times out, or the proxy itself fails, return rwaf's own sanitized
+  content-negotiated HTML/JSON error page (status preserved, `X-Request-Id`,
+  security headers, `Cache-Control: no-store`) instead of Pingora's generic
+  `respond_error` page.
+- [x] **Compressed response inspection:** decode `gzip`/`x-gzip`, `br`, and
+  `deflate` response bodies while streaming, inspect the decoded bytes for
+  leaks, mask or monitor, and deliver decoded plain bytes with `Content-Encoding`
+  and stale `Content-Length` removed. Unknown encodings are skipped without
+  modifying the response encoding.
+
+### Item 6: proxy operations completion
+
+- [x] **HTTP health checks:** per-host optional HTTP health probe
+  (`health_check_http`: `path`, optional `expected_status`, optional `host`
+  header) using `GET` over HTTP (and HTTPS with rustls verified roots/custom CA
+  + mTLS client cert). When unset, keep the existing TCP connect probe.
+- [x] **File-based live reload:** watch the persisted state file (JSON or redb)
+  and reload through `Runtime::reload_from_store()` (validate, rebuild, swap via
+  `ArcSwap` without restarting). Support `SIGHUP` on Unix for an immediate
+  reload. Invalid files are rejected and logged; the running configuration stays
+  unchanged. Admin-originated writes are recognized and do not trigger a
+  needless rebuild.
+
+### Release tasks
+
+- [x] Unit + live E2E tests for custom proxy error pages, gzip/br leak
+  inspection, HTTP health checks and state-file/SIGHUP reload.
+- [x] Update `README.md`, `AGENTS.md`, `CHANGELOG.md`, `roadmap.md`, bump
+  version to `0.9.0`, run fmt/clippy/tests/JS checks, commit and release
+  `v0.9.0`.
+
+## Deferred / known limitations
+
+- **Empty-body 5xx responses:** Pingora finalizes bodyless upstream responses
+  before `response_body_filter`; they stay as sanitized empty `5xx` responses.
+- **Body leak enforcement:** Pingora streams response headers before body
+  chunks, so a body leak cannot be turned into `500`; only `mask` and `monitor`
+  modes exist. User-defined leak patterns are not configurable.
+- **Compressed responses:** leak inspection decodes the body; re-compression is
+  not performed, so clients receive identity-encoded bodies for inspected
+  responses. Bodies beyond `max_inspect_bytes` are inspected up to the limit
+  and passed through unchanged afterwards.
+- **Connection draining:** replaced route pools swap atomically, but draining
+  in-flight upstream connections on config reload is not implemented.
+- **Default CSP:** `Content-Security-Policy` is opt-in because inline admin UI /
+  upstream scripts may break under a default policy.
+- **Wildcard domains / DNS-01 ACME automation:** wildcard hosts and DNS-01
+  certificate issuance are not supported.
+- **TCP/UDP stream proxying:** proxy scope is HTTP/HTTPS only.
+- **Host types:** redirect-only and 404-only host types, access lists, and
+  per-user roles/audit log are not implemented.
+- **Dashboard statistics:** advanced dashboards beyond current counters and
+  periodic rate-limiter eviction are pending.
+- **Windows managed restart:** the Windows Scheduled Task does not automatically
+  restart after admin UI self-update (`install.ps1` also needs a real Windows
+  runtime test).
+- **Live Let's Encrypt issuance:** real public-domain ACME issuance needs an
+  end-to-end test with a public DNS name; ACME pending state recovery across
+  restarts is not implemented.

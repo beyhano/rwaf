@@ -7,8 +7,9 @@ use crate::js_challenge::{
 use crate::logs::{LogAction, LogEntry, LogStore};
 use crate::ratelimit::{DynamicGuard, TrafficVerdict};
 use crate::response::{
-    apply_security_headers, build_block_response, build_upstream_error_response,
-    inspect_response_body_leaks, negotiate_format, sanitize_upstream_request_headers,
+    ResponseBodyDecoder, apply_security_headers, build_block_response,
+    build_upstream_error_response, inspect_response_body_leaks, negotiate_format,
+    parse_response_encoding, sanitize_upstream_request_headers,
 };
 use crate::routes::{HostRoute, RouteTable};
 use crate::state::{ResponseInspectMode, UpstreamScheme};
@@ -166,7 +167,9 @@ pub struct RequestCtx {
     pub response_hide_5xx: bool,
     pub response_override_body: Option<Bytes>,
     pub response_inspect_active: bool,
+    pub response_inspect_finished: bool,
     pub response_inspect_buffer: Vec<u8>,
+    pub response_decode: Option<ResponseBodyDecoder>,
 }
 
 /// Builds the outbound `X-Forwarded-For` value. When the direct peer is
@@ -305,6 +308,11 @@ impl RwafProxy {
             "sensitive data detected in upstream response body"
         );
     }
+
+    fn finalize_response_leaks(&self, ctx: &mut RequestCtx, mask: bool) {
+        let ids = inspect_response_body_leaks(&mut ctx.response_inspect_buffer, mask);
+        self.record_response_leaks(ctx, &ids);
+    }
 }
 
 fn unix_now_secs() -> i64 {
@@ -399,6 +407,46 @@ async fn write_block_response(
     if status == 429 {
         header.insert_header("Retry-After", "1")?;
     }
+    session.set_keepalive(None);
+    if is_head {
+        session.write_response_header(Box::new(header), true).await
+    } else {
+        session
+            .write_response_header(Box::new(header), false)
+            .await?;
+        session
+            .write_response_body(Some(Bytes::from(body)), true)
+            .await
+    }
+}
+
+async fn write_proxy_error_response(
+    session: &mut Session,
+    status: u16,
+    request_id: &str,
+    is_https: bool,
+    security_headers: &crate::state::SecurityHeadersSettings,
+) -> Result<()> {
+    let accept = session
+        .req_header()
+        .headers
+        .get("accept")
+        .and_then(|value| value.to_str().ok());
+    let is_head = session
+        .req_header()
+        .method
+        .as_str()
+        .eq_ignore_ascii_case("HEAD");
+    let (body, content_type) =
+        build_upstream_error_response(status, request_id, negotiate_format(accept));
+    let mut header = ResponseHeader::build(status, None)?;
+    header.insert_header("X-Request-Id", request_id)?;
+    header.insert_header("Content-Type", content_type)?;
+    if !is_head {
+        header.insert_header("Content-Length", body.len().to_string())?;
+    }
+    header.insert_header("Cache-Control", "no-store")?;
+    apply_security_headers(&mut header, security_headers, is_https)?;
     session.set_keepalive(None);
     if is_head {
         session.write_response_header(Box::new(header), true).await
@@ -584,7 +632,9 @@ impl ProxyHttp for RwafProxy {
             response_hide_5xx: false,
             response_override_body: None,
             response_inspect_active: false,
+            response_inspect_finished: false,
             response_inspect_buffer: Vec::new(),
+            response_decode: None,
         }
     }
 
@@ -1233,10 +1283,28 @@ impl ProxyHttp for RwafProxy {
                 ErrorSource::Internal | ErrorSource::Unset => 500,
             },
         };
-        if code > 0
-            && let Err(err) = session.respond_error(code).await
-        {
-            tracing::debug!(error = %err, "failed to send error response to downstream");
+        if code > 0 && session.response_written().is_none() {
+            let cfg = self.engine.response_inspection();
+            let result = if cfg.enabled && cfg.hide_upstream_errors {
+                let security_headers = self.engine.security_headers();
+                write_proxy_error_response(
+                    session,
+                    code,
+                    &ctx.request_id,
+                    ctx.is_https,
+                    &security_headers,
+                )
+                .await
+            } else {
+                session.respond_error(code).await
+            };
+            if let Err(err) = result {
+                tracing::debug!(
+                    error = %err,
+                    request_id = %ctx.request_id,
+                    "failed to send error response to downstream"
+                );
+            }
         }
         FailToProxy {
             error_code: code,
@@ -1386,7 +1454,9 @@ impl ProxyHttp for RwafProxy {
             ctx.response_hide_5xx = true;
             ctx.response_override_body = Some(Bytes::from(body));
             ctx.response_inspect_active = false;
+            ctx.response_inspect_finished = false;
             ctx.response_inspect_buffer.clear();
+            ctx.response_decode = None;
             if ctx.log_reason == "allow" || ctx.log_reason == "waf_monitor" {
                 ctx.log_reason = "upstream_5xx";
             }
@@ -1420,15 +1490,6 @@ impl ProxyHttp for RwafProxy {
                 .unwrap_or("")
                 .trim()
                 .to_ascii_lowercase();
-            let encoding_ok = upstream_response
-                .headers
-                .get("content-encoding")
-                .and_then(|value| value.to_str().ok())
-                .map(|value| {
-                    let v = value.trim();
-                    v.is_empty() || v.eq_ignore_ascii_case("identity")
-                })
-                .unwrap_or(true);
             let content_match = cfg.content_types.iter().any(|pattern| {
                 let p = pattern.trim().to_ascii_lowercase();
                 if p.ends_with('/') {
@@ -1437,9 +1498,31 @@ impl ProxyHttp for RwafProxy {
                     media_type == p
                 }
             });
-            if encoding_ok && content_match {
-                ctx.response_inspect_active = true;
-                ctx.response_inspect_buffer.clear();
+            if content_match {
+                let encoding_header = upstream_response
+                    .headers
+                    .get("content-encoding")
+                    .and_then(|value| value.to_str().ok());
+                match parse_response_encoding(encoding_header) {
+                    Ok(None) => {
+                        ctx.response_inspect_active = true;
+                        ctx.response_inspect_finished = false;
+                        ctx.response_inspect_buffer.clear();
+                        ctx.response_decode = None;
+                    }
+                    Ok(Some(encoding)) => {
+                        ctx.response_decode = Some(ResponseBodyDecoder::new(encoding));
+                        ctx.response_inspect_active = true;
+                        ctx.response_inspect_finished = false;
+                        ctx.response_inspect_buffer.clear();
+                        upstream_response.remove_header("content-encoding");
+                        upstream_response.remove_header("content-length");
+                    }
+                    Err(_) => {
+                        // Unsupported or stacked content encoding: skip
+                        // inspection and leave the response untouched.
+                    }
+                }
             }
         }
         Ok(())
@@ -1459,46 +1542,71 @@ impl ProxyHttp for RwafProxy {
             *body = ctx.response_override_body.take();
             return Ok(None);
         }
-        if !ctx.response_inspect_active {
+        if !ctx.response_inspect_active && ctx.response_decode.is_none() {
             return Ok(None);
         }
         let cfg = self.engine.response_inspection();
         let max = usize::try_from(cfg.max_inspect_bytes).unwrap_or(usize::MAX);
         let mask = cfg.mode == ResponseInspectMode::Mask;
-        let mut flush = false;
-        let mut overflow: Option<Bytes> = None;
-        if let Some(chunk) = body.take() {
-            let remaining = max.saturating_sub(ctx.response_inspect_buffer.len());
-            if chunk.len() <= remaining {
-                ctx.response_inspect_buffer.extend_from_slice(&chunk);
-                flush = end_of_stream;
-            } else {
-                if remaining > 0 {
-                    ctx.response_inspect_buffer
-                        .extend_from_slice(&chunk[..remaining]);
-                }
-                overflow = Some(chunk.slice(remaining..));
-                flush = true;
+
+        let incoming = body.take();
+        let mut decoded = Vec::new();
+        if let Some(decoder) = ctx.response_decode.as_mut() {
+            if let Some(chunk) = incoming.as_ref() {
+                decoded.extend_from_slice(&decoder.feed(chunk));
+            } else if !end_of_stream {
+                decoded.extend_from_slice(&decoder.feed(&[]));
             }
-        } else if end_of_stream {
-            flush = true;
+            if end_of_stream {
+                decoded.extend_from_slice(&decoder.finish());
+            }
+        } else if let Some(chunk) = incoming {
+            decoded.extend_from_slice(&chunk);
         }
-        if flush {
-            let ids = inspect_response_body_leaks(&mut ctx.response_inspect_buffer, mask);
-            self.record_response_leaks(ctx, &ids);
-            let mut output = std::mem::take(&mut ctx.response_inspect_buffer);
-            if let Some(tail) = overflow {
-                output.extend_from_slice(&tail);
+
+        let mut output = Vec::new();
+        if ctx.response_inspect_active && !ctx.response_inspect_finished {
+            let remaining = max.saturating_sub(ctx.response_inspect_buffer.len());
+            if decoded.len() <= remaining {
+                ctx.response_inspect_buffer.extend_from_slice(&decoded);
+                if end_of_stream {
+                    self.finalize_response_leaks(ctx, mask);
+                    output = std::mem::take(&mut ctx.response_inspect_buffer);
+                    ctx.response_inspect_finished = true;
+                    ctx.response_inspect_active = false;
+                }
+            } else {
+                ctx.response_inspect_buffer
+                    .extend_from_slice(&decoded[..remaining]);
+                let remainder = decoded.split_off(remaining);
+                self.finalize_response_leaks(ctx, mask);
+                output.extend_from_slice(&ctx.response_inspect_buffer);
+                ctx.response_inspect_buffer.clear();
+                output.extend_from_slice(&remainder);
+                ctx.response_inspect_finished = true;
+                if ctx.response_decode.is_none() {
+                    ctx.response_inspect_active = false;
+                }
+            }
+        } else if ctx.response_inspect_finished {
+            output.extend_from_slice(&decoded);
+        }
+
+        if end_of_stream {
+            if ctx.response_inspect_active && !ctx.response_inspect_finished {
+                self.finalize_response_leaks(ctx, mask);
+                output.extend_from_slice(&std::mem::take(&mut ctx.response_inspect_buffer));
             }
             ctx.response_inspect_active = false;
-            *body = if output.is_empty() {
-                None
-            } else {
-                Some(Bytes::from(output))
-            };
-        } else {
-            *body = None;
+            ctx.response_inspect_finished = false;
+            ctx.response_decode = None;
         }
+
+        *body = if output.is_empty() {
+            None
+        } else {
+            Some(Bytes::from(output))
+        };
         Ok(None)
     }
 
@@ -1773,6 +1881,7 @@ mod tests {
                     read_timeout_ms: None,
                     write_timeout_ms: None,
                     health_check_interval_secs: None,
+                    health_check_http: None,
                     certificate_id: None,
                     waf_enabled: true,
                     challenge_enabled: false,
@@ -1793,6 +1902,7 @@ mod tests {
                     read_timeout_ms: None,
                     write_timeout_ms: None,
                     health_check_interval_secs: None,
+                    health_check_http: None,
                     certificate_id: None,
                     waf_enabled: true,
                     challenge_enabled: false,

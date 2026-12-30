@@ -4,9 +4,9 @@ use crate::certs::{
 use crate::logs::{LogAction, LogQuery};
 use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
-    AdminAccount, CertSource, CertStatus, CertificateRecord, HostWafPolicy, PathRoute, ProxyHost,
-    UpstreamScheme, UpstreamTarget, UpstreamTlsConfig, WafSettings, normalize_domain,
-    normalize_path_prefix,
+    AdminAccount, CertSource, CertStatus, CertificateRecord, HostWafPolicy, HttpHealthCheckConfig,
+    PathRoute, ProxyHost, UpstreamScheme, UpstreamTarget, UpstreamTlsConfig, WafSettings,
+    normalize_domain, normalize_path_prefix,
 };
 use crate::update::{UpdateError, UpdateResult, UpdateStatus};
 use argon2::{
@@ -465,6 +465,8 @@ struct HostInput {
     #[serde(default)]
     health_check_interval_secs: Option<u64>,
     #[serde(default)]
+    health_check_http: Option<HttpHealthCheckConfig>,
+    #[serde(default)]
     certificate_id: Option<String>,
     #[serde(default = "default_waf_enabled")]
     waf_enabled: bool,
@@ -520,6 +522,18 @@ impl HostInput {
             read_timeout_ms: self.read_timeout_ms,
             write_timeout_ms: self.write_timeout_ms,
             health_check_interval_secs: self.health_check_interval_secs,
+            health_check_http: self.health_check_http.map(|mut hc| {
+                hc.path = hc.path.trim().to_string();
+                hc.host = hc.host.and_then(|host| {
+                    let trimmed = host.trim().to_string();
+                    if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed)
+                    }
+                });
+                hc
+            }),
             certificate_id: self.certificate_id,
             waf_enabled: self.waf_enabled,
             challenge_enabled: self.challenge_enabled,
@@ -599,6 +613,7 @@ struct ProxyHostView {
     read_timeout_ms: Option<u64>,
     write_timeout_ms: Option<u64>,
     health_check_interval_secs: Option<u64>,
+    health_check_http: Option<HttpHealthCheckConfig>,
     certificate_id: Option<String>,
     waf_enabled: bool,
     challenge_enabled: bool,
@@ -622,6 +637,7 @@ impl From<&ProxyHost> for ProxyHostView {
             read_timeout_ms: host.read_timeout_ms,
             write_timeout_ms: host.write_timeout_ms,
             health_check_interval_secs: host.health_check_interval_secs,
+            health_check_http: host.health_check_http.clone(),
             certificate_id: host.certificate_id.clone(),
             waf_enabled: host.waf_enabled,
             challenge_enabled: host.challenge_enabled,
@@ -2207,6 +2223,11 @@ mod tests {
             "read_timeout_ms": 15000,
             "write_timeout_ms": 12000,
             "health_check_interval_secs": 15,
+            "health_check_http": {
+                "path": "/healthz",
+                "expected_status": 204,
+                "host": "health.internal",
+            },
             "certificate_id": null,
             "waf_enabled": false,
             "challenge_enabled": true,
@@ -2267,6 +2288,9 @@ mod tests {
         assert_eq!(body["read_timeout_ms"], 15000);
         assert_eq!(body["write_timeout_ms"], 12000);
         assert_eq!(body["health_check_interval_secs"], 15);
+        assert_eq!(body["health_check_http"]["path"], "/healthz");
+        assert_eq!(body["health_check_http"]["expected_status"], 204);
+        assert_eq!(body["health_check_http"]["host"], "health.internal");
         assert_eq!(body["waf_enabled"], Value::Bool(false));
         assert_eq!(body["challenge_enabled"], Value::Bool(true));
         assert_eq!(body["waf_policy"]["mode"], "monitor");

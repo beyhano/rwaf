@@ -166,6 +166,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let _acme_handle = background_runtime.spawn(rwaf::acme::renewal_loop(Arc::clone(&runtime)));
     let _hc_handle =
         background_runtime.spawn(rwaf::routes::health_check_loop(Arc::clone(&runtime.routes)));
+    let _state_watch_handle = background_runtime.spawn(rwaf::runtime::state_file_watch_loop(
+        Arc::clone(&runtime),
+        config.storage.path.clone(),
+    ));
+    #[cfg(unix)]
+    let _sighup_handle =
+        background_runtime.spawn(rwaf::runtime::sighup_reload_loop(Arc::clone(&runtime)));
     let _log_handle = background_runtime.spawn(rwaf::logs::writer_loop(log_writer));
 
     let mut server = Server::new(Some(Opt::parse_args())).map_err(|err| {

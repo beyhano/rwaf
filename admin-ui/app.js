@@ -495,7 +495,17 @@
       "Inspected response content types (one per line)": "İncelenecek yanıt içerik türleri (satır başına bir tane)",
       "Response body inspection is skipped for compressed responses.": "Sıkıştırılmış yanıtlarda gövde incelemesi atlanır.",
       "Response inspection limit must be between 1024 and 5242880 bytes.": "Yanıt inceleme sınırı 1024 ile 5242880 bayt arasında olmalıdır.",
-      "Invalid content type in response inspection list.": "Yanıt inceleme listesinde geçersiz içerik türü."
+      "Invalid content type in response inspection list.": "Yanıt inceleme listesinde geçersiz içerik türü.",
+      "Optional health probe interval (defaults to 10s when multiple upstreams are set).": "İsteğe bağlı sağlık kontrolü aralığı (birden fazla üst kaynak varsa varsayılan 10 sn).",
+      "HTTP health check path": "HTTP sağlık kontrolü yolu",
+      "Optional HTTP GET probe path (for example /healthz). Leave empty to keep TCP-only probing.": "İsteğe bağlı HTTP GET kontrol yolu (örneğin /healthz). Yalnızca TCP kontrolü için boş bırakın.",
+      "HTTP health check status": "HTTP sağlık kontrolü durumu",
+      "Optional expected status code (default 200–399).": "İsteğe bağlı beklenen durum kodu (varsayılan 200–399).",
+      "HTTP health check Host": "HTTP sağlık kontrolü Host",
+      "Optional Host header override for the health probe.": "Sağlık kontrolü için isteğe bağlı Host başlığı geçersiz kılma.",
+      "HTTP health check path must start with '/' and contain no spaces.": "HTTP sağlık kontrolü yolu '/' ile başlamalı ve boşluk içermemelidir.",
+      "HTTP health check status must be between 100 and 599 or left empty.": "HTTP sağlık kontrolü durumu 100 ile 599 arasında olmalı veya boş bırakılmalıdır.",
+      "HTTP health check Host header must not contain whitespace.": "HTTP sağlık kontrolü Host başlığı boşluk içermemelidir."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -975,7 +985,17 @@
       "Inspected response content types (one per line)": "Zu prüfende Antwort-Inhaltstypen (einer pro Zeile)",
       "Response body inspection is skipped for compressed responses.": "Die Antwortkörperprüfung wird bei komprimierten Antworten übersprungen.",
       "Response inspection limit must be between 1024 and 5242880 bytes.": "Das Antwortprüfungslimit muss zwischen 1024 und 5242880 Bytes liegen.",
-      "Invalid content type in response inspection list.": "Ungültiger Inhaltstyp in der Antwortprüfungsliste."
+      "Invalid content type in response inspection list.": "Ungültiger Inhaltstyp in der Antwortprüfungsliste.",
+      "Optional health probe interval (defaults to 10s when multiple upstreams are set).": "Optionales Health-Check-Intervall (Standard 10s bei mehreren Upstreams).",
+      "HTTP health check path": "HTTP-Health-Check-Pfad",
+      "Optional HTTP GET probe path (for example /healthz). Leave empty to keep TCP-only probing.": "Optionaler HTTP-GET-Prüfpfad (z. B. /healthz). Leer lassen für reine TCP-Prüfung.",
+      "HTTP health check status": "HTTP-Health-Check-Status",
+      "Optional expected status code (default 200–399).": "Optionaler erwarteter Statuscode (Standard 200–399).",
+      "HTTP health check Host": "HTTP-Health-Check-Host",
+      "Optional Host header override for the health probe.": "Optionale Host-Header-Überschreibung für die Gesundheitsprüfung.",
+      "HTTP health check path must start with '/' and contain no spaces.": "Der HTTP-Health-Check-Pfad muss mit '/' beginnen und darf keine Leerzeichen enthalten.",
+      "HTTP health check status must be between 100 and 599 or left empty.": "Der HTTP-Health-Check-Status muss zwischen 100 und 599 liegen oder leer bleiben.",
+      "HTTP health check Host header must not contain whitespace.": "Der HTTP-Health-Check-Host-Header darf keine Leerzeichen enthalten."
     }
   };
 
@@ -2685,6 +2705,36 @@
     if (isEdit && host.health_check_interval_secs != null) {
       healthCheckInput.value = String(host.health_check_interval_secs);
     }
+    const existingHealthHttp = isEdit && host.health_check_http ? host.health_check_http : null;
+    const healthCheckPathInput = el("input", {
+      id: "host-hc-path",
+      type: "text",
+      placeholder: "/healthz",
+      spellcheck: false,
+    });
+    if (existingHealthHttp && existingHealthHttp.path) {
+      healthCheckPathInput.value = existingHealthHttp.path;
+    }
+    const healthCheckStatusInput = el("input", {
+      id: "host-hc-status",
+      type: "number",
+      min: "100",
+      max: "599",
+      step: "1",
+      placeholder: "200-399",
+    });
+    if (existingHealthHttp && existingHealthHttp.expected_status != null) {
+      healthCheckStatusInput.value = String(existingHealthHttp.expected_status);
+    }
+    const healthCheckHostInput = el("input", {
+      id: "host-hc-host",
+      type: "text",
+      placeholder: "Host header (optional)",
+      spellcheck: false,
+    });
+    if (existingHealthHttp && existingHealthHttp.host) {
+      healthCheckHostInput.value = existingHealthHttp.host;
+    }
 
     const existingPolicy = isEdit && host.waf_policy ? host.waf_policy : null;
     const hostWafCustomCheckbox = el("input", { id: "host-waf-custom", type: "checkbox" });
@@ -3147,7 +3197,26 @@
       field(
         "Health check interval (s)",
         healthCheckInput,
-        "Optional TCP probe interval (defaults to 10s when multiple upstreams are set)."
+        "Optional health probe interval (defaults to 10s when multiple upstreams are set)."
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field(
+          "HTTP health check path",
+          healthCheckPathInput,
+          "Optional HTTP GET probe path (for example /healthz). Leave empty to keep TCP-only probing."
+        ),
+        field(
+          "HTTP health check status",
+          healthCheckStatusInput,
+          "Optional expected status code (default 200–399)."
+        ),
+        field(
+          "HTTP health check Host",
+          healthCheckHostInput,
+          "Optional Host header override for the health probe."
+        )
       ),
       checkboxField(
         "Enable SSL certificate",
@@ -3343,6 +3412,40 @@
       const healthCheckIntervalSecs = parseOptPositiveInt(healthCheckInput);
       if (healthCheckIntervalSecs === undefined) return;
 
+      let healthCheckHttp = null;
+      const healthCheckPath = healthCheckPathInput.value.trim();
+      if (healthCheckPath) {
+        if (!healthCheckPath.startsWith("/") || /\s/.test(healthCheckPath)) {
+          setFieldError(errorNode, "HTTP health check path must start with '/' and contain no spaces.");
+          healthCheckPathInput.focus();
+          return;
+        }
+        let healthCheckStatus = null;
+        if (healthCheckStatusInput.value.trim() !== "") {
+          healthCheckStatus = Number(healthCheckStatusInput.value.trim());
+          if (
+            !Number.isInteger(healthCheckStatus) ||
+            healthCheckStatus < 100 ||
+            healthCheckStatus > 599
+          ) {
+            setFieldError(errorNode, "HTTP health check status must be between 100 and 599 or left empty.");
+            healthCheckStatusInput.focus();
+            return;
+          }
+        }
+        const healthCheckHost = healthCheckHostInput.value.trim();
+        if (healthCheckHost && /\s/.test(healthCheckHost)) {
+          setFieldError(errorNode, "HTTP health check Host header must not contain whitespace.");
+          healthCheckHostInput.focus();
+          return;
+        }
+        healthCheckHttp = {
+          path: healthCheckPath,
+          expected_status: healthCheckStatus,
+          host: healthCheckHost || null,
+        };
+      }
+
       let wafPolicy = null;
       if (wafCheckbox.checked && hostWafCustomCheckbox.checked) {
         let hwThreshold = null;
@@ -3517,6 +3620,7 @@
         read_timeout_ms: readTimeoutMs,
         write_timeout_ms: writeTimeoutMs,
         health_check_interval_secs: healthCheckIntervalSecs,
+        health_check_http: healthCheckHttp,
         certificate_id: certificateId || null,
         waf_enabled: wafCheckbox.checked,
         challenge_enabled: challengeCheckbox.checked,
@@ -3745,6 +3849,7 @@
                   read_timeout_ms: host.read_timeout_ms ?? null,
                   write_timeout_ms: host.write_timeout_ms ?? null,
                   health_check_interval_secs: host.health_check_interval_secs ?? null,
+                  health_check_http: host.health_check_http ?? null,
                   certificate_id: host.certificate_id || null,
                   waf_enabled: Boolean(host.waf_enabled),
                   challenge_enabled: Boolean(host.challenge_enabled),

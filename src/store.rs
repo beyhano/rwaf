@@ -296,6 +296,7 @@ mod tests {
                 read_timeout_ms: None,
                 write_timeout_ms: None,
                 health_check_interval_secs: None,
+                health_check_http: None,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: false,
                 challenge_enabled: false,
