@@ -1632,6 +1632,7 @@ input[type="checkbox"] {
 }
 
 .analytics-card {
+  min-width: 0;
   padding: var(--space-3);
   border: 1px solid var(--line);
   border-radius: 2px;
@@ -1706,11 +1707,14 @@ input[type="checkbox"] {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: 0.75rem;
 }
 
 .analytics-name {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1718,6 +1722,7 @@ input[type="checkbox"] {
 }
 
 .analytics-count {
+  flex: 0 0 auto;
   color: var(--accent);
   white-space: nowrap;
 }

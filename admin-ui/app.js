@@ -4699,7 +4699,11 @@
             el(
               "li",
               null,
-              el("span", { class: "analytics-name", text: String(item.name || "—") }),
+              el("span", {
+                class: "analytics-name",
+                text: String(item.name || "—"),
+                title: String(item.name || "—"),
+              }),
               el("span", { class: "analytics-count", text: String(item.count || 0) })
             )
           );

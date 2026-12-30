@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.12.1] - 2026-12-31
+
+### Fixed
+
+- **Log analytics overflow layout:** long paths/rules/IPs in the dashboard
+  analytics cards no longer spill over neighboring columns. Analytics cards
+  and list rows now shrink within their grid tracks, names truncate with an
+  ellipsis and expose the full value via tooltip, and counts stay aligned.
+- Version bumped to `0.12.1` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.12.0] - 2026-12-31
 
 ### Added
