@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.2.7] - 2026-12-30
+
+### Added
+
+- **Proxy host enable/disable:** `ProxyHost` now has an `enabled` flag
+  (`serde(default = true)` for compatibility). Disabled hosts are skipped by
+  `RouteTable`, so their domains fall back to the embedded default route. The
+  admin API accepts `enabled` on create/update; the Proxy Hosts table shows an
+  enabled/disabled **Status** badge with an **Enable/Disable** row action, and
+  the host modal has a **Proxy host enabled** checkbox.
+- **Admin UI localization:** Turkish (Türkçe), English and German (Deutsch)
+  translations for the admin SPA, with a language selector on the login screen
+  and masthead. Initial language follows `navigator.language`; the choice is
+  persisted in `localStorage` (`rwaf.lang`). Static HTML labels, JS-rendered
+  views, modals, validation messages and toasts are translated.
+- Dashboard/detail labels, confirmation texts and status badges localized.
+- Added a route-table unit test proving disabled hosts are not routed and doc
+  updates for both features.
+
 ## [0.2.6] - 2026-12-30
 
 ### Added

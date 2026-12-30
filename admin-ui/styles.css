@@ -1480,3 +1480,24 @@ input[type="checkbox"] {
     scroll-behavior: auto !important;
   }
 }
+
+.lang-select {
+  background: transparent;
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.lang-select:hover,
+.lang-select:focus {
+  opacity: 1;
+}
+
+.auth-lang {
+  margin-top: 12px;
+  text-align: right;
+}

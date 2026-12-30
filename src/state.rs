@@ -37,6 +37,8 @@ pub struct ProxyHost {
     pub certificate_id: Option<String>,
     #[serde(default = "default_true")]
     pub waf_enabled: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 fn default_true() -> bool {
@@ -383,6 +385,7 @@ mod tests {
                 upstream_port: 8443,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: true,
+                enabled: true,
             }],
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),
@@ -480,6 +483,7 @@ mod tests {
             upstream_port: 8080,
             certificate_id: None,
             waf_enabled: true,
+            enabled: true,
         });
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
     }

@@ -286,6 +286,7 @@ mod tests {
                 upstream_port: 8080,
                 certificate_id: None,
                 waf_enabled: true,
+                enabled: true,
             }],
             certificates: Vec::new(),
             settings: WafSettings {
@@ -420,6 +421,7 @@ mod tests {
             upstream_port: 8081,
             certificate_id: None,
             waf_enabled: true,
+            enabled: true,
         });
         assert!(matches!(
             runtime.apply(duplicate_domains),
@@ -478,6 +480,7 @@ mod tests {
                 upstream_port: 8080,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: true,
+                enabled: true,
             }],
             certificates: vec![active_cert("cert-1", &["example.test"])],
             settings: baseline_state().settings,
@@ -566,6 +569,7 @@ mod tests {
                     upstream_port: 8080,
                     certificate_id: None,
                     waf_enabled: true,
+                    enabled: true,
                 };
                 barrier.wait();
                 runtime

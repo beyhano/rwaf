@@ -26,6 +26,9 @@ impl RouteTable {
     pub fn from_state(state: &AppState) -> Self {
         let mut by_domain = HashMap::new();
         for host in &state.hosts {
+            if !host.enabled {
+                continue;
+            }
             let route = Arc::new(HostRoute {
                 host_id: host.id.clone(),
                 domains: host
@@ -107,6 +110,7 @@ mod tests {
             upstream_port,
             certificate_id: Some("cert-1".to_string()),
             waf_enabled,
+            enabled: true,
         }
     }
 
@@ -210,6 +214,34 @@ mod tests {
         let table = RouteTable::from_state(&state);
         assert!(table.lookup("other.example.com").is_none());
         assert!(table.lookup("").is_none());
+    }
+
+    #[test]
+    fn disabled_hosts_are_not_routed() {
+        let mut disabled = host(
+            "host-disabled",
+            &["disabled.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8080,
+            true,
+        );
+        disabled.enabled = false;
+        let state = state_with(vec![
+            disabled,
+            host(
+                "host-enabled",
+                &["enabled.example.com"],
+                UpstreamScheme::Http,
+                "127.0.0.1",
+                8080,
+                true,
+            ),
+        ]);
+        let table = RouteTable::from_state(&state);
+        assert!(table.lookup("disabled.example.com").is_none());
+        assert!(table.lookup("enabled.example.com").is_some());
+        assert_eq!(table.len(), 1);
     }
 
     #[test]

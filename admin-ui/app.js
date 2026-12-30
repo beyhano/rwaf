@@ -16,6 +16,601 @@
     "readOnly",
   ]);
 
+  const I18N = {
+    "tr": {
+      "rwaf — Admin Console": "rwaf — Yönetici Konsolu",
+      "rwaf edge control": "rwaf kenar kontrolü",
+      "rwaf admin console · edge proxy and WAF control plane": "rwaf yönetici konsolu · kenar proxy ve WAF kontrol düzlemi",
+      "Skip to main content": "Ana içeriğe geç",
+      "Initializing console…": "Konsol başlatılıyor…",
+      "Console could not start.": "Konsol başlatılamadı.",
+      "Retry connection": "Bağlantıyı yeniden dene",
+      "Sign in": "Giriş yap",
+      "Set up admin account": "Yönetici hesabı oluştur",
+      "No admin account exists yet. Create the single administrator for this console.": "Henüz yönetici hesabı yok. Bu konsol için tek yönetici hesabını oluştur.",
+      "Enter admin credentials to manage proxy hosts, certificates and WAF policy.": "Proxy host'larını, sertifikaları ve WAF politikasını yönetmek için yönetici bilgilerini gir.",
+      "Admin username": "Yönetici kullanıcı adı",
+      "Username": "Kullanıcı adı",
+      "Password": "Parola",
+      "min. 8 characters": "en az 8 karakter",
+      "Confirm password": "Parolayı doğrula",
+      "Create admin account": "Yönetici hesabı oluştur",
+      "Same-origin API · HttpOnly session cookie · CSRF-protected mutations": "Aynı kaynaklı API · HttpOnly oturum çerezi · CSRF korumalı değişiklikler",
+      "Username is required.": "Kullanıcı adı gerekli.",
+      "Password must be at least 8 characters.": "Parola en az 8 karakter olmalıdır.",
+      "Passwords do not match.": "Parolalar eşleşmiyor.",
+      "Creating account…": "Hesap oluşturuluyor…",
+      "Admin account created.": "Yönetici hesabı oluşturuldu.",
+      "Setup failed.": "Kurulum başarısız.",
+      "Enter both username and password.": "Kullanıcı adı ve parolayı birlikte gir.",
+      "Signing in…": "Giriş yapılıyor…",
+      "Sign in failed.": "Giriş başarısız.",
+      "Log out": "Çıkış yap",
+      "Logout failed.": "Çıkış başarısız.",
+      "Session expired or unauthorized. Sign in again.": "Oturum süresi doldu veya yetkisiz. Tekrar giriş yap.",
+      "Running rwaf version": "Çalışan rwaf sürümü",
+      "Language": "Dil",
+      "Dashboard": "Panel",
+      "Proxy Hosts": "Proxy Host'lar",
+      "SSL Certificates": "SSL Sertifikaları",
+      "Settings": "Ayarlar",
+      "Overview": "Genel bakış",
+      "Routing": "Yönlendirme",
+      "TLS": "TLS",
+      "Policy": "Politika",
+      "Maintenance": "Bakım",
+      "Custom": "Özel",
+      "Automated": "Otomatik",
+      "Store": "Depo",
+      "Live edge proxy and certificate status.": "Canlı kenar proxy ve sertifika durumu.",
+      "Map domains to upstream services and toggle WAF per host.": "Alan adlarını üst kaynaklara eşle ve her host için WAF'ı aç/kapat.",
+      "Upload custom PEM certificates or request automated issuance.": "Özel PEM sertifikaları yükle veya otomatik oluşturma iste.",
+      "WAF rule engine, rate limiting and IP blacklist. Changes apply live.": "WAF kural motoru, hız sınırlama ve IP kara listesi. Değişiklikler canlı uygulanır.",
+      "Configured proxy hosts": "Yapılandırılmış proxy host'ları",
+      "Installed certificates": "Kurulu sertifikalar",
+      "WAF and traffic settings": "WAF ve trafik ayarları",
+      "Custom WAF rules": "Özel WAF kuralları",
+      "Traffic controls": "Trafik kontrolleri",
+      "Certificate watch": "Sertifika takibi",
+      "Software update": "Yazılım güncellemesi",
+      "Actions": "İşlemler",
+      "Domains": "Alan adları",
+      "Upstream": "Üst kaynak",
+      "Certificate": "Sertifika",
+      "WAF": "WAF",
+      "Status": "Durum",
+      "Source": "Kaynak",
+      "Expires": "Bitiş",
+      "Remaining": "Kalan",
+      "Last error": "Son hata",
+      "ID": "ID",
+      "Category": "Kategori",
+      "Kind": "Tür",
+      "Pattern": "Desen",
+      "Score": "Puan",
+      "Proxy hosts": "Proxy host'lar",
+      "Certificates": "Sertifikalar",
+      "Refresh": "Yenile",
+      "Retry": "Tekrar dene",
+      "Delete": "Sil",
+      "Edit": "Düzenle",
+      "Enable": "Etkinleştir",
+      "Disable": "Devre dışı bırak",
+      "Remove": "Kaldır",
+      "Enable proxy host {label}": "{label} proxy host'unu etkinleştir",
+      "Disable proxy host {label}": "{label} proxy host'unu devre dışı bırak",
+      "Edit proxy host {label}": "{label} proxy host'unu düzenle",
+      "Delete proxy host {label}": "{label} proxy host'unu sil",
+      "Delete certificate for {label}": "{label} sertifikasını sil",
+      "Certificate ID: {id}": "Sertifika ID: {id}",
+      "routes on the edge": "kenardaki rotalar",
+      "stored TLS records": "kayıtlı TLS kayıtları",
+      "Expiring ≤ {days} days": "≤ {days} gün içinde biten",
+      "Certificates expiring within {days} days": "{days} gün içinde süresi dolan sertifikalar",
+      "action recommended": "işlem önerilir",
+      "all clear": "sorun yok",
+      "No certificates expiring soon.": "Yakında süresi dolacak sertifika yok.",
+      "All stored certificates are valid for more than 30 days.": "Kayıtlı tüm sertifikalar 30 günden uzun süre geçerli.",
+      "OK": "Tamam",
+      "expired {days}d ago": "{days} gün önce süresi doldu",
+      "expires today": "bugün sona eriyor",
+      "in {days} days": "{days} gün içinde",
+      "Upload certificate": "Sertifika yükle",
+      "Request Let's Encrypt certificate": "Let's Encrypt sertifikası iste",
+      "Request certificate": "Sertifika iste",
+      "Certificate PEM": "Sertifika PEM",
+      "Private key PEM": "Özel anahtar PEM",
+      "Domain": "Alan adı",
+      "Comma or newline separated. Must match the certificate SANs.": "Virgül veya satır sonuyla ayrılmış. Sertifika SAN'larıyla eşleşmelidir.",
+      "Public certificate chain in PEM format.": "PEM biçiminde genel sertifika zinciri.",
+      "Key material is sent once and never returned by the API.": "Anahtar materyali bir kez gönderilir ve API tarafından hiç döndürülmez.",
+      "HTTP-01 validation requires a reachable HTTP listener on port 80.": "HTTP-01 doğrulaması 80 portunda erişilebilir bir HTTP dinleyicisi gerektirir.",
+      "Automated issuance is available when ACME is configured on the server. Custom upload works now.": "Sunucuda ACME yapılandırıldığında otomatik oluşturma kullanılabilir. Özel yükleme şimdi çalışır.",
+      "Certificate uploaded.": "Sertifika yüklendi.",
+      "Certificate deleted.": "Sertifika silindi.",
+      "Certificate request accepted. Issuance is pending.": "Sertifika isteği kabul edildi. Oluşturma bekliyor.",
+      "Let's Encrypt request accepted.": "Let's Encrypt isteği kabul edildi.",
+      "Certificate request failed.": "Sertifika isteği başarısız.",
+      "Upload failed.": "Yükleme başarısız.",
+      "Upload new manual certificate…": "Yeni manuel sertifika yükle…",
+      "Uploading…": "Yükleniyor…",
+      "Requesting…": "İsteniyor…",
+      "No certificates installed.": "Kurulu sertifika yok.",
+      "Upload a PEM certificate and key to enable HTTPS for proxy hosts.": "Proxy host'lar için HTTPS'i etkinleştirmek üzere bir PEM sertifika ve anahtarı yükleyin.",
+      "Delete certificate": "Sertifikayı sil",
+      "Remove the certificate for {domains}? Hosts referencing it must be updated first.": "{domains} için sertifika kaldırılsın mı? Ona başvuran host'lar önce güncellenmelidir.",
+      "Automatic issuance is not available ({error}). Upload a custom certificate in the meantime.": "Otomatik oluşturma kullanılamıyor ({error}). Bu arada özel bir sertifika yükleyin.",
+      "Add proxy host": "Proxy host ekle",
+      "Edit proxy host": "Proxy host'u düzenle",
+      "Save host": "Host'u kaydet",
+      "Create host": "Host oluştur",
+      "Saving…": "Kaydediliyor…",
+      "Comma or newline separated hostnames routed to this upstream.": "Bu üst kaynağa yönlendirilen, virgül veya satır sonuyla ayrılmış ana makine adları.",
+      "Upstream scheme": "Üst kaynak şeması",
+      "Upstream host": "Üst kaynak host",
+      "Upstream port": "Üst kaynak portu",
+      "Protocol used to contact the upstream service.": "Üst kaynak servisle iletişim için kullanılan protokol.",
+      "Hostname or IP address of the backend.": "Arka uç servisin ana makine adı veya IP adresi.",
+      "1–65535.": "1–65535.",
+      "Enable SSL certificate": "SSL sertifikasını etkinleştir",
+      "Serve HTTPS for these domains using a certificate.": "Bu alan adları için bir sertifika kullanarak HTTPS sun.",
+      "Certificate source": "Sertifika kaynağı",
+      "Choose automatic Let's Encrypt (ACME) issuance or a manual PEM certificate.": "Otomatik Let's Encrypt (ACME) oluşturmayı veya manuel bir PEM sertifikasını seçin.",
+      "Let's Encrypt (ACME)": "Let's Encrypt (ACME)",
+      "Manual SSL certificate": "Manuel SSL sertifikası",
+      "Manual certificate": "Manuel sertifika",
+      "Select an uploaded manual certificate or upload a new one.": "Yüklenmiş bir manuel sertifika seçin veya yeni bir tane yükleyin.",
+      "Select a manual certificate or upload a new one.": "Bir manuel sertifika seçin veya yeni bir tane yükleyin.",
+      "Paste the manual certificate PEM.": "Manuel sertifika PEM'ini yapıştır.",
+      "Manual certificate PEM": "Manuel sertifika PEM",
+      "Manual private key PEM": "Manuel özel anahtar PEM",
+      "Paste the manual private key PEM.": "Manuel özel anahtar PEM'ini yapıştır.",
+      "PEM certificate chain covering the domains above.": "Yukarıdaki alan adlarını kapsayan PEM sertifika zinciri.",
+      "Key material is stored in state and never returned by the API.": "Anahtar materyali durumda saklanır ve API tarafından hiç döndürülmez.",
+      "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires acme.email in config.json and port 80 reachable from the internet. An existing matching ACME certificate is reused.": "Host'u kaydeder ve yukarıdaki alan adları için bir Let's Encrypt (ACME HTTP-01) sertifikası ister. config.json içinde acme.email ve internetten 80 portuna erişilebilirlik gerektirir. Eşleşen mevcut bir ACME sertifikası yeniden kullanılır.",
+      "(not found)": "(bulunamadı)",
+      "A certificate already covers one of these domains ({cert}). Delete it on SSL Certificates or choose Manual SSL certificate.": "Bir sertifika bu alan adlarından birini zaten kapsıyor ({cert}). SSL Sertifikaları sayfasından silin veya Manual SSL certificate seçin.",
+      "Existing certificate ({cert}) is also used by another host. Change that host first or manage it on SSL Certificates.": "Mevcut sertifika ({cert}) başka bir host tarafından da kullanılıyor. Önce o host'u değiştirin veya SSL Sertifikaları sayfasından yönetin.",
+      "Proxy host enabled": "Proxy host etkin",
+      "When disabled, requests for these domains are not proxied and fall back to the default route.": "Devre dışı bırakıldığında bu alan adları için istekler proxy'lenmez ve varsayılan rotaya düşer.",
+      "WAF protection enabled": "WAF koruması etkin",
+      "Apply WAF inspection and rate limiting to requests for this host.": "Bu host için isteklere WAF incelemesi ve hız sınırlaması uygula.",
+      "Failed to save proxy host.": "Proxy host kaydedilemedi.",
+      "Proxy host created.": "Proxy host oluşturuldu.",
+      "Proxy host updated.": "Proxy host güncellendi.",
+      "Proxy host deleted.": "Proxy host silindi.",
+      "Proxy host enabled.": "Proxy host etkinleştirildi.",
+      "Proxy host disabled.": "Proxy host devre dışı bırakıldı.",
+      "Failed to update proxy host.": "Proxy host güncellenemedi.",
+      "Delete proxy host": "Proxy host'u sil",
+      "Delete host": "Host'u sil",
+      "Remove the route for {domains}? Requests for these domains will fall back to the default route.": "{domains} rotası kaldırılsın mı? Bu alan adlarına gelen istekler varsayılan rotaya düşecek.",
+      "No proxy hosts configured.": "Yapılandırılmış proxy host yok.",
+      "Add a host to route a domain to an upstream service.": "Bir alan adını üst kaynak servise yönlendirmek için host ekleyin.",
+      "Loading proxy hosts…": "Proxy host'lar yükleniyor…",
+      "Failed to load proxy hosts.": "Proxy host'lar yüklenemedi.",
+      "Loading certificates…": "Sertifikalar yükleniyor…",
+      "Failed to load certificates.": "Sertifikalar yüklenemedi.",
+      "Loading overview…": "Genel bakış yükleniyor…",
+      "Failed to load dashboard.": "Panel yüklenemedi.",
+      "Loading settings…": "Ayarlar yükleniyor…",
+      "Failed to load settings.": "Ayarlar yüklenemedi.",
+      "Loading…": "Yükleniyor…",
+      "Request failed.": "İstek başarısız.",
+      "Request failed with status {status}.": "İstek {status} durumuyla başarısız.",
+      "Network error — the admin server could not be reached.": "Ağ hatası — yönetici sunucusuna ulaşılamadı.",
+      "Could not reach the admin API.": "Yönetici API'sine ulaşılamadı.",
+      "Retry failed.": "Yeniden deneme başarısız.",
+      "Unexpected error.": "Beklenmeyen hata.",
+      "Unexpected error: {message}": "Beklenmeyen hata: {message}",
+      "Unexpected startup error.": "Beklenmeyen başlatma hatası.",
+      "Requests per second": "Saniyedeki istek",
+      "Burst size": "Burst boyutu",
+      "Anomaly threshold": "Anomali eşiği",
+      "Sustained rate limit per client IP.": "İstemci IP başına sürdürülebilir hız sınırı.",
+      "Optional. Leave empty for automatic default.": "İsteğe bağlı. Otomatik varsayılan için boş bırakın.",
+      "Requests reaching or exceeding this score are blocked.": "Bu puana ulaşan veya geçen istekler engellenir.",
+      "Blacklisted IPs": "Kara listedeki IP'ler",
+      "One IP address per line.": "Her satıra bir IP adresi.",
+      "Automatic": "Otomatik",
+      "No custom rules. Builtin rules apply until custom rules are added.": "Özel kural yok. Özel kural eklenene kadar yerleşik kurallar uygulanır.",
+      "Rule ID": "Kural ID",
+      "Rule category": "Kural kategorisi",
+      "Rule kind": "Kural türü",
+      "Rule pattern": "Kural deseni",
+      "Rule score": "Kural puanı",
+      "Remove rule row": "Kural satırını kaldır",
+      "Add rule": "Kural ekle",
+      "Rule row {row}: score must be a positive integer.": "Kural satırı {row}: puan pozitif bir tam sayı olmalıdır.",
+      "Rule row {row}: pattern must not be empty.": "Kural satırı {row}: desen boş olmamalıdır.",
+      "Requests per second must be a positive integer.": "Saniyedeki istek pozitif bir tam sayı olmalıdır.",
+      "Burst size must be a positive integer or left empty.": "Burst boyutu pozitif bir tam sayı olmalı veya boş bırakılmalıdır.",
+      "Anomaly threshold must be a positive integer.": "Anomali eşiği pozitif bir tam sayı olmalıdır.",
+      "Save settings": "Ayarları kaydet",
+      "Revert changes": "Değişiklikleri geri al",
+      "Settings saved and applied live.": "Ayarlar kaydedildi ve canlı uygulandı.",
+      "Settings saved and applied.": "Ayarlar kaydedildi ve uygulandı.",
+      "Failed to save settings.": "Ayarlar kaydedilemedi.",
+      "Current version: ": "Güncel sürüm: ",
+      "Check for updates": "Güncellemeleri kontrol et",
+      "Checking…": "Kontrol ediliyor…",
+      "Update": "Güncelle",
+      "Updating…": "Güncelleniyor…",
+      "Update to {version}": "{version} sürümüne güncelle",
+      "Latest version: {latest}": "En son sürüm: {latest}",
+      "a newer release": "daha yeni bir sürüm",
+      "latest": "en son",
+      "You are on the latest version.": "En son sürümü kullanıyorsunuz.",
+      "Could not check for updates: {error}": "Güncellemeler kontrol edilemedi: {error}",
+      "request failed": "istek başarısız",
+      "Install update": "Güncellemeyi kur",
+      "Download and replace the running rwaf binary with {target}? The rwaf service must be restarted manually to apply the update.": "Çalışan rwaf binary'si {target} ile indirilip değiştirilsin mi? Güncellemeyi uygulamak için rwaf servisi elle yeniden başlatılmalıdır.",
+      "Update now": "Şimdi güncelle",
+      "Downloading and applying update…": "Güncelleme indiriliyor ve uygulanıyor…",
+      "Empty update response.": "Boş güncelleme yanıtı.",
+      "Updated to {version}.": "{version} sürümüne güncellendi.",
+      "the new version": "yeni sürüm",
+      "Restart rwaf (systemctl restart rwaf, rc-service rwaf restart, or Restart-ScheduledTask rwaf) to apply.": "Uygulamak için rwaf'ı yeniden başlatın (systemctl restart rwaf, rc-service rwaf restart veya Restart-ScheduledTask rwaf).",
+      "Update installed — restart rwaf to apply.": "Güncelleme kuruldu — uygulamak için rwaf'ı yeniden başlatın.",
+      "Already up to date.": "Zaten güncel.",
+      "Update failed: {error}": "Güncelleme başarısız: {error}",
+      "acme": "acme",
+      "custom": "özel",
+      "active": "etkin",
+      "pending": "bekliyor",
+      "error": "hata",
+      "unknown": "bilinmiyor",
+      "on": "açık",
+      "off": "kapalı",
+      "enabled": "etkin",
+      "disabled": "devre dışı",
+      "Cancel": "İptal",
+      "Confirm": "Onayla",
+      "Enter at least one domain.": "En az bir alan adı girin.",
+      "Enter the upstream host.": "Üst kaynak host'u girin.",
+      "Upstream port must be an integer between 1 and 65535.": "Üst kaynak portu 1 ile 65535 arasında bir tam sayı olmalıdır.",
+      "Paste the certificate PEM.": "Sertifika PEM'ini yapıştırın.",
+      "Paste the private key PEM.": "Özel anahtar PEM'ini yapıştırın.",
+      "Failed to delete certificate.": "Sertifika silinemedi.",
+      "Failed to delete proxy host.": "Proxy host silinemedi."
+    },
+    "de": {
+      "rwaf — Admin Console": "rwaf — Admin-Konsole",
+      "rwaf edge control": "rwaf Edge-Kontrolle",
+      "rwaf admin console · edge proxy and WAF control plane": "rwaf Admin-Konsole · Edge-Proxy- und WAF-Kontrollzentrale",
+      "Skip to main content": "Zum Hauptinhalt springen",
+      "Initializing console…": "Konsole wird initialisiert…",
+      "Console could not start.": "Konsole konnte nicht gestartet werden.",
+      "Retry connection": "Verbindung erneut versuchen",
+      "Sign in": "Anmelden",
+      "Set up admin account": "Administrator-Konto einrichten",
+      "No admin account exists yet. Create the single administrator for this console.": "Es existiert noch kein Administratorkonto. Erstellen Sie den einzigen Administrator für diese Konsole.",
+      "Enter admin credentials to manage proxy hosts, certificates and WAF policy.": "Geben Sie die Administrator-Anmeldedaten ein, um Proxy-Hosts, Zertifikate und WAF-Richtlinie zu verwalten.",
+      "Admin username": "Administrator-Benutzername",
+      "Username": "Benutzername",
+      "Password": "Passwort",
+      "min. 8 characters": "mind. 8 Zeichen",
+      "Confirm password": "Passwort bestätigen",
+      "Create admin account": "Administrator-Konto erstellen",
+      "Same-origin API · HttpOnly session cookie · CSRF-protected mutations": "Same-Origin-API · HttpOnly-Sitzungscookie · CSRF-geschützte Änderungen",
+      "Username is required.": "Benutzername ist erforderlich.",
+      "Password must be at least 8 characters.": "Das Passwort muss mindestens 8 Zeichen lang sein.",
+      "Passwords do not match.": "Passwörter stimmen nicht überein.",
+      "Creating account…": "Konto wird erstellt…",
+      "Admin account created.": "Administrator-Konto erstellt.",
+      "Setup failed.": "Einrichtung fehlgeschlagen.",
+      "Enter both username and password.": "Geben Sie Benutzername und Passwort ein.",
+      "Signing in…": "Anmeldung läuft…",
+      "Sign in failed.": "Anmeldung fehlgeschlagen.",
+      "Log out": "Abmelden",
+      "Logout failed.": "Abmeldung fehlgeschlagen.",
+      "Session expired or unauthorized. Sign in again.": "Sitzung abgelaufen oder nicht autorisiert. Bitte erneut anmelden.",
+      "Running rwaf version": "Laufende rwaf-Version",
+      "Language": "Sprache",
+      "Dashboard": "Dashboard",
+      "Proxy Hosts": "Proxy-Hosts",
+      "SSL Certificates": "SSL-Zertifikate",
+      "Settings": "Einstellungen",
+      "Overview": "Übersicht",
+      "Routing": "Routing",
+      "TLS": "TLS",
+      "Policy": "Richtlinie",
+      "Maintenance": "Wartung",
+      "Custom": "Benutzerdefiniert",
+      "Automated": "Automatisiert",
+      "Store": "Speicher",
+      "Live edge proxy and certificate status.": "Live-Status von Edge-Proxy und Zertifikaten.",
+      "Map domains to upstream services and toggle WAF per host.": "Domains Upstream-Diensten zuordnen und WAF pro Host umschalten.",
+      "Upload custom PEM certificates or request automated issuance.": "Benutzerdefinierte PEM-Zertifikate hochladen oder automatische Ausstellung anfordern.",
+      "WAF rule engine, rate limiting and IP blacklist. Changes apply live.": "WAF-Regel-Engine, Ratenbegrenzung und IP-Sperrliste. Änderungen gelten sofort.",
+      "Configured proxy hosts": "Konfigurierte Proxy-Hosts",
+      "Installed certificates": "Installierte Zertifikate",
+      "WAF and traffic settings": "WAF- und Datenverkehrseinstellungen",
+      "Custom WAF rules": "Benutzerdefinierte WAF-Regeln",
+      "Traffic controls": "Datenverkehrssteuerung",
+      "Certificate watch": "Zertifikat-Überwachung",
+      "Software update": "Software-Update",
+      "Actions": "Aktionen",
+      "Domains": "Domains",
+      "Upstream": "Upstream",
+      "Certificate": "Zertifikat",
+      "WAF": "WAF",
+      "Status": "Status",
+      "Source": "Quelle",
+      "Expires": "Läuft ab",
+      "Remaining": "Verbleibend",
+      "Last error": "Letzter Fehler",
+      "ID": "ID",
+      "Category": "Kategorie",
+      "Kind": "Art",
+      "Pattern": "Muster",
+      "Score": "Bewertung",
+      "Proxy hosts": "Proxy-Hosts",
+      "Certificates": "Zertifikate",
+      "Refresh": "Aktualisieren",
+      "Retry": "Erneut versuchen",
+      "Delete": "Löschen",
+      "Edit": "Bearbeiten",
+      "Enable": "Aktivieren",
+      "Disable": "Deaktivieren",
+      "Remove": "Entfernen",
+      "Enable proxy host {label}": "Proxy-Host {label} aktivieren",
+      "Disable proxy host {label}": "Proxy-Host {label} deaktivieren",
+      "Edit proxy host {label}": "Proxy-Host {label} bearbeiten",
+      "Delete proxy host {label}": "Proxy-Host {label} löschen",
+      "Delete certificate for {label}": "Zertifikat für {label} löschen",
+      "Certificate ID: {id}": "Zertifikat-ID: {id}",
+      "routes on the edge": "Routen am Edge",
+      "stored TLS records": "gespeicherte TLS-Einträge",
+      "Expiring ≤ {days} days": "Läuft in ≤ {days} Tagen ab",
+      "Certificates expiring within {days} days": "Zertifikate, die innerhalb von {days} Tagen ablaufen",
+      "action recommended": "Aktion empfohlen",
+      "all clear": "alles in Ordnung",
+      "No certificates expiring soon.": "Keine Zertifikate laufen demnächst ab.",
+      "All stored certificates are valid for more than 30 days.": "Alle gespeicherten Zertifikate sind länger als 30 Tage gültig.",
+      "OK": "OK",
+      "expired {days}d ago": "vor {days} Tagen abgelaufen",
+      "expires today": "läuft heute ab",
+      "in {days} days": "in {days} Tagen",
+      "Upload certificate": "Zertifikat hochladen",
+      "Request Let's Encrypt certificate": "Let's-Encrypt-Zertifikat anfordern",
+      "Request certificate": "Zertifikat anfordern",
+      "Certificate PEM": "Zertifikat-PEM",
+      "Private key PEM": "Privater Schlüssel PEM",
+      "Domain": "Domain",
+      "Comma or newline separated. Must match the certificate SANs.": "Mit Komma oder Zeilenumbruch getrennt. Muss den SANs des Zertifikats entsprechen.",
+      "Public certificate chain in PEM format.": "Öffentliche Zertifikatskette im PEM-Format.",
+      "Key material is sent once and never returned by the API.": "Schlüsselmaterial wird einmal gesendet und nie von der API zurückgegeben.",
+      "HTTP-01 validation requires a reachable HTTP listener on port 80.": "Die HTTP-01-Validierung erfordert einen erreichbaren HTTP-Listener auf Port 80.",
+      "Automated issuance is available when ACME is configured on the server. Custom upload works now.": "Automatische Ausstellung ist verfügbar, wenn ACME auf dem Server konfiguriert ist. Manueller Upload funktioniert sofort.",
+      "Certificate uploaded.": "Zertifikat hochgeladen.",
+      "Certificate deleted.": "Zertifikat gelöscht.",
+      "Certificate request accepted. Issuance is pending.": "Zertifikatsanfrage akzeptiert. Ausstellung steht aus.",
+      "Let's Encrypt request accepted.": "Let's-Encrypt-Anfrage akzeptiert.",
+      "Certificate request failed.": "Zertifikatsanfrage fehlgeschlagen.",
+      "Upload failed.": "Hochladen fehlgeschlagen.",
+      "Upload new manual certificate…": "Neues manuelles Zertifikat hochladen…",
+      "Uploading…": "Wird hochgeladen…",
+      "Requesting…": "Wird angefordert…",
+      "No certificates installed.": "Keine Zertifikate installiert.",
+      "Upload a PEM certificate and key to enable HTTPS for proxy hosts.": "Laden Sie ein PEM-Zertifikat und einen Schlüssel hoch, um HTTPS für Proxy-Hosts zu aktivieren.",
+      "Delete certificate": "Zertifikat löschen",
+      "Remove the certificate for {domains}? Hosts referencing it must be updated first.": "Zertifikat für {domains} entfernen? Hosts, die darauf verweisen, müssen zuerst aktualisiert werden.",
+      "Automatic issuance is not available ({error}). Upload a custom certificate in the meantime.": "Automatische Ausstellung nicht verfügbar ({error}). Laden Sie in der Zwischenzeit ein eigenes Zertifikat hoch.",
+      "Add proxy host": "Proxy-Host hinzufügen",
+      "Edit proxy host": "Proxy-Host bearbeiten",
+      "Save host": "Host speichern",
+      "Create host": "Host erstellen",
+      "Saving…": "Speichern…",
+      "Comma or newline separated hostnames routed to this upstream.": "Komma- oder zeilengetrennte Hostnamen, die an diesen Upstream weitergeleitet werden.",
+      "Upstream scheme": "Upstream-Schema",
+      "Upstream host": "Upstream-Host",
+      "Upstream port": "Upstream-Port",
+      "Protocol used to contact the upstream service.": "Protokoll zur Kommunikation mit dem Upstream-Dienst.",
+      "Hostname or IP address of the backend.": "Hostname oder IP-Adresse des Backends.",
+      "1–65535.": "1–65535.",
+      "Enable SSL certificate": "SSL-Zertifikat aktivieren",
+      "Serve HTTPS for these domains using a certificate.": "HTTPS für diese Domains mit einem Zertifikat bereitstellen.",
+      "Certificate source": "Zertifikatsquelle",
+      "Choose automatic Let's Encrypt (ACME) issuance or a manual PEM certificate.": "Automatische Let's-Encrypt-Ausstellung (ACME) oder ein manuelles PEM-Zertifikat wählen.",
+      "Let's Encrypt (ACME)": "Let's Encrypt (ACME)",
+      "Manual SSL certificate": "Manuelles SSL-Zertifikat",
+      "Manual certificate": "Manuelles Zertifikat",
+      "Select an uploaded manual certificate or upload a new one.": "Ein hochgeladenes manuelles Zertifikat auswählen oder ein neues hochladen.",
+      "Select a manual certificate or upload a new one.": "Ein manuelles Zertifikat auswählen oder ein neues hochladen.",
+      "Paste the manual certificate PEM.": "Manuelles Zertifikat-PEM einfügen.",
+      "Manual certificate PEM": "Manuelles Zertifikat PEM",
+      "Manual private key PEM": "Manueller privater Schlüssel PEM",
+      "Paste the manual private key PEM.": "Manuellen privaten Schlüssel PEM einfügen.",
+      "PEM certificate chain covering the domains above.": "PEM-Zertifikatskette, die die oben genannten Domains abdeckt.",
+      "Key material is stored in state and never returned by the API.": "Schlüsselmaterial wird im Zustand gespeichert und nie von der API zurückgegeben.",
+      "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires acme.email in config.json and port 80 reachable from the internet. An existing matching ACME certificate is reused.": "Speichert den Host und fordert ein Let's-Encrypt-(ACME-HTTP-01)-Zertifikat für die oben genannten Domains an. Erfordert acme.email in config.json und Port 80 aus dem Internet erreichbar. Ein vorhandenes passendes ACME-Zertifikat wird wiederverwendet.",
+      "(not found)": "(nicht gefunden)",
+      "A certificate already covers one of these domains ({cert}). Delete it on SSL Certificates or choose Manual SSL certificate.": "Ein Zertifikat deckt bereits eine dieser Domains ab ({cert}). Löschen Sie es unter SSL-Zertifikate oder wählen Sie Manuelles SSL-Zertifikat.",
+      "Existing certificate ({cert}) is also used by another host. Change that host first or manage it on SSL Certificates.": "Das vorhandene Zertifikat ({cert}) wird auch von einem anderen Host verwendet. Ändern Sie zuerst diesen Host oder verwalten Sie es unter SSL-Zertifikate.",
+      "Proxy host enabled": "Proxy-Host aktiviert",
+      "When disabled, requests for these domains are not proxied and fall back to the default route.": "Wenn deaktiviert, werden Anfragen für diese Domains nicht weitergeleitet und fallen auf die Standardroute zurück.",
+      "WAF protection enabled": "WAF-Schutz aktiviert",
+      "Apply WAF inspection and rate limiting to requests for this host.": "WAF-Prüfung und Ratenbegrenzung auf Anfragen für diesen Host anwenden.",
+      "Failed to save proxy host.": "Proxy-Host konnte nicht gespeichert werden.",
+      "Proxy host created.": "Proxy-Host erstellt.",
+      "Proxy host updated.": "Proxy-Host aktualisiert.",
+      "Proxy host deleted.": "Proxy-Host gelöscht.",
+      "Proxy host enabled.": "Proxy-Host aktiviert.",
+      "Proxy host disabled.": "Proxy-Host deaktiviert.",
+      "Failed to update proxy host.": "Proxy-Host konnte nicht aktualisiert werden.",
+      "Delete proxy host": "Proxy-Host löschen",
+      "Delete host": "Host löschen",
+      "Remove the route for {domains}? Requests for these domains will fall back to the default route.": "Route für {domains} entfernen? Anfragen für diese Domains fallen auf die Standardroute zurück.",
+      "No proxy hosts configured.": "Keine Proxy-Hosts konfiguriert.",
+      "Add a host to route a domain to an upstream service.": "Fügen Sie einen Host hinzu, um eine Domain an einen Upstream-Dienst weiterzuleiten.",
+      "Loading proxy hosts…": "Proxy-Hosts werden geladen…",
+      "Failed to load proxy hosts.": "Proxy-Hosts konnten nicht geladen werden.",
+      "Loading certificates…": "Zertifikate werden geladen…",
+      "Failed to load certificates.": "Zertifikate konnten nicht geladen werden.",
+      "Loading overview…": "Übersicht wird geladen…",
+      "Failed to load dashboard.": "Dashboard konnte nicht geladen werden.",
+      "Loading settings…": "Einstellungen werden geladen…",
+      "Failed to load settings.": "Einstellungen konnten nicht geladen werden.",
+      "Loading…": "Lädt…",
+      "Request failed.": "Anfrage fehlgeschlagen.",
+      "Request failed with status {status}.": "Anfrage mit Status {status} fehlgeschlagen.",
+      "Network error — the admin server could not be reached.": "Netzwerkfehler — der Admin-Server war nicht erreichbar.",
+      "Could not reach the admin API.": "Die Admin-API war nicht erreichbar.",
+      "Retry failed.": "Wiederholen fehlgeschlagen.",
+      "Unexpected error.": "Unerwarteter Fehler.",
+      "Unexpected error: {message}": "Unerwarteter Fehler: {message}",
+      "Unexpected startup error.": "Unerwarteter Startfehler.",
+      "Requests per second": "Anfragen pro Sekunde",
+      "Burst size": "Burst-Größe",
+      "Anomaly threshold": "Anomalie-Schwellenwert",
+      "Sustained rate limit per client IP.": "Dauerhafes Ratenlimit pro Client-IP.",
+      "Optional. Leave empty for automatic default.": "Optional. Leer lassen für automatischen Standard.",
+      "Requests reaching or exceeding this score are blocked.": "Anfragen, die diesen Wert erreichen oder überschreiten, werden blockiert.",
+      "Blacklisted IPs": "Gesperrte IPs",
+      "One IP address per line.": "Eine IP-Adresse pro Zeile.",
+      "Automatic": "Automatisch",
+      "No custom rules. Builtin rules apply until custom rules are added.": "Keine benutzerdefinierten Regeln. Integrierte Regeln gelten, bis benutzerdefinierte Regeln hinzugefügt werden.",
+      "Rule ID": "Regel-ID",
+      "Rule category": "Regelkategorie",
+      "Rule kind": "Regelart",
+      "Rule pattern": "Regelmuster",
+      "Rule score": "Regelbewertung",
+      "Remove rule row": "Regelzeile entfernen",
+      "Add rule": "Regel hinzufügen",
+      "Rule row {row}: score must be a positive integer.": "Regelzeile {row}: Bewertung muss eine positive ganze Zahl sein.",
+      "Rule row {row}: pattern must not be empty.": "Regelzeile {row}: Muster darf nicht leer sein.",
+      "Requests per second must be a positive integer.": "Anfragen pro Sekunde muss eine positive ganze Zahl sein.",
+      "Burst size must be a positive integer or left empty.": "Burst-Größe muss eine positive ganze Zahl sein oder leer bleiben.",
+      "Anomaly threshold must be a positive integer.": "Der Anomalie-Schwellenwert muss eine positive ganze Zahl sein.",
+      "Save settings": "Einstellungen speichern",
+      "Revert changes": "Änderungen zurücknehmen",
+      "Settings saved and applied live.": "Einstellungen gespeichert und sofort angewendet.",
+      "Settings saved and applied.": "Einstellungen gespeichert und angewendet.",
+      "Failed to save settings.": "Einstellungen konnten nicht gespeichert werden.",
+      "Current version: ": "Aktuelle Version: ",
+      "Check for updates": "Nach Updates suchen",
+      "Checking…": "Prüfe…",
+      "Update": "Aktualisieren",
+      "Updating…": "Aktualisiere…",
+      "Update to {version}": "Auf {version} aktualisieren",
+      "Latest version: {latest}": "Neueste Version: {latest}",
+      "a newer release": "eine neuere Version",
+      "latest": "neueste",
+      "You are on the latest version.": "Sie verwenden die neueste Version.",
+      "Could not check for updates: {error}": "Updates konnten nicht geprüft werden: {error}",
+      "request failed": "Anfrage fehlgeschlagen",
+      "Install update": "Update installieren",
+      "Download and replace the running rwaf binary with {target}? The rwaf service must be restarted manually to apply the update.": "Die laufende rwaf-Binary durch {target} herunterladen und ersetzen? Der rwaf-Dienst muss manuell neu gestartet werden, um das Update anzuwenden.",
+      "Update now": "Jetzt aktualisieren",
+      "Downloading and applying update…": "Update wird heruntergeladen und angewendet…",
+      "Empty update response.": "Leere Update-Antwort.",
+      "Updated to {version}.": "Auf {version} aktualisiert.",
+      "the new version": "die neue Version",
+      "Restart rwaf (systemctl restart rwaf, rc-service rwaf restart, or Restart-ScheduledTask rwaf) to apply.": "Starten Sie rwaf neu (systemctl restart rwaf, rc-service rwaf restart oder Restart-ScheduledTask rwaf), um anzuwenden.",
+      "Update installed — restart rwaf to apply.": "Update installiert — starten Sie rwaf neu, um anzuwenden.",
+      "Already up to date.": "Bereits aktuell.",
+      "Update failed: {error}": "Update fehlgeschlagen: {error}",
+      "acme": "acme",
+      "custom": "benutzerdefiniert",
+      "active": "aktiv",
+      "pending": "ausstehend",
+      "error": "Fehler",
+      "unknown": "unbekannt",
+      "on": "ein",
+      "off": "aus",
+      "enabled": "aktiviert",
+      "disabled": "deaktiviert",
+      "Cancel": "Abbrechen",
+      "Confirm": "Bestätigen",
+      "Enter at least one domain.": "Geben Sie mindestens eine Domain ein.",
+      "Enter the upstream host.": "Geben Sie den Upstream-Host ein.",
+      "Upstream port must be an integer between 1 and 65535.": "Der Upstream-Port muss eine ganze Zahl zwischen 1 und 65535 sein.",
+      "Paste the certificate PEM.": "Fügen Sie das Zertifikat-PEM ein.",
+      "Paste the private key PEM.": "Fügen Sie den privaten Schlüssel PEM ein.",
+      "Failed to delete certificate.": "Zertifikat konnte nicht gelöscht werden.",
+      "Failed to delete proxy host.": "Proxy-Host konnte nicht gelöscht werden."
+    }
+  };
+
+  const SUPPORTED_LANGS = ["tr", "en", "de"];
+
+  function detectLanguage() {
+    try {
+      const saved = localStorage.getItem("rwaf.lang");
+      if (saved && SUPPORTED_LANGS.includes(saved)) return saved;
+    } catch (err) {
+      /* storage may be unavailable */
+    }
+    const nav =
+      typeof navigator !== "undefined"
+        ? navigator.language || (Array.isArray(navigator.languages) ? navigator.languages[0] : "")
+        : "";
+    const lower = String(nav || "").toLowerCase();
+    if (lower.startsWith("tr")) return "tr";
+    if (lower.startsWith("de")) return "de";
+    return "en";
+  }
+
+  function t(text) {
+    if (typeof text !== "string" || !text) return text;
+    if (state && state.lang === "en") return text;
+    const table = I18N[state ? state.lang : "en"];
+    if (table && Object.prototype.hasOwnProperty.call(table, text)) return table[text];
+    return text;
+  }
+
+  function tf(text, vars) {
+    let out = t(text);
+    if (vars) {
+      for (const [key, value] of Object.entries(vars)) {
+        out = out.split(`{${key}}`).join(String(value));
+      }
+    }
+    return out;
+  }
+
+  function setLanguage(lang) {
+    if (!SUPPORTED_LANGS.includes(lang)) return;
+    state.lang = lang;
+    try {
+      localStorage.setItem("rwaf.lang", lang);
+    } catch (err) {
+      /* storage may be unavailable */
+    }
+    applyStaticI18n();
+    syncLanguageSelectors();
+    if (dom.shell && !dom.shell.hidden) {
+      navigate(state.view);
+    } else if (dom.auth && !dom.auth.hidden) {
+      showAuth(state.authMode);
+    } else if (dom.boot && !dom.boot.hidden) {
+      dom.bootText.textContent = t("Initializing console…");
+    }
+  }
+
+  function syncLanguageSelectors() {
+    document.querySelectorAll("[data-lang-select]").forEach((select) => {
+      select.value = state.lang;
+    });
+  }
+
+  function applyStaticI18n() {
+    document.title = t("rwaf — Admin Console");
+    document.querySelectorAll("[data-i18n]").forEach((node) => {
+      const key = node.getAttribute("data-i18n");
+      if (key) node.textContent = t(key);
+    });
+    document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+      const key = node.getAttribute("data-i18n-title");
+      if (key) node.setAttribute("title", t(key));
+    });
+    document.querySelectorAll("[data-i18n-aria-label]").forEach((node) => {
+      const key = node.getAttribute("data-i18n-aria-label");
+      if (key) node.setAttribute("aria-label", t(key));
+    });
+  }
+
   const state = {
     csrfToken: "",
     username: "",
@@ -25,6 +620,8 @@
     hosts: [],
     certs: [],
     settings: null,
+    lang: detectLanguage(),
+    authMode: "login",
   };
 
   const dom = {
@@ -61,7 +658,7 @@
       } else if (child instanceof Node) {
         node.appendChild(child);
       } else {
-        node.appendChild(document.createTextNode(String(child)));
+        node.appendChild(document.createTextNode(t(String(child))));
       }
     }
   }
@@ -74,13 +671,15 @@
         if (key === "class") {
           node.className = value;
         } else if (key === "text") {
-          node.textContent = value;
+          node.textContent = t(value);
         } else if (key === "dataset") {
           Object.assign(node.dataset, value);
         } else if (key.startsWith("on") && typeof value === "function") {
           node.addEventListener(key.slice(2).toLowerCase(), value);
         } else if (DOM_PROPS.has(key)) {
           continue;
+        } else if (key === "placeholder" || key === "title" || key === "aria-label") {
+          node.setAttribute(key, t(String(value)));
         } else {
           node.setAttribute(key, value === true ? "" : String(value));
         }
@@ -107,8 +706,8 @@
       id = `field-${++fieldSeq}`;
       control.id = id;
     }
-    const wrapper = el("div", { class: "field" }, el("label", { for: id, text: labelText }), control);
-    if (hint) wrapper.appendChild(el("p", { class: "hint", text: hint }));
+    const wrapper = el("div", { class: "field" }, el("label", { for: id, text: t(labelText) }), control);
+    if (hint) wrapper.appendChild(el("p", { class: "hint", text: t(hint) }));
     return wrapper;
   }
 
@@ -117,9 +716,9 @@
     const wrapper = el(
       "div",
       { class: "field field-check" },
-      el("label", { for: control.id, class: "check-label" }, control, el("span", { text: labelText }))
+      el("label", { for: control.id, class: "check-label" }, control, el("span", { text: t(labelText) }))
     );
-    if (hint) wrapper.appendChild(el("p", { class: "hint", text: hint }));
+    if (hint) wrapper.appendChild(el("p", { class: "hint", text: t(hint) }));
     return wrapper;
   }
 
@@ -129,7 +728,7 @@
       node.textContent = "";
       return;
     }
-    node.textContent = message;
+    node.textContent = t(message);
     node.hidden = false;
   }
 
@@ -141,13 +740,13 @@
       return;
     }
     node.className = `view-alert alert alert-${tone || "error"}`;
-    node.textContent = message;
+    node.textContent = t(message);
     node.hidden = false;
   }
 
   function setPending(button, pending, pendingText, idleText) {
     button.disabled = pending;
-    button.textContent = pending ? pendingText : idleText;
+    button.textContent = pending ? t(pendingText) : t(idleText);
     button.setAttribute("aria-busy", pending ? "true" : "false");
   }
 
@@ -246,7 +845,7 @@
       const message =
         data && typeof data.error === "string"
           ? data.error
-          : `Request failed with status ${response.status}.`;
+          : tf("Request failed with status {status}.", { status: response.status });
       throw new ApiError(response.status, message);
     }
     return data;
@@ -294,7 +893,7 @@
       "aria-labelledby": titleId,
       tabindex: "-1",
     });
-    const head = el("div", { class: "modal-head" }, el("h2", { id: titleId, class: "modal-title", text: options.title }));
+    const head = el("div", { class: "modal-head" }, el("h2", { id: titleId, class: "modal-title", text: t(options.title) }));
     const bodyEl = el("div", { class: "modal-body" }, options.bodyNode);
     const footEl = el("div", { class: "modal-foot" });
     dialog.append(head, bodyEl, footEl);
@@ -379,14 +978,14 @@
       }
       openModal({
         title: options.title,
-        bodyNode: el("p", { class: "confirm-text", text: options.message }),
+        bodyNode: el("p", { class: "confirm-text", text: t(options.message) }),
         onClose: () => finish(false),
         footer: (close) => [
           el("button", { type: "button", class: "btn", text: "Cancel", onclick: () => { finish(false); close(); } }),
           el("button", {
             type: "button",
             class: options.danger === false ? "btn btn-primary" : "btn btn-danger",
-            text: options.confirmLabel || "Confirm",
+            text: t(options.confirmLabel || "Confirm"),
             "data-autofocus": true,
             onclick: () => { finish(true); close(); },
           }),
@@ -401,14 +1000,14 @@
     dom.boot.hidden = false;
     dom.auth.hidden = true;
     dom.shell.hidden = true;
-    dom.bootText.textContent = "Initializing console…";
+    dom.bootText.textContent = t("Initializing console…");
     dom.bootError.hidden = true;
     dom.bootError.textContent = "";
     dom.bootActions.hidden = true;
   }
 
   function showBootError(message) {
-    dom.bootText.textContent = "Console could not start.";
+    dom.bootText.textContent = t("Console could not start.");
     dom.bootError.textContent = message;
     dom.bootError.hidden = false;
     dom.bootActions.hidden = false;
@@ -421,10 +1020,11 @@
     dom.auth.hidden = false;
     dom.setupForm.hidden = !setup;
     dom.loginForm.hidden = setup;
-    dom.authHeading.textContent = setup ? "Set up admin account" : "Sign in";
+    state.authMode = setup ? "setup" : "login";
+    dom.authHeading.textContent = setup ? t("Set up admin account") : t("Sign in");
     dom.authSub.textContent = setup
-      ? "No admin account exists yet. Create the single administrator for this console."
-      : "Enter admin credentials to manage proxy hosts, certificates and WAF policy.";
+      ? t("No admin account exists yet. Create the single administrator for this console.")
+      : t("Enter admin credentials to manage proxy hosts, certificates and WAF policy.");
     setAuthError("");
     setFieldError(dom.setupValidation, "");
     const target = document.getElementById(setup ? "setup-username" : "login-username");
@@ -437,7 +1037,7 @@
       dom.authError.textContent = "";
       return;
     }
-    dom.authError.textContent = message;
+    dom.authError.textContent = t(message);
     dom.authError.hidden = false;
   }
 
@@ -692,7 +1292,7 @@
                   type: "button",
                   class: "btn btn-small btn-danger-ghost",
                   text: "Delete",
-                  "aria-label": `Delete certificate for ${label}`,
+                  "aria-label": tf("Delete certificate for {label}", { label: label }),
                   onclick: () => onDelete(cert),
                 })
               )
@@ -752,6 +1352,7 @@
     );
 
     let updateIdleLabel = "Update";
+    let updateTargetLabel = "latest";
 
     function showFeedback(message, tone) {
       if (!message) {
@@ -761,7 +1362,7 @@
         return;
       }
       feedback.className = `alert alert-${tone || "info"}`;
-      feedback.textContent = message;
+      feedback.textContent = t(message);
       feedback.hidden = false;
     }
 
@@ -778,33 +1379,40 @@
           currentValue.textContent = `v${info.current_version}`;
         }
         if (info && info.error) {
-          showFeedback(`Could not check for updates: ${info.error}`, "warn");
+          showFeedback(tf("Could not check for updates: {error}", { error: info.error }), "warn");
           return;
         }
         if (info && info.update_available) {
-          const latest = info.latest_version ? `v${info.latest_version}` : "a newer release";
-          updateIdleLabel = `Update to ${info.latest_version || "latest"}`;
-          resultText.textContent = `Latest version: ${latest}`;
+          const latest = info.latest_version ? `v${info.latest_version}` : t("a newer release");
+          updateTargetLabel = info.latest_version ? `v${info.latest_version}` : t("a newer release");
+          updateIdleLabel = tf("Update to {version}", { version: info.latest_version || "latest" });
+          resultText.textContent = tf("Latest version: {latest}", { latest: latest });
           updateBtn.textContent = updateIdleLabel;
           updateBtn.hidden = false;
           resultArea.hidden = false;
         } else {
-          resultText.textContent = "You are on the latest version.";
+          resultText.textContent = t("You are on the latest version.");
           resultArea.hidden = false;
         }
       } catch (err) {
         if (err.status === 401) return;
-        showFeedback(`Could not check for updates: ${err.message || "request failed"}`, "warn");
+        showFeedback(
+          tf("Could not check for updates: {error}", { error: err.message || t("request failed") }),
+          "warn"
+        );
       } finally {
         setPending(checkBtn, false, "Checking…", "Check for updates");
       }
     });
 
     updateBtn.addEventListener("click", async () => {
-      const targetLabel = updateIdleLabel.replace(/^Update to /, "");
+      const targetLabel = updateTargetLabel;
       const confirmed = await confirmDialog({
         title: "Install update",
-        message: `Download and replace the running rwaf binary with ${targetLabel}? The rwaf service must be restarted manually to apply the update.`,
+        message: tf(
+          "Download and replace the running rwaf binary with {target}? The rwaf service must be restarted manually to apply the update.",
+          { target: targetLabel }
+        ),
         confirmLabel: "Update now",
         danger: false,
       });
@@ -816,15 +1424,14 @@
         const result = await api("/api/update", { method: "POST" });
         if (!result) throw new Error("Empty update response.");
         if (result.updated) {
-          const versionLabel = result.version ? `v${result.version}` : "the new version";
-          let message = `Updated to ${versionLabel}.`;
+          const versionLabel = result.version ? `v${result.version}` : t("the new version");
+          let message = tf("Updated to {version}.", { version: versionLabel });
           if (result.message) {
             const detail = String(result.message).trim();
             message += detail.endsWith(".") ? ` ${detail}` : ` ${detail}.`;
           }
           if (result.restart_required) {
-            message +=
-              " Restart rwaf (systemctl restart rwaf, rc-service rwaf restart, or Restart-ScheduledTask rwaf) to apply.";
+            message += " " + t("Restart rwaf (systemctl restart rwaf, rc-service rwaf restart, or Restart-ScheduledTask rwaf) to apply.");
           }
           showFeedback(message, "ok");
           toast("Update installed — restart rwaf to apply.", "ok");
@@ -835,7 +1442,7 @@
         updateBtn.hidden = true;
       } catch (err) {
         if (err.status === 401) return;
-        showFeedback(`Update failed: ${err.message || "request failed"}`, "error");
+        showFeedback(tf("Update failed: {error}", { error: err.message || t("request failed") }), "error");
       } finally {
         checkBtn.disabled = false;
         setPending(updateBtn, false, "Updating…", updateIdleLabel);
@@ -892,7 +1499,7 @@
           "stored TLS records"
         ),
         statCard(
-          `Expiring ≤ ${EXPIRY_SOON_DAYS} days`,
+          tf("Expiring ≤ {days} days", { days: EXPIRY_SOON_DAYS }),
           String(expiring.length),
           expiring.length ? "action recommended" : "all clear",
           expiring.length ? "warn" : "ok"
@@ -909,7 +1516,10 @@
           "div",
           null,
           el("p", { class: "eyebrow", text: "Certificate watch" }),
-          el("h2", { id: "expiring-title", text: `Certificates expiring within ${EXPIRY_SOON_DAYS} days` })
+          el("h2", {
+            id: "expiring-title",
+            text: tf("Certificates expiring within {days} days", { days: EXPIRY_SOON_DAYS }),
+          })
         ),
         el("button", { type: "button", class: "btn btn-small", text: "Refresh", onclick: () => navigate("dashboard") })
       )
@@ -944,7 +1554,12 @@
       const tbody = el("tbody");
       for (const cert of expiring) {
         const days = Math.ceil((cert.not_after_unix * 1000 - nowMs) / 86400000);
-        const remaining = days < 0 ? `expired ${Math.abs(days)}d ago` : days === 0 ? "expires today" : `in ${days} days`;
+        const remaining =
+          days < 0
+            ? tf("expired {days}d ago", { days: Math.abs(days) })
+            : days === 0
+              ? t("expires today")
+              : tf("in {days} days", { days: days });
         tbody.appendChild(
           el(
             "tr",
@@ -978,6 +1593,7 @@
           el("th", { scope: "col", text: "Upstream" }),
           el("th", { scope: "col", text: "Certificate" }),
           el("th", { scope: "col", text: "WAF" }),
+          el("th", { scope: "col", text: "Status" }),
           el("th", { scope: "col", class: "col-actions", text: "Actions" })
         )
       )
@@ -997,7 +1613,7 @@
         const certDomains = Array.isArray(cert.domains) ? cert.domains.join(", ") : "";
         certNode = el(
           "span",
-          { class: "mono", title: `Certificate ID: ${cert.id}` },
+          { class: "mono", title: tf("Certificate ID: {id}", { id: cert.id }) },
           el("span", { text: certDomains || cert.id }),
           " ",
           badge(String(cert.status || "unknown"), expiryTone(cert.status))
@@ -1016,6 +1632,11 @@
           el("td", null, badge(host.waf_enabled ? "on" : "off", host.waf_enabled ? "ok" : "neutral")),
           el(
             "td",
+            null,
+            badge(host.enabled === false ? "disabled" : "enabled", host.enabled === false ? "warn" : "ok")
+          ),
+          el(
+            "td",
             { class: "col-actions" },
             el(
               "div",
@@ -1023,15 +1644,25 @@
               el("button", {
                 type: "button",
                 class: "btn btn-small",
+                text: host.enabled === false ? "Enable" : "Disable",
+                "aria-label":
+                  host.enabled === false
+                    ? tf("Enable proxy host {label}", { label: domainLabel })
+                    : tf("Disable proxy host {label}", { label: domainLabel }),
+                onclick: () => handlers.onToggle(host),
+              }),
+              el("button", {
+                type: "button",
+                class: "btn btn-small",
                 text: "Edit",
-                "aria-label": `Edit proxy host ${domainLabel}`,
+                "aria-label": tf("Edit proxy host {label}", { label: domainLabel }),
                 onclick: () => handlers.onEdit(host),
               }),
               el("button", {
                 type: "button",
                 class: "btn btn-small btn-danger-ghost",
                 text: "Delete",
-                "aria-label": `Delete proxy host ${domainLabel}`,
+                "aria-label": tf("Delete proxy host {label}", { label: domainLabel }),
                 onclick: () => handlers.onDelete(host),
               })
             )
@@ -1080,7 +1711,9 @@
 
   function certOptionText(cert) {
     const domains = Array.isArray(cert.domains) ? cert.domains.join(", ") : "";
-    return `${domains || cert.id} — ${cert.source || "custom"} · ${cert.status || "unknown"}`;
+    const source = cert.source === "acme" ? t("acme") : t(String(cert.source || "custom"));
+    const status = t(String(cert.status || "unknown"));
+    return `${domains || cert.id} — ${source} · ${status}`;
   }
 
   function openHostModal(host, onSaved) {
@@ -1155,7 +1788,7 @@
       manualCertSelect.appendChild(
         el("option", {
           value: host.certificate_id,
-          text: `${host.certificate_id} (not found)`,
+          text: `${host.certificate_id} ${t("(not found)")}`,
         })
       );
     }
@@ -1230,6 +1863,9 @@
       manualFields
     );
 
+    const enabledCheckbox = el("input", { id: "host-enabled", type: "checkbox" });
+    enabledCheckbox.checked = isEdit ? host.enabled !== false : true;
+
     const wafCheckbox = el("input", { id: "host-waf", type: "checkbox" });
     wafCheckbox.checked = isEdit ? Boolean(host.waf_enabled) : true;
 
@@ -1252,6 +1888,11 @@
         "Serve HTTPS for these domains using a certificate."
       ),
       sslDetails,
+      checkboxField(
+        "Proxy host enabled",
+        enabledCheckbox,
+        "When disabled, requests for these domains are not proxied and fall back to the default route."
+      ),
       checkboxField(
         "WAF protection enabled",
         wafCheckbox,
@@ -1348,6 +1989,7 @@
         upstream_port: port,
         certificate_id: certificateId || null,
         waf_enabled: wafCheckbox.checked,
+        enabled: enabledCheckbox.checked,
       });
       const saveHost = async (certificateId) => {
         const payload = basePayload(certificateId);
@@ -1368,7 +2010,10 @@
         );
         if (shared) {
           throw new Error(
-            `Existing certificate (${certOptionText(cert)}) is also used by another host. Change that host first or manage it on SSL Certificates.`
+            tf(
+              "Existing certificate ({cert}) is also used by another host. Change that host first or manage it on SSL Certificates.",
+              { cert: certOptionText(cert) }
+            )
           );
         }
         await saveHost(null);
@@ -1418,7 +2063,10 @@
               );
               if (conflict) {
                 throw new Error(
-                  `A certificate already covers one of these domains (${certOptionText(conflict)}). Delete it on SSL Certificates or choose Manual SSL certificate.`
+                  tf(
+                    "A certificate already covers one of these domains ({cert}). Delete it on SSL Certificates or choose Manual SSL certificate.",
+                    { cert: certOptionText(conflict) }
+                  )
                 );
               }
               const created = await api("/api/certificates/acme", {
@@ -1434,6 +2082,7 @@
           }
         }
         await saveHost(certificateId);
+        toast(isEdit ? "Proxy host updated." : "Proxy host created.", "ok");
         closed = true;
         modal.close();
         if (typeof onSaved === "function") {
@@ -1546,12 +2195,38 @@
       }
       listBody.appendChild(
         hostTable(hosts, certs, {
+          onToggle: async (host) => {
+            const nextEnabled = host.enabled === false;
+            try {
+              await api(`/api/hosts/${encodeURIComponent(host.id)}`, {
+                method: "PUT",
+                body: {
+                  domains: host.domains,
+                  scheme: host.scheme || "http",
+                  upstream_host: host.upstream_host,
+                  upstream_port: host.upstream_port,
+                  certificate_id: host.certificate_id || null,
+                  waf_enabled: Boolean(host.waf_enabled),
+                  enabled: nextEnabled,
+                },
+              });
+              toast(nextEnabled ? "Proxy host enabled." : "Proxy host disabled.", "ok");
+              setAlert(alertSlot, "", "error");
+              await reload();
+            } catch (err) {
+              if (err.status === 401) return;
+              setAlert(alertSlot, err.message || "Failed to update proxy host.", "error");
+            }
+          },
           onEdit: (host) => openHostModal(host, () => reload()),
           onDelete: async (host) => {
             const domains = Array.isArray(host.domains) ? host.domains.join(", ") : host.id;
             const confirmed = await confirmDialog({
               title: "Delete proxy host",
-              message: `Remove the route for ${domains}? Requests for these domains will fall back to the default route.`,
+              message: tf(
+                "Remove the route for {domains}? Requests for these domains will fall back to the default route.",
+                { domains: domains }
+              ),
               confirmLabel: "Delete host",
             });
             if (!confirmed) return;
@@ -1709,7 +2384,7 @@
 
     function showAcmeFeedback(message, tone) {
       feedback.className = `alert alert-${tone}`;
-      feedback.textContent = message;
+      feedback.textContent = t(message);
       feedback.hidden = false;
     }
 
@@ -1736,7 +2411,10 @@
         if (err.status === 401) return;
         if (err.status === 501) {
           showAcmeFeedback(
-            `Automatic issuance is not available (${err.message}). Upload a custom certificate in the meantime.`,
+            tf(
+              "Automatic issuance is not available ({error}). Upload a custom certificate in the meantime.",
+              { error: err.message }
+            ),
             "info"
           );
         } else {
@@ -1827,7 +2505,10 @@
           const domains = Array.isArray(cert.domains) ? cert.domains.join(", ") : cert.id;
           const confirmed = await confirmDialog({
             title: "Delete certificate",
-            message: `Remove the certificate for ${domains}? Hosts referencing it must be updated first.`,
+            message: tf(
+              "Remove the certificate for {domains}? Hosts referencing it must be updated first.",
+              { domains: domains }
+            ),
             confirmLabel: "Delete certificate",
           });
           if (!confirmed) return;
@@ -2068,10 +2749,10 @@
         const scoreRaw = (row.querySelector('[data-field="score"]').value || "").trim();
         const score = Number(scoreRaw);
         if (!Number.isInteger(score) || score < 1) {
-          throw new Error(`Rule row ${index + 1}: score must be a positive integer.`);
+          throw new Error(tf("Rule row {row}: score must be a positive integer.", { row: index + 1 }));
         }
         if (pattern === "") {
-          throw new Error(`Rule row ${index + 1}: pattern must not be empty.`);
+          throw new Error(tf("Rule row {row}: pattern must not be empty.", { row: index + 1 }));
         }
         rules.push({ id: id, category: category, kind: kind, pattern: pattern, score: score });
       });
@@ -2125,7 +2806,7 @@
       setPending(saveBtn, true, "Saving…", "Save settings");
       try {
         await api("/api/settings", { method: "PUT", body: payload });
-        successNode.textContent = "Settings saved and applied live.";
+        successNode.textContent = t("Settings saved and applied live.");
         successNode.hidden = false;
         toast("Settings saved and applied.", "ok");
       } catch (err) {
@@ -2175,7 +2856,7 @@
       setupStatus = results[0];
       session = results[1];
     } catch (err) {
-      showBootError(err && err.message ? err.message : "Could not reach the admin API.");
+      showBootError(err && err.message ? err.message : t("Could not reach the admin API."));
       return;
     }
 
@@ -2192,7 +2873,16 @@
     showAuth("login");
   }
 
+  function bindLanguageSelectors() {
+    document.querySelectorAll("[data-lang-select]").forEach((select) => {
+      select.addEventListener("change", () => setLanguage(select.value));
+    });
+    syncLanguageSelectors();
+  }
+
   function init() {
+    applyStaticI18n();
+    bindLanguageSelectors();
     bindAuthForms();
     bindLogout();
     bindNav();
@@ -2200,19 +2890,19 @@
     const bootRetry = document.getElementById("boot-retry");
     if (bootRetry) {
       bootRetry.addEventListener("click", () => {
-        boot().catch((err) => showBootError(err && err.message ? err.message : "Retry failed."));
+        boot().catch((err) => showBootError(err && err.message ? err.message : t("Retry failed.")));
       });
     }
 
     window.addEventListener("unhandledrejection", (event) => {
       const reason = event.reason;
-      const message = reason && reason.message ? reason.message : "Unexpected error.";
-      toast(`Unexpected error: ${message}`, "error");
+      const message = reason && reason.message ? reason.message : t("Unexpected error.");
+      toast(tf("Unexpected error: {message}", { message: message }), "error");
       event.preventDefault();
     });
 
     boot().catch((err) => {
-      showBootError(err && err.message ? err.message : "Unexpected startup error.");
+      showBootError(err && err.message ? err.message : t("Unexpected startup error."));
     });
   }
 

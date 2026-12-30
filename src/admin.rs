@@ -445,6 +445,8 @@ struct HostInput {
     certificate_id: Option<String>,
     #[serde(default = "default_waf_enabled")]
     waf_enabled: bool,
+    #[serde(default = "default_waf_enabled")]
+    enabled: bool,
 }
 
 impl HostInput {
@@ -457,6 +459,7 @@ impl HostInput {
             upstream_port: self.upstream_port,
             certificate_id: self.certificate_id,
             waf_enabled: self.waf_enabled,
+            enabled: self.enabled,
         }
     }
 }

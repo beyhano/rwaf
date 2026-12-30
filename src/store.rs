@@ -292,6 +292,7 @@ mod tests {
                 upstream_port: 8443,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: false,
+                enabled: true,
             }],
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),

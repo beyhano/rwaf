@@ -188,11 +188,11 @@ dashboard statistics.
 | `src/lib.rs` | Crate root, `#![forbid(unsafe_code)]`, module declarations |
 | `src/main.rs` | `#![forbid(unsafe_code)]`, tracing JSON init, config load, store/runtime init, web + admin server start, ACME renewal runtime spawn, Pingora server + HTTP/HTTPS dynamic SNI listeners |
 | `src/config.rs` | Bootstrap JSON config (`serde`, `deny_unknown_fields`), validation, `ConfigError` |
-| `src/state.rs` | Persisted `AppState` model (admin, hosts, certificates, WAF settings, ACME account), defaults, validation |
+| `src/state.rs` | Persisted `AppState` model (admin, hosts with `enabled` flag, certificates, WAF settings, ACME account), defaults, validation |
 | `src/store.rs` | `StateStore` trait, JSON and redb backends, atomic writes, `0600` permissions, `open_store` |
 | `src/certs.rs` | PEM parsing, expiry parsing, `CertStore`, `DynamicCertResolver` (`rustls::server::ResolvesServerCert`) |
 | `src/challenges.rs` | In-memory ACME HTTP-01 challenge token map |
-| `src/routes.rs` | `RouteTable` derived from proxy hosts, `Host` header lookup |
+| `src/routes.rs` | `RouteTable` derived from enabled proxy hosts, `Host` header lookup |
 | `src/runtime.rs` | `Runtime` snapshot and live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard) |
 | `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, embedded SPA assets |
 | `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
@@ -202,7 +202,7 @@ dashboard statistics.
 | `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist, `DynamicGuard` live swap |
 | `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, per-host WAF toggle, upstream selection, short-circuit 403/429, `X-Request-Id`, structured JSON logs |
 | `src/web.rs` | Embedded Axum default router + server lifecycle (bind errors surfaced cleanly) |
-| `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`), compiled in via `include_str!` |
+| `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`) with Türkçe/English/Deutsch i18n, compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |
 | `README.md` / `CHANGELOG.md` | User documentation: features, setup, install, release notes |
 | `install.sh` / `install.ps1` | Linux (systemd or OpenRC service / local) and Windows (Scheduled Task) release installers |

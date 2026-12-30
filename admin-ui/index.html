@@ -8,16 +8,16 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to main content</a>
+  <a class="skip-link" href="#main" data-i18n="Skip to main content">Skip to main content</a>
   <div id="app">
     <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
       <div class="boot-panel">
         <span class="brand-glyph brand-glyph-large" aria-hidden="true">RW</span>
-        <p class="boot-mark">rwaf edge control</p>
-        <p class="boot-text" id="boot-text">Initializing console…</p>
+        <p class="boot-mark" data-i18n="rwaf edge control">rwaf edge control</p>
+        <p class="boot-text" id="boot-text" data-i18n="Initializing console…">Initializing console…</p>
         <div id="boot-error" class="alert alert-error" role="alert" hidden></div>
         <div id="boot-actions" class="boot-actions" hidden>
-          <button id="boot-retry" type="button" class="btn btn-primary">Retry connection</button>
+          <button id="boot-retry" type="button" class="btn btn-primary" data-i18n="Retry connection">Retry connection</button>
         </div>
       </div>
     </div>
@@ -27,7 +27,7 @@
         <div class="auth-brand">
           <span class="brand-glyph" aria-hidden="true">RW</span>
           <div>
-            <p class="eyebrow">rwaf edge control</p>
+            <p class="eyebrow" data-i18n="rwaf edge control">rwaf edge control</p>
             <h1 id="auth-heading">Sign in</h1>
             <p id="auth-sub" class="muted auth-sub"></p>
           </div>
@@ -37,38 +37,45 @@
 
         <form id="setup-form" novalidate hidden>
           <div class="field">
-            <label for="setup-username">Admin username</label>
+            <label for="setup-username" data-i18n="Admin username">Admin username</label>
             <input id="setup-username" name="username" type="text" autocomplete="username" spellcheck="false" required>
           </div>
           <div class="field">
-            <label for="setup-password">Password <span class="hint-inline">min. 8 characters</span></label>
+            <label for="setup-password"><span data-i18n="Password">Password</span> <span class="hint-inline" data-i18n="min. 8 characters">min. 8 characters</span></label>
             <input id="setup-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
           </div>
           <div class="field">
-            <label for="setup-confirm">Confirm password</label>
+            <label for="setup-confirm" data-i18n="Confirm password">Confirm password</label>
             <input id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="8" required>
           </div>
           <p id="setup-validation" class="field-error" role="alert" hidden></p>
           <div class="form-actions">
-            <button id="setup-submit" type="submit" class="btn btn-primary">Create admin account</button>
+            <button id="setup-submit" type="submit" class="btn btn-primary" data-i18n="Create admin account">Create admin account</button>
           </div>
         </form>
 
         <form id="login-form" novalidate hidden>
           <div class="field">
-            <label for="login-username">Username</label>
+            <label for="login-username" data-i18n="Username">Username</label>
             <input id="login-username" name="username" type="text" autocomplete="username" spellcheck="false" required>
           </div>
           <div class="field">
-            <label for="login-password">Password</label>
+            <label for="login-password" data-i18n="Password">Password</label>
             <input id="login-password" name="password" type="password" autocomplete="current-password" required>
           </div>
           <div class="form-actions">
-            <button id="login-submit" type="submit" class="btn btn-primary">Sign in</button>
+            <button id="login-submit" type="submit" class="btn btn-primary" data-i18n="Sign in">Sign in</button>
           </div>
         </form>
 
-        <p class="auth-foot muted">Same-origin API · HttpOnly session cookie · CSRF-protected mutations</p>
+        <p class="auth-foot muted" data-i18n="Same-origin API · HttpOnly session cookie · CSRF-protected mutations">Same-origin API · HttpOnly session cookie · CSRF-protected mutations</p>
+        <div class="auth-lang">
+          <select id="lang-select-auth" class="lang-select" data-lang-select aria-label="Language" data-i18n-aria-label="Language">
+            <option value="tr">Türkçe</option>
+            <option value="en">English</option>
+            <option value="de">Deutsch</option>
+          </select>
+        </div>
       </div>
     </section>
 
@@ -81,23 +88,28 @@
           </div>
           <div class="signal-strip" aria-hidden="true"></div>
           <div class="session-box">
-            <span id="version-label" class="version-label" title="Running rwaf version">rwaf</span>
+            <select id="lang-select" class="lang-select" data-lang-select aria-label="Language" data-i18n-aria-label="Language">
+              <option value="tr">Türkçe</option>
+              <option value="en">English</option>
+              <option value="de">Deutsch</option>
+            </select>
+            <span id="version-label" class="version-label" title="Running rwaf version" data-i18n-title="Running rwaf version">rwaf</span>
             <span class="status-led" aria-hidden="true"></span>
             <span id="user-label" class="user-label">admin</span>
-            <button id="logout-btn" type="button" class="btn btn-ghost btn-small">Log out</button>
+            <button id="logout-btn" type="button" class="btn btn-ghost btn-small" data-i18n="Log out">Log out</button>
           </div>
         </div>
         <nav class="main-nav" aria-label="Primary">
-          <button type="button" class="nav-item" data-view="dashboard" aria-current="page">Dashboard</button>
-          <button type="button" class="nav-item" data-view="hosts">Proxy Hosts</button>
-          <button type="button" class="nav-item" data-view="certificates">SSL Certificates</button>
-          <button type="button" class="nav-item" data-view="settings">Settings</button>
+          <button type="button" class="nav-item" data-view="dashboard" aria-current="page" data-i18n="Dashboard">Dashboard</button>
+          <button type="button" class="nav-item" data-view="hosts" data-i18n="Proxy Hosts">Proxy Hosts</button>
+          <button type="button" class="nav-item" data-view="certificates" data-i18n="SSL Certificates">SSL Certificates</button>
+          <button type="button" class="nav-item" data-view="settings" data-i18n="Settings">Settings</button>
         </nav>
       </header>
       <main id="main" class="main" tabindex="-1">
         <div id="view-root" class="view-root"></div>
       </main>
-      <footer class="footer muted">rwaf admin console · edge proxy and WAF control plane</footer>
+      <footer class="footer muted" data-i18n="rwaf admin console · edge proxy and WAF control plane">rwaf admin console · edge proxy and WAF control plane</footer>
     </div>
 
     <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
