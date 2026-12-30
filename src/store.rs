@@ -352,6 +352,7 @@ mod tests {
                 alerting: crate::state::AlertingSettings::default(),
             },
             acme_account: Some("{\"account\":\"secret\"}".to_string()),
+            acme: None,
             challenge_secret: None,
         }
     }

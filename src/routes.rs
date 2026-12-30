@@ -677,6 +677,7 @@ mod tests {
             }],
             settings: Default::default(),
             acme_account: None,
+            acme: None,
             challenge_secret: None,
         }
     }
