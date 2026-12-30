@@ -558,6 +558,7 @@ struct UpstreamTlsView {
     ca_pem: Option<String>,
     client_cert_pem: Option<String>,
     has_client_key: bool,
+    insecure_skip_verify: bool,
 }
 
 impl From<&UpstreamTlsConfig> for UpstreamTlsView {
@@ -570,6 +571,7 @@ impl From<&UpstreamTlsConfig> for UpstreamTlsView {
                 .client_key_pem
                 .as_deref()
                 .is_some_and(|s| !s.trim().is_empty()),
+            insecure_skip_verify: cfg.insecure_skip_verify,
         }
     }
 }

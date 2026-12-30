@@ -1378,7 +1378,10 @@ impl ProxyHttp for RwafProxy {
             peer.options.read_timeout = Some(pool.read_timeout);
             peer.options.write_timeout = Some(pool.write_timeout);
             if tls && let Some(tls_cfg) = &pool.upstream_tls {
-                if let Some(ca) = &tls_cfg.ca {
+                if tls_cfg.insecure_skip_verify {
+                    peer.options.verify_cert = false;
+                    peer.options.verify_hostname = false;
+                } else if let Some(ca) = &tls_cfg.ca {
                     peer.options.ca = Some(Arc::clone(ca));
                 }
                 if let Some(cert_key) = &tls_cfg.client_cert_key {

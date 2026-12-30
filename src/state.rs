@@ -204,6 +204,8 @@ pub struct UpstreamTlsConfig {
     pub client_cert_pem: Option<String>,
     #[serde(default)]
     pub client_key_pem: Option<String>,
+    #[serde(default)]
+    pub insecure_skip_verify: bool,
 }
 
 impl UpstreamTlsConfig {
@@ -216,11 +218,13 @@ impl UpstreamTlsConfig {
             ca_pem: clean(self.ca_pem),
             client_cert_pem: clean(self.client_cert_pem),
             client_key_pem: clean(self.client_key_pem),
+            insecure_skip_verify: self.insecure_skip_verify,
         };
         if out.sni.is_none()
             && out.ca_pem.is_none()
             && out.client_cert_pem.is_none()
             && out.client_key_pem.is_none()
+            && !out.insecure_skip_verify
         {
             None
         } else {
@@ -2527,6 +2531,7 @@ mod tests {
             ca_pem: None,
             client_cert_pem: Some("cert".to_string()),
             client_key_pem: None,
+            insecure_skip_verify: false,
         });
         assert!(matches!(tls_half.validate(), Err(StateError::Invalid(_))));
 

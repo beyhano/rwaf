@@ -4,9 +4,11 @@ use crate::state::{AppState, CertStatus, UpstreamTlsConfig, normalize_domain};
 use arc_swap::ArcSwap;
 use pingora::protocols::tls::CaType;
 use pingora::utils::tls::{CertKey, WrappedX509, parse_x509};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::WebPkiSupportedAlgorithms;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::sign::CertifiedKey;
-use rustls::{ClientConfig, RootCertStore};
+use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt;
@@ -143,6 +145,7 @@ pub struct CompiledUpstreamTls {
     pub sni: Option<String>,
     pub ca: Option<Arc<CaType>>,
     pub client_cert_key: Option<Arc<CertKey>>,
+    pub insecure_skip_verify: bool,
 }
 
 /// Parses and validates a PEM CA bundle for upstream TLS verification before
@@ -226,7 +229,51 @@ pub fn compile_upstream_tls(cfg: &UpstreamTlsConfig) -> Result<CompiledUpstreamT
         sni,
         ca,
         client_cert_key,
+        insecure_skip_verify: cfg.insecure_skip_verify,
     })
+}
+
+/// Explicitly insecure certificate verifier used only when a host/path sets
+/// `insecure_skip_verify = true`. Hostname and chain validation are skipped,
+/// while TLS handshake signature verification still uses the ring provider.
+#[derive(Debug)]
+struct InsecureServerCertVerifier {
+    supported_algs: WebPkiSupportedAlgorithms,
+}
+
+impl ServerCertVerifier for InsecureServerCertVerifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.supported_algs)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.supported_algs)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.supported_algs.supported_schemes()
+    }
 }
 
 /// Builds a rustls client configuration for HTTP health probes against HTTPS
@@ -259,11 +306,19 @@ pub fn build_health_tls_config(
             roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         }
     }
-    let builder =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|err| CertsError::Build(format!("failed to build TLS client config: {err}")))?
-            .with_root_certificates(roots);
+    let provider = rustls::crypto::ring::default_provider();
+    let supported_algs = provider.signature_verification_algorithms;
+    let base = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|err| CertsError::Build(format!("failed to build TLS client config: {err}")))?;
+    let builder = if tls_cfg.is_some_and(|cfg| cfg.insecure_skip_verify) {
+        base.dangerous()
+            .with_custom_certificate_verifier(Arc::new(InsecureServerCertVerifier {
+                supported_algs,
+            }))
+    } else {
+        base.with_root_certificates(roots)
+    };
     let cert_pem = tls_cfg
         .and_then(|cfg| cfg.client_cert_pem.as_deref())
         .map(str::trim)
@@ -674,6 +729,21 @@ mod tests {
     }
 
     #[test]
+    fn insecure_skip_verify_compiles_and_sets_flag() {
+        let cfg = UpstreamTlsConfig {
+            insecure_skip_verify: true,
+            ..Default::default()
+        };
+        let compiled = compile_upstream_tls(&cfg).expect("compile insecure tls");
+        assert!(compiled.insecure_skip_verify);
+        assert!(compiled.ca.is_none());
+        let normalized = cfg.normalized().expect("insecure flag keeps config");
+        assert!(normalized.insecure_skip_verify);
+        let health = build_health_tls_config(Some(&normalized)).expect("health tls config");
+        assert!(Arc::strong_count(&health) >= 1);
+    }
+
+    #[test]
     fn upstream_ca_and_mtls_client_cert_key_compile_and_reject_invalid() {
         let (ca_pem, _) = generate_self_signed(&["ca.internal"]);
         assert!(parse_upstream_ca_bundle(&ca_pem).is_ok());
@@ -687,6 +757,7 @@ mod tests {
             ca_pem: Some(ca_pem.clone()),
             client_cert_pem: Some(client_cert.clone()),
             client_key_pem: Some(client_key),
+            insecure_skip_verify: false,
         })
         .expect("compile valid upstream tls");
         assert_eq!(compiled.sni.as_deref(), Some("backend.internal"));

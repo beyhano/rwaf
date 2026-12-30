@@ -117,8 +117,10 @@ Single process, single binary:
      `X-Rwaf-Honeypot: 1` and logged as `action: "honeypot"`.
    - Upstream selection (`upstream_peer`): selected default/path pool picks a
      round-robin healthy endpoint, applies per-pool timeouts, and configures
-     HTTPS with optional SNI, custom CA, and mTLS client cert/key; connect
-     failures mark the endpoint unhealthy and retry the next untried endpoint.
+     HTTPS with optional SNI, custom CA, mTLS client cert/key, and explicit
+     `insecure_skip_verify` (disables backend cert/hostname verification for
+     that host/path pool); connect failures mark the endpoint unhealthy and
+     retry the next untried endpoint.
      Background health checks (`routes::health_check_loop`) run TCP connect
      probes by default, or HTTP `GET` probes when a host configured
      `health_check_http` (`path`, optional `expected_status` 200–399 default,

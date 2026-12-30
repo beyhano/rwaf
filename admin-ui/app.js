@@ -582,7 +582,9 @@
       "ACME email must be a valid email address.": "ACME e-postası geçerli bir e-posta adresi olmalıdır.",
       "ACME directory URL must start with http:// or https:// and contain no whitespace.": "ACME dizin URL'si http:// veya https:// ile başlamalı ve boşluk içermemelidir.",
       "ACME email is required when a directory URL is set.": "Bir dizin URL'si ayarlandığında ACME e-postası gereklidir.",
-      "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires ACME email configured in Settings and port 80 reachable from the internet. An existing matching ACME certificate is reused.": "Host'u kaydeder ve yukarıdaki alan adları için bir Let's Encrypt (ACME HTTP-01) sertifikası ister. Ayarlar bölümünde ACME e-postası yapılandırılmış olmasını ve internetten 80 portuna erişilebilirliği gerektirir. Eşleşen mevcut bir ACME sertifikası yeniden kullanılır."
+      "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires ACME email configured in Settings and port 80 reachable from the internet. An existing matching ACME certificate is reused.": "Host'u kaydeder ve yukarıdaki alan adları için bir Let's Encrypt (ACME HTTP-01) sertifikası ister. Ayarlar bölümünde ACME e-postası yapılandırılmış olmasını ve internetten 80 portuna erişilebilirliği gerektirir. Eşleşen mevcut bir ACME sertifikası yeniden kullanılır.",
+      "Skip backend TLS verification (insecure)": "Backend TLS doğrulamasını atla (güvensiz)",
+      "Disables backend certificate and hostname checks. Prefer Backend CA when possible.": "Backend sertifika ve hostname kontrollerini devre dışı bırakır. Mümkünse Backend CA kullanın."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -1147,7 +1149,9 @@
       "ACME email must be a valid email address.": "Die ACME-E-Mail muss eine gültige E-Mail-Adresse sein.",
       "ACME directory URL must start with http:// or https:// and contain no whitespace.": "Die ACME-Verzeichnis-URL muss mit http:// oder https:// beginnen und darf keine Leerzeichen enthalten.",
       "ACME email is required when a directory URL is set.": "Bei gesetzter Verzeichnis-URL ist eine ACME-E-Mail erforderlich.",
-      "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires ACME email configured in Settings and port 80 reachable from the internet. An existing matching ACME certificate is reused.": "Speichert den Host und fordert ein Let's-Encrypt-(ACME-HTTP-01)-Zertifikat für die oben genannten Domains an. Erfordert in den Einstellungen konfigurierte ACME-E-Mail und Port 80 aus dem Internet erreichbar. Ein vorhandenes passendes ACME-Zertifikat wird wiederverwendet."
+      "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires ACME email configured in Settings and port 80 reachable from the internet. An existing matching ACME certificate is reused.": "Speichert den Host und fordert ein Let's-Encrypt-(ACME-HTTP-01)-Zertifikat für die oben genannten Domains an. Erfordert in den Einstellungen konfigurierte ACME-E-Mail und Port 80 aus dem Internet erreichbar. Ein vorhandenes passendes ACME-Zertifikat wird wiederverwendet.",
+      "Skip backend TLS verification (insecure)": "Backend-TLS-Prüfung überspringen (unsicher)",
+      "Disables backend certificate and hostname checks. Prefer Backend CA when possible.": "Deaktiviert Zertifikat- und Hostname-Prüfung des Backends. Wenn möglich, lieber Backend-CA verwenden."
     }
   };
 
@@ -3139,6 +3143,8 @@
       placeholder: "-----BEGIN CERTIFICATE-----",
     });
     if (existingTls && existingTls.ca_pem) tlsCaInput.value = existingTls.ca_pem;
+    const tlsInsecureCheckbox = el("input", { id: "host-tls-insecure", type: "checkbox" });
+    tlsInsecureCheckbox.checked = Boolean(existingTls && existingTls.insecure_skip_verify);
     const tlsCertInput = el("textarea", {
       id: "host-tls-cert",
       rows: "3",
@@ -3170,6 +3176,11 @@
         "Backend CA certificate (PEM)",
         tlsCaInput,
         "Optional private CA bundle used to verify the backend certificate."
+      ),
+      checkboxField(
+        "Skip backend TLS verification (insecure)",
+        tlsInsecureCheckbox,
+        "Disables backend certificate and hostname checks. Prefer Backend CA when possible."
       ),
       field("mTLS client certificate (PEM)", tlsCertInput),
       field(
@@ -3216,6 +3227,11 @@
         placeholder: "-----BEGIN CERTIFICATE-----",
       });
       if (tls && tls.ca_pem) caInput.value = tls.ca_pem;
+      const insecureCheckbox = el("input", {
+        type: "checkbox",
+        class: "route-tls-insecure",
+      });
+      insecureCheckbox.checked = Boolean(tls && tls.insecure_skip_verify);
       const certInput = el("textarea", {
         rows: "2",
         spellcheck: false,
@@ -3242,6 +3258,11 @@
           caInput,
           "Optional private CA bundle used to verify the backend certificate."
         ),
+        checkboxField(
+          "Skip backend TLS verification (insecure)",
+          insecureCheckbox,
+          "Disables backend certificate and hostname checks. Prefer Backend CA when possible."
+        ),
         field("mTLS client certificate (PEM)", certInput),
         field(
           tls && tls.has_client_key
@@ -3258,6 +3279,7 @@
         toggle,
         sniInput,
         caInput,
+        insecureCheckbox,
         certInput,
         keyInput,
         existing: tls,
@@ -3806,6 +3828,7 @@
         if (entry.routeTls.toggle.checked) {
           const prSni = entry.routeTls.sniInput.value.trim() || null;
           const prCaPem = entry.routeTls.caInput.value.trim() || null;
+          const prInsecure = entry.routeTls.insecureCheckbox.checked;
           const prClientCert = entry.routeTls.certInput.value.trim() || null;
           const prClientKey = entry.routeTls.keyInput.value.trim() || null;
           const hasSavedKey = Boolean(entry.routeTls.existing && entry.routeTls.existing.has_client_key);
@@ -3814,12 +3837,13 @@
             (prClientCert ? entry.routeTls.keyInput : entry.routeTls.certInput).focus();
             return;
           }
-          if (prSni || prCaPem || prClientCert || prClientKey) {
+          if (prSni || prCaPem || prClientCert || prClientKey || prInsecure) {
             prTls = {
               sni: prSni,
               ca_pem: prCaPem,
               client_cert_pem: prClientCert,
               client_key_pem: prClientKey,
+              insecure_skip_verify: prInsecure,
             };
           }
         }
@@ -3840,6 +3864,7 @@
       if (hostTlsToggle.checked) {
         const sni = tlsSniInput.value.trim() || null;
         const caPem = tlsCaInput.value.trim() || null;
+        const insecureSkipVerify = tlsInsecureCheckbox.checked;
         const clientCertPem = tlsCertInput.value.trim() || null;
         const clientKeyPem = tlsKeyInput.value.trim() || null;
         const hasSavedKey = Boolean(existingTls && existingTls.has_client_key);
@@ -3848,12 +3873,13 @@
           (clientCertPem ? tlsKeyInput : tlsCertInput).focus();
           return;
         }
-        if (sni || caPem || clientCertPem || clientKeyPem) {
+        if (sni || caPem || clientCertPem || clientKeyPem || insecureSkipVerify) {
           upstreamTls = {
             sni: sni,
             ca_pem: caPem,
             client_cert_pem: clientCertPem,
             client_key_pem: clientKeyPem,
+            insecure_skip_verify: insecureSkipVerify,
           };
         }
       }
@@ -4120,6 +4146,7 @@
                               ca_pem: pr.upstream_tls.ca_pem || null,
                               client_cert_pem: pr.upstream_tls.client_cert_pem || null,
                               client_key_pem: null,
+                              insecure_skip_verify: Boolean(pr.upstream_tls.insecure_skip_verify),
                             }
                           : null,
                       }))
@@ -4130,6 +4157,7 @@
                         ca_pem: host.upstream_tls.ca_pem || null,
                         client_cert_pem: host.upstream_tls.client_cert_pem || null,
                         client_key_pem: null,
+                        insecure_skip_verify: Boolean(host.upstream_tls.insecure_skip_verify),
                       }
                     : null,
                 },

@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.12.0] - 2026-12-31
+
+### Added
+
+- **Upstream TLS `insecure_skip_verify` option:** per-host and per-path-route
+  `upstream_tls.insecure_skip_verify` (default `false`) disables backend
+  certificate chain and hostname verification (equivalent to Caddy's
+  `tls_insecure_skip_verify`) for HTTPS upstreams; also applies to HTTPS
+  health probes. Listed in proxy host/path-route views, editable from the
+  host and path-route TLS editors with an explicit insecure warning, and
+  persisted live. Added unit and live E2E tests covering skip-verify success,
+  default 502 on self-signed backend without CA, and custom CA+SNI success.
+- Version bumped to `0.12.0` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.11.3] - 2026-12-31
 
 ### Fixed
