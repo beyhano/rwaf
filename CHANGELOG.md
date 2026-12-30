@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.12.4] - 2026-12-31
+
+### Changed
+
+- **Log traffic chart palette:** total bars use a light orange gradient and the
+  blocked overlay uses a deep/dark red gradient, with matching legend markers.
+- Version bumped to `0.12.4` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.12.3] - 2026-12-31
 
 ### Changed
