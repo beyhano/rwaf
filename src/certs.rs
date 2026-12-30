@@ -1,5 +1,8 @@
-use crate::state::{AppState, CertStatus, normalize_domain};
+use crate::state::{AppState, CertStatus, UpstreamTlsConfig, normalize_domain};
 use arc_swap::ArcSwap;
+use pingora::protocols::tls::CaType;
+use pingora::utils::tls::{CertKey, WrappedX509, parse_x509};
+use rustls::RootCertStore;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::sign::CertifiedKey;
 use std::collections::HashMap;
@@ -131,6 +134,97 @@ pub fn build_certified_key(cert_pem: &str, key_pem: &str) -> Result<Arc<Certifie
         CertsError::Build(format!("certificate and private key do not match: {err}"))
     })?;
     Ok(Arc::new(certified_key))
+}
+
+#[derive(Debug, Clone)]
+pub struct CompiledUpstreamTls {
+    pub sni: Option<String>,
+    pub ca: Option<Arc<CaType>>,
+    pub client_cert_key: Option<Arc<CertKey>>,
+}
+
+/// Parses and validates a PEM CA bundle for upstream TLS verification before
+/// wrapping into Pingora's `CaType` so malformed DER never panics.
+pub fn parse_upstream_ca_bundle(ca_pem: &str) -> Result<Arc<CaType>, CertsError> {
+    let chain = parse_cert_chain(ca_pem)?;
+    let mut root_store = RootCertStore::empty();
+    let mut wrapped = Vec::with_capacity(chain.len());
+    for cert in chain {
+        x509_parser::parse_x509_certificate(cert.as_ref()).map_err(|err| {
+            CertsError::CertPem(format!("invalid X.509 CA certificate DER: {err}"))
+        })?;
+        root_store.add(cert.clone()).map_err(|err| {
+            CertsError::CertPem(format!("failed to add CA certificate to root store: {err}"))
+        })?;
+        wrapped.push(WrappedX509::new(cert.as_ref().to_vec(), parse_x509));
+    }
+    Ok(Arc::from(wrapped.into_boxed_slice()))
+}
+
+/// Parses, verifies key match, and validates DER encoding for an upstream mTLS
+/// client certificate and private key before constructing Pingora's `CertKey`.
+pub fn build_upstream_client_cert_key(
+    cert_pem: &str,
+    key_pem: &str,
+) -> Result<Arc<CertKey>, CertsError> {
+    let _ = build_certified_key(cert_pem, key_pem)?;
+    let chain = parse_cert_chain(cert_pem)?;
+    let mut cert_ders = Vec::with_capacity(chain.len());
+    for cert in chain {
+        x509_parser::parse_x509_certificate(cert.as_ref()).map_err(|err| {
+            CertsError::CertPem(format!("invalid X.509 client certificate DER: {err}"))
+        })?;
+        cert_ders.push(cert.as_ref().to_vec());
+    }
+    let key_der = parse_private_key(key_pem)?.secret_der().to_vec();
+    if PrivateKeyDer::try_from(key_der.clone()).is_err() {
+        return Err(CertsError::KeyPem(
+            "unsupported or invalid client private key DER format".to_string(),
+        ));
+    }
+    Ok(Arc::new(CertKey::new(cert_ders, key_der)))
+}
+
+/// Compiles optional upstream TLS/mTLS settings into runtime Pingora/rustls types.
+pub fn compile_upstream_tls(cfg: &UpstreamTlsConfig) -> Result<CompiledUpstreamTls, CertsError> {
+    let sni = cfg
+        .sni
+        .as_deref()
+        .map(normalize_domain)
+        .filter(|s| !s.is_empty());
+    let ca = match cfg
+        .ca_pem
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(pem) => Some(parse_upstream_ca_bundle(pem)?),
+        None => None,
+    };
+    let cert_pem = cfg
+        .client_cert_pem
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let key_pem = cfg
+        .client_key_pem
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let client_cert_key = match (cert_pem, key_pem) {
+        (Some(cert), Some(key)) => Some(build_upstream_client_cert_key(cert, key)?),
+        (None, None) => None,
+        _ => {
+            return Err(CertsError::Build(
+                "both client_cert_pem and client_key_pem are required for mTLS".to_string(),
+            ));
+        }
+    };
+    Ok(CompiledUpstreamTls {
+        sni,
+        ca,
+        client_cert_key,
+    })
 }
 
 #[derive(Debug, Default)]
@@ -514,5 +608,29 @@ mod tests {
         ));
         assert!(resolver.resolve_name(Some("new.test")).is_some());
         assert!(resolver.resolve_name(Some("bad.test")).is_none());
+    }
+
+    #[test]
+    fn upstream_ca_and_mtls_client_cert_key_compile_and_reject_invalid() {
+        let (ca_pem, _) = generate_self_signed(&["ca.internal"]);
+        assert!(parse_upstream_ca_bundle(&ca_pem).is_ok());
+        assert!(parse_upstream_ca_bundle("not-a-pem").is_err());
+
+        let (client_cert, client_key) = generate_self_signed(&["rwaf-client.internal"]);
+        let (_, other_key) = generate_self_signed(&["other.internal"]);
+
+        let compiled = compile_upstream_tls(&UpstreamTlsConfig {
+            sni: Some("Backend.Internal.".to_string()),
+            ca_pem: Some(ca_pem.clone()),
+            client_cert_pem: Some(client_cert.clone()),
+            client_key_pem: Some(client_key),
+        })
+        .expect("compile valid upstream tls");
+        assert_eq!(compiled.sni.as_deref(), Some("backend.internal"));
+        assert!(compiled.ca.is_some());
+        assert!(compiled.client_cert_key.is_some());
+
+        assert!(build_upstream_client_cert_key(&client_cert, &other_key).is_err());
+        assert!(build_upstream_client_cert_key("bad", "bad").is_err());
     }
 }

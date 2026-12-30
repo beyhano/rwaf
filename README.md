@@ -26,7 +26,8 @@ all run in the same process, and the admin frontend is embedded into the binary.
   category toggles (`sqli`, `xss`, `lfi`, `rce`, `scanner`), `Auto` / `Custom` /
   `Off` body inspection (`content_types`, `excluded_paths`), `Block` and
   `Monitor` modes, content-negotiated HTML/JSON block pages, response security
-  header hardening (`response_filter`), forwarding headers
+  header hardening (`response_filter`), outbound request header cleanup +
+  authoritative forwarding headers and UUIDv4 `X-Request-Id`
   (`upstream_request_filter`), GeoIP `.mmdb` country filtering (`maxminddb`),
   stateless SHA-256 Proof-of-Work JS Challenge (`sha2` + `hmac`) with
   GeoIP/score-threshold/per-host triggers, non-blocking in-memory ring buffer +
@@ -35,10 +36,12 @@ all run in the same process, and the admin frontend is embedded into the binary.
   `X-Request-Id`).
 - **Nginx Proxy Manager-like management:** Proxy Hosts CRUD (domain → upstream
   HTTP/HTTPS, multi-upstream round-robin failover with passive retry, active TCP
-  health checks and per-host timeouts, SSL certificate enable/source selection,
-  per-host enable/disable, body limit override, WAF toggle, and per-domain WAF
-  policy overrides), WAF/rate-limit/CIDR/rules/security-header settings, SSL
-  certificate upload, ACME HTTP-01 issuance and automatic renewal.
+  health checks and per-host timeouts, path-based routing to separate upstream
+  pools, backend TLS with custom SNI/CA/mTLS, SSL certificate enable/source
+  selection, per-host enable/disable, body limit override, WAF toggle, and
+  per-domain WAF policy overrides), WAF/rate-limit/CIDR/rules/request-header/
+  security-header/honeypot settings, SSL certificate upload, ACME HTTP-01
+  issuance and automatic renewal.
 - **Dynamic TLS:** SNI-based rustls certificate resolver over `ArcSwap<CertStore>`
   (unknown SNI fails closed); HTTP/2 enabled on the HTTPS listener.
 - **Multiple listeners:** `http_listen` (plain HTTP) and/or `https.listen` (TLS)
@@ -91,7 +94,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.6.0`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.7.0`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -106,7 +109,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.6.0` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.7.0` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -155,18 +158,26 @@ On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
    (Argon2 password hash stored in state; there is no default password).
 3. Use the screens:
    - **Dashboard** — host/certificate counts and certificates expiring within 30 days.
-   - **Proxy Hosts** — add domain → upstream mappings (scheme/host/port, SSL
-     certificate toggle with source **Let's Encrypt (ACME)** or **Manual SSL
-     certificate**, WAF on/off, host enabled/disabled), edit, delete. Each row
-     shows an enabled/disabled status and has an **Enable/Disable** action; the
-     edit modal has a **Proxy host enabled** checkbox. Disabled hosts are not
-     routed (requests fall back to the default route). Let's Encrypt reuses a
-     matching ACME certificate or requests one for the host domains on save;
-     Manual can select an uploaded certificate or paste a new PEM
-     certificate/key inline.
+   - **Proxy Hosts** — add domain → upstream mappings (scheme/host/port,
+     additional failover upstreams, per-host connect/read/write timeouts and
+     TCP health-check interval, path-based routing pools, backend TLS/mTLS/SNI,
+     SSL certificate toggle with source **Let's Encrypt (ACME)** or **Manual SSL
+     certificate**, WAF on/off and per-domain WAF policy, host enabled/disabled),
+     edit, delete. Each row shows status/certificate/WAF badges and has an
+     **Enable/Disable** action; the edit modal has a **Proxy host enabled**
+     checkbox. Disabled hosts are not routed (requests fall back to the default
+     route). Let's Encrypt reuses a matching ACME certificate or requests one
+     for the host domains on save; Manual can select an uploaded certificate or
+     paste a new PEM certificate/key inline.
    - **SSL Certificates** — upload PEM certificate/key, request Let's Encrypt
      (HTTP-01), see status/expiry/last error, delete (blocked while in use).
-   - **Settings** — rate limit, anomaly threshold, IP blocklist, custom WAF rules.
+   - **Logs** — live request logs with action filters (`allow`, `block`,
+     `monitor`, `challenge`, `honeypot`), search by request ID/IP/host/rule,
+     pagination and clear.
+   - **Settings** — rate limit (per-IP and per-URI), anomaly threshold, CIDR
+     allowlist/blocklist/trusted proxies, rule mode/builtin categories/body
+     inspection, WAF custom rules, request header cleanup, honeypot routing,
+     GeoIP country rules, JS challenge policy, and response security headers.
 
 Language: the admin UI supports Türkçe / English / Deutsch via the selector on
 the login screen and masthead (`localStorage` key `rwaf.lang`; initial language
@@ -190,7 +201,9 @@ environment variable):
   "web": { "listen": "0.0.0.0:9001" },
   "admin": { "listen": "0.0.0.0:9090" },
   "storage": { "backend": "json", "path": "data/state.json" },
-  "acme": { "email": "admin@example.com", "directory_url": null }
+  "acme": { "email": "admin@example.com", "directory_url": null },
+  "geoip": null,
+  "logs": null
 }
 ```
 
@@ -243,6 +256,36 @@ sync with any config schema change (see `AGENTS.md`).
   active certificates; `certificate_id` is used for consistency checks and
   delete-in-use protection.
 - DNS-01 (wildcard certificates) is not implemented yet.
+
+## Backend routing, honeypot and header hygiene
+
+- **Path-based routing:** each proxy host can define `path_routes` with
+  `path_prefix` (normalized, unique), `scheme`, `upstream_host`,
+  `upstream_port`, optional `extra_upstreams`, connect/read/write timeouts, and
+  optional `upstream_tls`. Longest matching prefix on a segment boundary wins
+  (`/api/v2` over `/api`; `/apiv2` does not match `/api`); unmatched paths use
+  the host's default upstream pool.
+- **Upstream pools & failover:** default and path pools select endpoints
+  round-robin, prefer healthy endpoints, retry the next untried endpoint on
+  connect failure (`fail_to_connect`), and run background TCP health probes
+  (`health_check_interval_secs`, default 10s when multiple upstreams exist).
+- **Backend TLS / mTLS / SNI:** `upstream_tls` supports `sni` override,
+  `ca_pem` custom CA verification, and `client_cert_pem` + `client_key_pem`
+  mTLS. Private keys are validated/compiled before save, never returned by the
+  API (`has_client_key`), and preserved on update when the key input is left
+  empty.
+- **Honeypot routing:** with `settings.honeypot.enabled`, WAF-blocked requests
+  (or requests reaching `score_threshold` when set) are silently forwarded to the
+  configured decoy upstream instead of returning `403`; the backend receives
+  `X-Rwaf-Honeypot: 1` and logs record `action: "honeypot"`. Large streaming
+  bodies inspected after upstream selection still return `403` on a body WAF
+  hit (pre-read body decisions up to the retry buffer can route to honeypot).
+- **Request header hygiene:** `settings.request_headers` controls outbound
+  sanitization: default strip list plus custom `strip_headers`; untrusted peers
+  cannot spoof `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`,
+  `X-Forwarded-Host`, `Forwarded`, `True-Client-IP`, or `CF-Connecting-IP`.
+  `X-Request-Id` is a per-request UUIDv4 also written to logs, responses, and
+  block pages for end-to-end correlation.
 
 ## Version and self-update
 
@@ -303,7 +346,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.6.0    # pin a release
+sh ./install.sh --version v0.7.0    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -330,7 +373,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.6.0
+.\install.ps1 -Version v0.7.0
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -369,7 +412,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.6.0 && git push origin v0.6.0`.
+- Create a release: `git tag v0.7.0 && git push origin v0.7.0`.
 
 ## Troubleshooting
 

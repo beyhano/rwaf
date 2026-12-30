@@ -4,6 +4,56 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.7.0] - 2026-12-30
+
+### Added
+
+- **Path-based upstream routing (`PathRoute`):** per-host URL prefix routes
+  (`path_prefix`, `scheme`, `upstream_host`, `upstream_port`, `extra_upstreams`,
+  connect/read/write timeouts, optional `upstream_tls`). Longest prefix matching
+  on segment boundaries (`/api/v2` wins over `/api`, `/apiv2` stays default);
+  prefixes normalized/validated with duplicates rejected. Each path route owns a
+  round-robin/failover/health-checked upstream pool.
+- **Honeypot routing:** global `honeypot` settings (`enabled`, `scheme`,
+  `upstream_host`, `upstream_port`, `score_threshold`, `route_blocked_waf`).
+  WAF-blocked requests (or suspicious scores at/above `score_threshold`) are
+  silently sent to the decoy backend instead of returning 403, receiving the
+  `X-Rwaf-Honeypot` marker; logs record `action: "honeypot"` (`honeypot_requests`
+  stat) and the admin UI exposes settings plus dashboard/logs counters.
+- **Backend TLS / mTLS / SNI (`UpstreamTlsConfig`):** optional `upstream_tls`
+  for host default and path-route pools with SNI override, custom CA bundle
+  verification, and mTLS client certificate/key. Validated and compiled before
+  persistence; client private keys are redacted from API views
+  (`has_client_key`) and preserved across host/path updates when omitted.
+- **Outbound request header hygiene (`request_headers` settings):** configurable
+  `enabled`, `strip_spoofing_headers`, and custom `strip_headers`. Removes
+  proxy trace headers (`proxy`, `via`, `x-original-url`, `x-rewrite-url`,
+  `x-forwarded-prefix`, `x-custom-ip-authorization`) and untrusted client-IP
+  headers (`forwarded`, `true-client-ip`, `cf-connecting-ip`), then writes
+  authoritative `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`, and
+  `X-Forwarded-Host` (untrusted peers cannot spoof them).
+- **UUIDv4 request IDs:** `generate_request_id` (getrandom with fallback)
+  replaces the numeric counter. The same UUID appears in the response
+  `X-Request-Id`, backend request header, block page/JSON response, structured
+  logs, and log search; legacy numeric log `request_id` values still
+  deserialize.
+- **Admin API & UI (EN/TR/DE):** host modal editors for additional upstreams,
+  timeouts, health checks, path routes (including per-path timeouts and TLS/mTLS),
+  backend TLS/mTLS/SNI; Settings sections for request header cleanup and
+  honeypot routing; host/table indicators and logs honeypot stats.
+
+### Changed
+
+- `upstream_peer` builds `HttpPeer` from the selected path/default pool with
+  round-robin/failover endpoint selection, pool timeouts, SNI, CA and mTLS
+  client cert/key; `fail_to_connect` retries the next untried upstream.
+- `upstream_request_filter` sanitizes spoofed/internal headers before writing
+  authoritative forwarding headers and `X-Request-Id`.
+- State/API validation and tests cover path routes, upstream TLS/mTLS, honeypot,
+  request headers, failover/health checks and request ID propagation.
+- Version bumped to `0.7.0` across `Cargo.toml`, `Cargo.lock`, `README.md`, and
+  `install.sh`.
+
 ## [0.6.0] - 2026-12-30
 
 ### Added

@@ -1,5 +1,8 @@
-use crate::state::SecurityHeadersSettings;
-use pingora::http::ResponseHeader;
+use crate::state::{
+    DEFAULT_STRIPPED_REQUEST_HEADERS, RequestHeadersSettings, SecurityHeadersSettings,
+    UNTRUSTED_CLIENT_IP_HEADERS,
+};
+use pingora::http::{RequestHeader, ResponseHeader};
 use serde_json::json;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +85,7 @@ fn escape_html(input: &str) -> String {
 pub fn build_block_response(
     status: u16,
     reason: &'static str,
-    request_id: u64,
+    request_id: &str,
     format: ResponseFormat,
 ) -> (String, &'static str) {
     let title = status_title(status);
@@ -100,6 +103,7 @@ pub fn build_block_response(
         ResponseFormat::Html => {
             let message = status_message(status, reason);
             let safe_reason = escape_html(reason);
+            let safe_request_id = escape_html(request_id);
             let body = format!(
                 "<!DOCTYPE html>\
 <html lang=\"en\">\
@@ -125,12 +129,45 @@ dd{{margin:0;color:#e8eef3;overflow-wrap:anywhere}}\
 <p class=\"code\">HTTP {status}</p>\
 <h1>{title}</h1>\
 <p>{message}</p>\
-<dl><dt>Reason</dt><dd>{safe_reason}</dd><dt>Request ID</dt><dd>{request_id}</dd></dl>\
+<dl><dt>Reason</dt><dd>{safe_reason}</dd><dt>Request ID</dt><dd>{safe_request_id}</dd></dl>\
 </main>\
 </body>\
 </html>"
             );
             (body, "text/html; charset=utf-8")
+        }
+    }
+}
+
+/// Removes spoofable/internal headers from outbound upstream requests before
+/// authoritative forwarding headers are written.
+pub fn sanitize_upstream_request_headers(
+    req: &mut RequestHeader,
+    settings: &RequestHeadersSettings,
+    peer_trusted: bool,
+) {
+    if !peer_trusted {
+        for name in ["x-real-ip", "x-forwarded-proto", "x-forwarded-host"] {
+            req.remove_header(name);
+        }
+    }
+    if !settings.enabled {
+        return;
+    }
+    if settings.strip_spoofing_headers {
+        for name in DEFAULT_STRIPPED_REQUEST_HEADERS {
+            req.remove_header(name);
+        }
+        if !peer_trusted {
+            for name in UNTRUSTED_CLIENT_IP_HEADERS {
+                req.remove_header(name);
+            }
+        }
+    }
+    for name in &settings.strip_headers {
+        let lower = name.trim().to_ascii_lowercase();
+        if !lower.is_empty() {
+            req.remove_header(&lower);
         }
     }
 }
@@ -234,31 +271,110 @@ mod tests {
 
         for (status, reason, title) in cases {
             let (json_body, json_ct) =
-                build_block_response(status, reason, 42, ResponseFormat::Json);
+                build_block_response(status, reason, "req-42", ResponseFormat::Json);
             assert_eq!(json_ct, "application/json; charset=utf-8");
             let parsed: Value = serde_json::from_str(&json_body).unwrap();
             assert_eq!(parsed["error"], title);
             assert_eq!(parsed["status"], status);
             assert_eq!(parsed["reason"], reason);
-            assert_eq!(parsed["request_id"], 42);
+            assert_eq!(parsed["request_id"], "req-42");
 
             let (html_body, html_ct) =
-                build_block_response(status, reason, 42, ResponseFormat::Html);
+                build_block_response(status, reason, "req-42", ResponseFormat::Html);
             assert_eq!(html_ct, "text/html; charset=utf-8");
             assert!(html_body.starts_with("<!DOCTYPE html>"));
             assert!(html_body.contains(&format!("HTTP {status}")));
             assert!(html_body.contains(title));
             assert!(html_body.contains(reason));
-            assert!(html_body.contains("42"));
+            assert!(html_body.contains("req-42"));
         }
     }
 
     #[test]
     fn html_response_escapes_reason() {
-        let (html_body, _) =
-            build_block_response(403, "<script>alert(1)</script>", 7, ResponseFormat::Html);
+        let (html_body, _) = build_block_response(
+            403,
+            "<script>alert(1)</script>",
+            "<b>7</b>",
+            ResponseFormat::Html,
+        );
         assert!(!html_body.contains("<script>alert(1)</script>"));
         assert!(html_body.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!html_body.contains("<b>7</b>"));
+        assert!(html_body.contains("&lt;b&gt;7&lt;/b&gt;"));
+    }
+
+    #[test]
+    fn sanitize_upstream_request_headers_strips_spoofed_and_custom_headers() {
+        let settings = RequestHeadersSettings {
+            enabled: true,
+            strip_spoofing_headers: true,
+            strip_headers: vec!["X-Internal-Secret".to_string()],
+        };
+        let mut req = RequestHeader::build("GET", b"/", None).unwrap();
+        req.insert_header("X-Original-URL", "/admin").unwrap();
+        req.insert_header("X-Rewrite-URL", "/admin").unwrap();
+        req.insert_header("X-Forwarded-Prefix", "/internal")
+            .unwrap();
+        req.insert_header("Proxy", "http://evil.test").unwrap();
+        req.insert_header("Via", "1.1 fake").unwrap();
+        req.insert_header("X-Custom-IP-Authorization", "127.0.0.1")
+            .unwrap();
+        req.insert_header("Forwarded", "for=1.2.3.4").unwrap();
+        req.insert_header("True-Client-IP", "1.2.3.4").unwrap();
+        req.insert_header("CF-Connecting-IP", "1.2.3.4").unwrap();
+        req.insert_header("X-Real-IP", "1.2.3.4").unwrap();
+        req.insert_header("X-Forwarded-Proto", "https").unwrap();
+        req.insert_header("X-Forwarded-Host", "evil.test").unwrap();
+        req.insert_header("X-Internal-Secret", "topsecret").unwrap();
+        req.insert_header("X-App-Header", "keep").unwrap();
+
+        sanitize_upstream_request_headers(&mut req, &settings, false);
+        for removed in [
+            "x-original-url",
+            "x-rewrite-url",
+            "x-forwarded-prefix",
+            "proxy",
+            "via",
+            "x-custom-ip-authorization",
+            "forwarded",
+            "true-client-ip",
+            "cf-connecting-ip",
+            "x-real-ip",
+            "x-forwarded-proto",
+            "x-forwarded-host",
+            "x-internal-secret",
+        ] {
+            assert!(
+                req.headers.get(removed).is_none(),
+                "expected {removed} to be stripped"
+            );
+        }
+        assert_eq!(
+            req.headers
+                .get("x-app-header")
+                .and_then(|v| v.to_str().ok()),
+            Some("keep")
+        );
+
+        let mut trusted_req = RequestHeader::build("GET", b"/", None).unwrap();
+        trusted_req
+            .insert_header("Forwarded", "for=203.0.113.10")
+            .unwrap();
+        trusted_req
+            .insert_header("CF-Connecting-IP", "203.0.113.10")
+            .unwrap();
+        trusted_req
+            .insert_header("X-Original-URL", "/admin")
+            .unwrap();
+        trusted_req
+            .insert_header("X-Internal-Secret", "drop")
+            .unwrap();
+        sanitize_upstream_request_headers(&mut trusted_req, &settings, true);
+        assert!(trusted_req.headers.get("forwarded").is_some());
+        assert!(trusted_req.headers.get("cf-connecting-ip").is_some());
+        assert!(trusted_req.headers.get("x-original-url").is_none());
+        assert!(trusted_req.headers.get("x-internal-secret").is_none());
     }
 
     #[test]

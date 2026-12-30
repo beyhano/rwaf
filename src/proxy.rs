@@ -6,7 +6,10 @@ use crate::js_challenge::{
 };
 use crate::logs::{LogAction, LogEntry, LogStore};
 use crate::ratelimit::{DynamicGuard, TrafficVerdict};
-use crate::response::{apply_security_headers, build_block_response, negotiate_format};
+use crate::response::{
+    apply_security_headers, build_block_response, negotiate_format,
+    sanitize_upstream_request_headers,
+};
 use crate::routes::{HostRoute, RouteTable};
 use crate::state::UpstreamScheme;
 use crate::waf::{MatchedRule, WafEngine};
@@ -87,8 +90,48 @@ fn acme_token_from_path(path: &str) -> Option<&str> {
     Some(token)
 }
 
+pub fn generate_request_id() -> String {
+    static FALLBACK_COUNTER: AtomicU64 = AtomicU64::new(1);
+    let mut bytes = [0u8; 16];
+    if let Err(err) = getrandom::fill(&mut bytes) {
+        tracing::error!(error = %err, "getrandom failed while generating request id");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = u64::from(std::process::id());
+        let seq = FALLBACK_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let hi = (nanos as u64) ^ pid.rotate_left(17);
+        let lo = ((nanos >> 64) as u64) ^ seq;
+        bytes[..8].copy_from_slice(&hi.to_le_bytes());
+        bytes[8..].copy_from_slice(&lo.to_le_bytes());
+    }
+    // RFC 4122 UUID version 4 and variant 1 bits.
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
+    )
+}
+
 pub struct RequestCtx {
-    pub request_id: u64,
+    pub request_id: String,
     pub started_at: std::time::Instant,
     pub method: String,
     pub req_path: String,
@@ -98,8 +141,11 @@ pub struct RequestCtx {
     pub country: Option<String>,
     pub original_host: Option<String>,
     pub is_https: bool,
+    pub selected_path_route: Option<usize>,
     pub selected_upstream: Option<usize>,
     pub tried_upstreams: Vec<usize>,
+    pub route_to_honeypot: bool,
+    pub honeypot_target: Option<(UpstreamScheme, String, u16)>,
     pub risk_score: u32,
     pub matched_rules: Vec<MatchedRule>,
     pub blocked: bool,
@@ -200,7 +246,6 @@ pub struct RwafProxy {
     js_challenge: Arc<JsChallengeEngine>,
     logs: Arc<LogStore>,
     web_upstream: SocketAddr,
-    next_request_id: AtomicU64,
 }
 
 impl RwafProxy {
@@ -224,7 +269,6 @@ impl RwafProxy {
             js_challenge,
             logs,
             web_upstream,
-            next_request_id: AtomicU64::new(1),
         }
     }
 
@@ -269,7 +313,7 @@ fn rule_ids_text(matched: &[MatchedRule]) -> String {
 }
 
 fn log_blocked(
-    request_id: u64,
+    request_id: &str,
     client_ip: Option<IpAddr>,
     reason: &'static str,
     risk_score: u32,
@@ -278,7 +322,7 @@ fn log_blocked(
     let ip = client_ip_text(client_ip);
     let rules = rule_ids_text(matched);
     tracing::warn!(
-        request_id,
+        request_id = %request_id,
         client_ip = %ip,
         reason,
         risk_score,
@@ -287,9 +331,9 @@ fn log_blocked(
     );
 }
 
-async fn write_short_circuit(session: &mut Session, status: u16, request_id: u64) -> Result<()> {
+async fn write_short_circuit(session: &mut Session, status: u16, request_id: &str) -> Result<()> {
     let mut header = ResponseHeader::build(status, None)?;
-    header.insert_header("X-Request-Id", request_id.to_string())?;
+    header.insert_header("X-Request-Id", request_id)?;
     header.insert_header("Content-Length", "0")?;
     if status == 429 {
         header.insert_header("Retry-After", "1")?;
@@ -302,7 +346,7 @@ async fn write_block_response(
     session: &mut Session,
     status: u16,
     reason: &'static str,
-    request_id: u64,
+    request_id: &str,
 ) -> Result<()> {
     let accept = session
         .req_header()
@@ -317,7 +361,7 @@ async fn write_block_response(
     let (body, content_type) =
         build_block_response(status, reason, request_id, negotiate_format(accept));
     let mut header = ResponseHeader::build(status, None)?;
-    header.insert_header("X-Request-Id", request_id.to_string())?;
+    header.insert_header("X-Request-Id", request_id)?;
     header.insert_header("Content-Type", content_type)?;
     header.insert_header("Content-Length", body.len().to_string())?;
     header.insert_header("Cache-Control", "no-store")?;
@@ -340,12 +384,12 @@ async fn write_block_response(
 
 async fn write_acme_challenge(
     session: &mut Session,
-    request_id: u64,
+    request_id: &str,
     key_authorization: &str,
 ) -> Result<()> {
     let body = Bytes::from(key_authorization.to_owned());
     let mut header = ResponseHeader::build(200, None)?;
-    header.insert_header("X-Request-Id", request_id.to_string())?;
+    header.insert_header("X-Request-Id", request_id)?;
     header.insert_header("Content-Type", "text/plain; charset=utf-8")?;
     header.insert_header("Content-Length", body.len().to_string())?;
     session.set_keepalive(None);
@@ -360,7 +404,7 @@ async fn write_js_challenge_response(
     token: &str,
     difficulty_bits: u8,
     redirect_path: &str,
-    request_id: u64,
+    request_id: &str,
 ) -> Result<()> {
     let accept = session
         .req_header()
@@ -377,7 +421,7 @@ async fn write_js_challenge_response(
     }
     let body = render_challenge_html(token, difficulty_bits, redirect_path, request_id);
     let mut header = ResponseHeader::build(403, None)?;
-    header.insert_header("X-Request-Id", request_id.to_string())?;
+    header.insert_header("X-Request-Id", request_id)?;
     header.insert_header("X-Rwaf-Challenge", "required")?;
     header.insert_header("Content-Type", "text/html; charset=utf-8")?;
     header.insert_header("Content-Length", body.len().to_string())?;
@@ -402,7 +446,7 @@ async fn handle_challenge_submission(
     client_ip: Option<IpAddr>,
     host_key: &str,
     is_https: bool,
-    request_id: u64,
+    request_id: &str,
 ) -> Result<(bool, u16, &'static str)> {
     let Some(ip) = client_ip else {
         write_block_response(session, 403, "invalid_challenge", request_id).await?;
@@ -442,7 +486,7 @@ async fn handle_challenge_submission(
     if negotiate_format(accept) == crate::response::ResponseFormat::Json {
         let body = Bytes::from_static(br#"{"ok":true}"#);
         let mut header = ResponseHeader::build(200, None)?;
-        header.insert_header("X-Request-Id", request_id.to_string())?;
+        header.insert_header("X-Request-Id", request_id)?;
         header.insert_header("Set-Cookie", cookie)?;
         header.insert_header("Content-Type", "application/json; charset=utf-8")?;
         header.insert_header("Content-Length", body.len().to_string())?;
@@ -456,7 +500,7 @@ async fn handle_challenge_submission(
     } else {
         let location = sanitize_redirect(&redirect);
         let mut header = ResponseHeader::build(303, None)?;
-        header.insert_header("X-Request-Id", request_id.to_string())?;
+        header.insert_header("X-Request-Id", request_id)?;
         header.insert_header("Set-Cookie", cookie)?;
         header.insert_header("Location", location)?;
         header.insert_header("Content-Length", "0")?;
@@ -474,9 +518,8 @@ impl ProxyHttp for RwafProxy {
     type CTX = RequestCtx;
 
     fn new_ctx(&self) -> Self::CTX {
-        let request_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
         RequestCtx {
-            request_id,
+            request_id: generate_request_id(),
             started_at: std::time::Instant::now(),
             method: String::new(),
             req_path: String::new(),
@@ -486,8 +529,11 @@ impl ProxyHttp for RwafProxy {
             country: None,
             original_host: None,
             is_https: false,
+            selected_path_route: None,
             selected_upstream: None,
             tried_upstreams: Vec::new(),
+            route_to_honeypot: false,
+            honeypot_target: None,
             risk_score: 0,
             matched_rules: Vec::new(),
             blocked: false,
@@ -522,11 +568,11 @@ impl ProxyHttp for RwafProxy {
             match key_authorization {
                 Some(key_authorization) => {
                     ctx.block_status = Some(200);
-                    write_acme_challenge(session, ctx.request_id, &key_authorization).await?;
+                    write_acme_challenge(session, &ctx.request_id, &key_authorization).await?;
                 }
                 None => {
                     ctx.block_status = Some(404);
-                    write_short_circuit(session, 404, ctx.request_id).await?;
+                    write_short_circuit(session, 404, &ctx.request_id).await?;
                 }
             }
             return Ok(true);
@@ -571,30 +617,30 @@ impl ProxyHttp for RwafProxy {
         let allowlisted =
             match pre_waf_request_decision(&self.guard, client_ip, &host_key, &req_path) {
                 TrafficDecision::Blacklist => {
-                    log_blocked(ctx.request_id, client_ip, "blacklist", 0, &[]);
+                    log_blocked(&ctx.request_id, client_ip, "blacklist", 0, &[]);
                     ctx.blocked = true;
                     ctx.log_action = LogAction::Block;
                     ctx.log_reason = "blacklist";
                     ctx.block_status = Some(403);
-                    write_block_response(session, 403, "blacklist", ctx.request_id).await?;
+                    write_block_response(session, 403, "blacklist", &ctx.request_id).await?;
                     return Ok(true);
                 }
                 TrafficDecision::RateLimit => {
-                    log_blocked(ctx.request_id, client_ip, "rate_limit", 0, &[]);
+                    log_blocked(&ctx.request_id, client_ip, "rate_limit", 0, &[]);
                     ctx.blocked = true;
                     ctx.log_action = LogAction::Block;
                     ctx.log_reason = "rate_limit";
                     ctx.block_status = Some(429);
-                    write_block_response(session, 429, "rate_limit", ctx.request_id).await?;
+                    write_block_response(session, 429, "rate_limit", &ctx.request_id).await?;
                     return Ok(true);
                 }
                 TrafficDecision::UriRateLimit => {
-                    log_blocked(ctx.request_id, client_ip, "uri_rate_limit", 0, &[]);
+                    log_blocked(&ctx.request_id, client_ip, "uri_rate_limit", 0, &[]);
                     ctx.blocked = true;
                     ctx.log_action = LogAction::Block;
                     ctx.log_reason = "uri_rate_limit";
                     ctx.block_status = Some(429);
-                    write_block_response(session, 429, "uri_rate_limit", ctx.request_id).await?;
+                    write_block_response(session, 429, "uri_rate_limit", &ctx.request_id).await?;
                     return Ok(true);
                 }
                 TrafficDecision::Allowlist => true,
@@ -615,7 +661,7 @@ impl ProxyHttp for RwafProxy {
                 client_ip,
                 &host_key,
                 ctx.is_https,
-                ctx.request_id,
+                &ctx.request_id,
             )
             .await?;
             ctx.log_action = if ok {
@@ -631,6 +677,9 @@ impl ProxyHttp for RwafProxy {
         let host_route = raw_host
             .as_deref()
             .and_then(|host| self.routes.load().lookup_host_header(host));
+        ctx.selected_path_route = host_route
+            .as_deref()
+            .and_then(|route| route.match_path_route(&req_path));
         ctx.host_route = host_route;
         ctx.max_request_body_bytes =
             effective_max_body_bytes(&self.engine, ctx.host_route.as_deref());
@@ -638,22 +687,22 @@ impl ProxyHttp for RwafProxy {
         let parsed_content_length = parse_content_length(session.req_header());
         match parsed_content_length {
             Some(Err(())) => {
-                log_blocked(ctx.request_id, client_ip, "invalid_content_length", 0, &[]);
+                log_blocked(&ctx.request_id, client_ip, "invalid_content_length", 0, &[]);
                 ctx.blocked = true;
                 ctx.log_action = LogAction::Block;
                 ctx.log_reason = "invalid_content_length";
                 ctx.block_status = Some(400);
-                write_block_response(session, 400, "invalid_content_length", ctx.request_id)
+                write_block_response(session, 400, "invalid_content_length", &ctx.request_id)
                     .await?;
                 return Ok(true);
             }
             Some(Ok(len)) if ctx.max_request_body_bytes.is_some_and(|max| len > max) => {
-                log_blocked(ctx.request_id, client_ip, "payload_too_large", 0, &[]);
+                log_blocked(&ctx.request_id, client_ip, "payload_too_large", 0, &[]);
                 ctx.blocked = true;
                 ctx.log_action = LogAction::Block;
                 ctx.log_reason = "payload_too_large";
                 ctx.block_status = Some(413);
-                write_block_response(session, 413, "payload_too_large", ctx.request_id).await?;
+                write_block_response(session, 413, "payload_too_large", &ctx.request_id).await?;
                 return Ok(true);
             }
             _ => {}
@@ -679,7 +728,7 @@ impl ProxyHttp for RwafProxy {
             if geo_action == GeoIpAction::Block {
                 let ip_text = client_ip_text(Some(ip));
                 tracing::warn!(
-                    request_id = ctx.request_id,
+                    request_id = %ctx.request_id,
                     client_ip = %ip_text,
                     country = country.as_deref().unwrap_or("unknown"),
                     reason = "geoip",
@@ -689,7 +738,7 @@ impl ProxyHttp for RwafProxy {
                 ctx.log_action = LogAction::Block;
                 ctx.log_reason = "geoip";
                 ctx.block_status = Some(403);
-                write_block_response(session, 403, "geoip", ctx.request_id).await?;
+                write_block_response(session, 403, "geoip", &ctx.request_id).await?;
                 return Ok(true);
             }
             let pre_waf_challenge = geo_action == GeoIpAction::Challenge
@@ -709,7 +758,7 @@ impl ProxyHttp for RwafProxy {
                 let (token, bits) = self
                     .js_challenge
                     .issue_challenge_token(ip, &host_key, now_unix);
-                log_blocked(ctx.request_id, Some(ip), "js_challenge", 0, &[]);
+                log_blocked(&ctx.request_id, Some(ip), "js_challenge", 0, &[]);
                 ctx.blocked = true;
                 ctx.log_action = LogAction::Challenge;
                 ctx.log_reason = "js_challenge";
@@ -719,13 +768,14 @@ impl ProxyHttp for RwafProxy {
                     &token,
                     bits,
                     &redirect_target,
-                    ctx.request_id,
+                    &ctx.request_id,
                 )
                 .await?;
                 return Ok(true);
             }
         }
 
+        let honeypot = self.engine.honeypot();
         let waf_enabled = ctx
             .host_route
             .as_ref()
@@ -761,27 +811,49 @@ impl ProxyHttp for RwafProxy {
             ctx.risk_score = verdict.score;
             ctx.matched_rules = verdict.matched;
             if verdict.blocked {
-                log_blocked(
-                    ctx.request_id,
-                    client_ip,
-                    "waf",
-                    verdict.score,
-                    &ctx.matched_rules,
-                );
-                ctx.blocked = true;
-                ctx.log_action = LogAction::Block;
-                ctx.log_reason = "waf";
-                ctx.block_status = Some(403);
-                write_block_response(session, 403, "waf", ctx.request_id).await?;
-                return Ok(true);
+                if honeypot.enabled && honeypot.route_blocked_waf {
+                    ctx.route_to_honeypot = true;
+                    ctx.honeypot_target = Some((
+                        honeypot.scheme,
+                        honeypot.upstream_host.clone(),
+                        honeypot.upstream_port,
+                    ));
+                    ctx.log_action = LogAction::Honeypot;
+                    ctx.log_reason = "honeypot";
+                    let ip = client_ip_text(client_ip);
+                    let rules = rule_ids_text(&ctx.matched_rules);
+                    tracing::warn!(
+                        request_id = %ctx.request_id,
+                        client_ip = %ip,
+                        reason = "honeypot",
+                        action = "honeypot",
+                        risk_score = verdict.score,
+                        matched_rules = %rules,
+                        "request silently routed to honeypot"
+                    );
+                } else {
+                    log_blocked(
+                        &ctx.request_id,
+                        client_ip,
+                        "waf",
+                        verdict.score,
+                        &ctx.matched_rules,
+                    );
+                    ctx.blocked = true;
+                    ctx.log_action = LogAction::Block;
+                    ctx.log_reason = "waf";
+                    ctx.block_status = Some(403);
+                    write_block_response(session, 403, "waf", &ctx.request_id).await?;
+                    return Ok(true);
+                }
             }
-            if verdict.would_block {
+            if !ctx.route_to_honeypot && verdict.would_block {
                 ctx.log_action = LogAction::Monitor;
                 ctx.log_reason = "waf_monitor";
                 let ip = client_ip_text(client_ip);
                 let rules = rule_ids_text(&ctx.matched_rules);
                 tracing::warn!(
-                    request_id = ctx.request_id,
+                    request_id = %ctx.request_id,
                     client_ip = %ip,
                     reason = "waf_monitor",
                     action = "monitor",
@@ -791,7 +863,8 @@ impl ProxyHttp for RwafProxy {
                 );
             }
 
-            if let Some(inspect_limit) = ctx.body_inspect_limit
+            if !ctx.route_to_honeypot
+                && let Some(inspect_limit) = ctx.body_inspect_limit
                 && !session.is_body_empty()
             {
                 let pre_read_limit = inspect_limit.min(PINGORA_RETRY_BUFFER_LIMIT);
@@ -812,7 +885,7 @@ impl ProxyHttp for RwafProxy {
                                     (pre_buf.len() as u64).saturating_add(chunk.len() as u64);
                                 if ctx.max_request_body_bytes.is_some_and(|max| next_len > max) {
                                     log_blocked(
-                                        ctx.request_id,
+                                        &ctx.request_id,
                                         client_ip,
                                         "payload_too_large",
                                         ctx.risk_score,
@@ -826,7 +899,7 @@ impl ProxyHttp for RwafProxy {
                                         session,
                                         413,
                                         "payload_too_large",
-                                        ctx.request_id,
+                                        &ctx.request_id,
                                     )
                                     .await?;
                                     return Ok(true);
@@ -851,27 +924,49 @@ impl ProxyHttp for RwafProxy {
                         ctx.risk_score = body_verdict.score;
                         ctx.matched_rules = body_verdict.matched;
                         if body_verdict.blocked {
-                            log_blocked(
-                                ctx.request_id,
-                                client_ip,
-                                "waf_body",
-                                ctx.risk_score,
-                                &ctx.matched_rules,
-                            );
-                            ctx.blocked = true;
-                            ctx.log_action = LogAction::Block;
-                            ctx.log_reason = "waf_body";
-                            ctx.block_status = Some(403);
-                            write_block_response(session, 403, "waf", ctx.request_id).await?;
-                            return Ok(true);
+                            if honeypot.enabled && honeypot.route_blocked_waf {
+                                ctx.route_to_honeypot = true;
+                                ctx.honeypot_target = Some((
+                                    honeypot.scheme,
+                                    honeypot.upstream_host.clone(),
+                                    honeypot.upstream_port,
+                                ));
+                                ctx.log_action = LogAction::Honeypot;
+                                ctx.log_reason = "honeypot";
+                                let ip = client_ip_text(client_ip);
+                                let rules = rule_ids_text(&ctx.matched_rules);
+                                tracing::warn!(
+                                    request_id = %ctx.request_id,
+                                    client_ip = %ip,
+                                    reason = "honeypot",
+                                    action = "honeypot",
+                                    risk_score = ctx.risk_score,
+                                    matched_rules = %rules,
+                                    "request body silently routed to honeypot"
+                                );
+                            } else {
+                                log_blocked(
+                                    &ctx.request_id,
+                                    client_ip,
+                                    "waf_body",
+                                    ctx.risk_score,
+                                    &ctx.matched_rules,
+                                );
+                                ctx.blocked = true;
+                                ctx.log_action = LogAction::Block;
+                                ctx.log_reason = "waf_body";
+                                ctx.block_status = Some(403);
+                                write_block_response(session, 403, "waf", &ctx.request_id).await?;
+                                return Ok(true);
+                            }
                         }
-                        if body_verdict.would_block {
+                        if !ctx.route_to_honeypot && body_verdict.would_block {
                             ctx.log_action = LogAction::Monitor;
                             ctx.log_reason = "waf_monitor";
                             let ip = client_ip_text(client_ip);
                             let rules = rule_ids_text(&ctx.matched_rules);
                             tracing::warn!(
-                                request_id = ctx.request_id,
+                                request_id = %ctx.request_id,
                                 client_ip = %ip,
                                 reason = "waf_monitor",
                                 action = "monitor",
@@ -889,6 +984,35 @@ impl ProxyHttp for RwafProxy {
             }
 
             if !ctx.blocked
+                && !ctx.route_to_honeypot
+                && honeypot.enabled
+                && honeypot
+                    .score_threshold
+                    .is_some_and(|threshold| ctx.risk_score >= threshold)
+            {
+                ctx.route_to_honeypot = true;
+                ctx.honeypot_target = Some((
+                    honeypot.scheme,
+                    honeypot.upstream_host.clone(),
+                    honeypot.upstream_port,
+                ));
+                ctx.log_action = LogAction::Honeypot;
+                ctx.log_reason = "honeypot";
+                let ip = client_ip_text(client_ip);
+                let rules = rule_ids_text(&ctx.matched_rules);
+                tracing::warn!(
+                    request_id = %ctx.request_id,
+                    client_ip = %ip,
+                    reason = "honeypot",
+                    action = "honeypot",
+                    risk_score = ctx.risk_score,
+                    matched_rules = %rules,
+                    "suspicious score silently routed to honeypot"
+                );
+            }
+
+            if !ctx.blocked
+                && !ctx.route_to_honeypot
                 && self.js_challenge.should_challenge_score(ctx.risk_score)
                 && let Some(ip) = client_ip
                 && !self.js_challenge.has_valid_pass_cookie(
@@ -902,7 +1026,7 @@ impl ProxyHttp for RwafProxy {
                     .js_challenge
                     .issue_challenge_token(ip, &host_key, now_unix);
                 log_blocked(
-                    ctx.request_id,
+                    &ctx.request_id,
                     Some(ip),
                     "js_challenge_score",
                     ctx.risk_score,
@@ -917,7 +1041,7 @@ impl ProxyHttp for RwafProxy {
                     &token,
                     bits,
                     &redirect_target,
-                    ctx.request_id,
+                    &ctx.request_id,
                 )
                 .await?;
                 return Ok(true);
@@ -952,7 +1076,7 @@ impl ProxyHttp for RwafProxy {
             ctx.body_inspect_buf.clear();
             *body = None;
             log_blocked(
-                ctx.request_id,
+                &ctx.request_id,
                 ctx.client_ip,
                 "payload_too_large",
                 ctx.risk_score,
@@ -968,6 +1092,7 @@ impl ProxyHttp for RwafProxy {
 
         if ctx.waf_active
             && !ctx.body_inspected
+            && !ctx.route_to_honeypot
             && let Some(limit) = ctx.body_inspect_limit
         {
             let incoming = body.take();
@@ -993,7 +1118,7 @@ impl ProxyHttp for RwafProxy {
                     ctx.body_inspect_buf.clear();
                     *body = None;
                     log_blocked(
-                        ctx.request_id,
+                        &ctx.request_id,
                         ctx.client_ip,
                         "waf_body",
                         ctx.risk_score,
@@ -1012,7 +1137,7 @@ impl ProxyHttp for RwafProxy {
                     let ip = client_ip_text(ctx.client_ip);
                     let rules = rule_ids_text(&ctx.matched_rules);
                     tracing::warn!(
-                        request_id = ctx.request_id,
+                        request_id = %ctx.request_id,
                         client_ip = %ip,
                         reason = "waf_monitor",
                         action = "monitor",
@@ -1051,11 +1176,11 @@ impl ProxyHttp for RwafProxy {
                     session,
                     status,
                     ctx.block_reason.unwrap_or("blocked"),
-                    ctx.request_id,
+                    &ctx.request_id,
                 )
                 .await
             {
-                tracing::debug!(error = %err, request_id = ctx.request_id, "failed to send block response");
+                tracing::debug!(error = %err, request_id = %ctx.request_id, "failed to send block response");
             }
             return FailToProxy {
                 error_code: status,
@@ -1092,16 +1217,18 @@ impl ProxyHttp for RwafProxy {
         ctx: &mut Self::CTX,
         mut e: Box<Error>,
     ) -> Box<Error> {
-        if let Some(route) = &ctx.host_route
+        if !ctx.route_to_honeypot
+            && let Some(route) = &ctx.host_route
             && let Some(idx) = ctx.selected_upstream
         {
-            route.mark_unhealthy(idx);
+            let pool = route.pool_for(ctx.selected_path_route);
+            pool.mark_unhealthy(idx);
             if !ctx.tried_upstreams.contains(&idx) {
                 ctx.tried_upstreams.push(idx);
             }
-            if route.has_untried_upstream(&ctx.tried_upstreams) {
+            if pool.has_untried_upstream(&ctx.tried_upstreams) {
                 tracing::warn!(
-                    request_id = ctx.request_id,
+                    request_id = %ctx.request_id,
                     host_id = %route.host_id,
                     failed_upstream = %peer._address,
                     error = %e,
@@ -1118,19 +1245,38 @@ impl ProxyHttp for RwafProxy {
         _session: &mut Session,
         ctx: &mut Self::CTX,
     ) -> Result<Box<HttpPeer>> {
+        if let Some((scheme, host, port)) = &ctx.honeypot_target {
+            ctx.selected_upstream = None;
+            let tls = *scheme == UpstreamScheme::Https;
+            let sni = if tls { host.clone() } else { String::new() };
+            let peer = HttpPeer::new((host.as_str(), *port), tls, sni);
+            return Ok(Box::new(peer));
+        }
         if let Some(route) = &ctx.host_route {
-            let (idx, endpoint) = route.select_upstream(&ctx.tried_upstreams);
+            let pool = route.pool_for(ctx.selected_path_route);
+            let (idx, endpoint) = pool.select_upstream(&ctx.tried_upstreams);
             ctx.selected_upstream = Some(idx);
-            let tls = route.scheme == UpstreamScheme::Https;
+            let tls = pool.scheme == UpstreamScheme::Https;
             let sni = if tls {
-                endpoint.host.clone()
+                pool.upstream_tls
+                    .as_ref()
+                    .and_then(|t| t.sni.clone())
+                    .unwrap_or_else(|| endpoint.host.clone())
             } else {
                 String::new()
             };
             let mut peer = HttpPeer::new((endpoint.host.as_str(), endpoint.port), tls, sni);
-            peer.options.connection_timeout = Some(route.connect_timeout);
-            peer.options.read_timeout = Some(route.read_timeout);
-            peer.options.write_timeout = Some(route.write_timeout);
+            peer.options.connection_timeout = Some(pool.connect_timeout);
+            peer.options.read_timeout = Some(pool.read_timeout);
+            peer.options.write_timeout = Some(pool.write_timeout);
+            if tls && let Some(tls_cfg) = &pool.upstream_tls {
+                if let Some(ca) = &tls_cfg.ca {
+                    peer.options.ca = Some(Arc::clone(ca));
+                }
+                if let Some(cert_key) = &tls_cfg.client_cert_key {
+                    peer.client_cert_key = Some(Arc::clone(cert_key));
+                }
+            }
             return Ok(Box::new(peer));
         }
         ctx.selected_upstream = None;
@@ -1147,15 +1293,21 @@ impl ProxyHttp for RwafProxy {
     where
         Self::CTX: Send + Sync,
     {
-        upstream_request.insert_header("X-Request-Id", ctx.request_id.to_string())?;
-        if let Some(client_ip) = ctx.client_ip {
-            upstream_request.insert_header("X-Real-IP", client_ip.to_string())?;
-        }
         let existing_xff = upstream_request
             .headers
             .get("x-forwarded-for")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
+        let req_headers_settings = self.engine.request_headers();
+        sanitize_upstream_request_headers(
+            upstream_request,
+            &req_headers_settings,
+            ctx.peer_trusted,
+        );
+        upstream_request.insert_header("X-Request-Id", ctx.request_id.as_str())?;
+        if let Some(client_ip) = ctx.client_ip {
+            upstream_request.insert_header("X-Real-IP", client_ip.to_string())?;
+        }
         if let Some(xff) =
             build_forwarded_for(ctx.peer_ip, ctx.peer_trusted, existing_xff.as_deref())
         {
@@ -1167,6 +1319,9 @@ impl ProxyHttp for RwafProxy {
         )?;
         if let Some(host) = &ctx.original_host {
             upstream_request.insert_header("X-Forwarded-Host", host.as_str())?;
+        }
+        if ctx.route_to_honeypot {
+            upstream_request.insert_header("X-Rwaf-Honeypot", "1")?;
         }
         Ok(())
     }
@@ -1180,7 +1335,7 @@ impl ProxyHttp for RwafProxy {
     where
         Self::CTX: Send + Sync,
     {
-        upstream_response.insert_header("X-Request-Id", ctx.request_id.to_string())?;
+        upstream_response.insert_header("X-Request-Id", ctx.request_id.as_str())?;
         let security_headers = self.engine.security_headers();
         apply_security_headers(upstream_response, &security_headers, ctx.is_https)?;
         Ok(())
@@ -1205,7 +1360,7 @@ impl ProxyHttp for RwafProxy {
         let _ = self.logs.record(LogEntry {
             id: 0,
             timestamp_unix: unix_now_secs(),
-            request_id: ctx.request_id,
+            request_id: ctx.request_id.clone(),
             client_ip: ip.clone(),
             country: ctx.country.clone(),
             method: ctx.method.clone(),
@@ -1222,7 +1377,7 @@ impl ProxyHttp for RwafProxy {
             return;
         }
         tracing::info!(
-            request_id = ctx.request_id,
+            request_id = %ctx.request_id,
             client_ip = %ip,
             risk_score = ctx.risk_score,
             status,
@@ -1351,11 +1506,13 @@ mod tests {
     }
 
     #[test]
-    fn request_ids_increment_per_request() {
+    fn request_ids_are_unique_uuid_v4_per_request() {
         let proxy = test_proxy();
         let first = <RwafProxy as ProxyHttp>::new_ctx(&proxy);
         let second = <RwafProxy as ProxyHttp>::new_ctx(&proxy);
-        assert_eq!(first.request_id + 1, second.request_id);
+        assert_ne!(first.request_id, second.request_id);
+        assert_eq!(first.request_id.len(), 36);
+        assert_eq!(second.request_id.len(), 36);
         assert!(!first.blocked);
         assert!(first.host_route.is_none());
     }
@@ -1446,6 +1603,8 @@ mod tests {
                     waf_policy: None,
                     enabled: true,
                     max_request_body_bytes: Some(512),
+                    path_routes: Vec::new(),
+                    upstream_tls: None,
                 },
                 crate::state::ProxyHost {
                     id: "h2".to_string(),
@@ -1464,6 +1623,8 @@ mod tests {
                     waf_policy: None,
                     enabled: true,
                     max_request_body_bytes: None,
+                    path_routes: Vec::new(),
+                    upstream_tls: None,
                 },
             ],
             ..Default::default()
@@ -1540,5 +1701,27 @@ mod tests {
         assert!(ready);
         assert!(overflow.is_none());
         assert_eq!(short, b"abc");
+    }
+
+    #[test]
+    fn generate_request_id_produces_valid_unique_uuid_v4() {
+        let a = generate_request_id();
+        let b = generate_request_id();
+        assert_ne!(a, b);
+        for id in [&a, &b] {
+            assert_eq!(id.len(), 36);
+            let bytes = id.as_bytes();
+            assert_eq!(bytes[8], b'-');
+            assert_eq!(bytes[13], b'-');
+            assert_eq!(bytes[14], b'4');
+            assert_eq!(bytes[18], b'-');
+            assert!(matches!(bytes[19], b'8' | b'9' | b'a' | b'b'));
+            assert_eq!(bytes[23], b'-');
+            assert!(
+                id.bytes()
+                    .enumerate()
+                    .all(|(i, c)| matches!(i, 8 | 13 | 18 | 23) || c.is_ascii_hexdigit())
+            );
+        }
     }
 }

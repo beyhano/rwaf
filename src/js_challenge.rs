@@ -197,10 +197,11 @@ pub fn render_challenge_html(
     token: &str,
     difficulty_bits: u8,
     redirect_path: &str,
-    request_id: u64,
+    request_id: &str,
 ) -> String {
     let safe_token = escape_html(token);
     let safe_redirect = escape_html(&sanitize_redirect(redirect_path));
+    let safe_request_id = escape_html(request_id);
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -232,7 +233,7 @@ p{{margin:0 0 14px;color:#9aa9b6;font-size:.9rem}}
 <input type="hidden" name="solution" id="sol" value="">
 <input type="hidden" name="redirect" value="{safe_redirect}">
 </form>
-<div class="meta">Request ID: {request_id}</div>
+<div class="meta">Request ID: {safe_request_id}</div>
 </main>
 <script>
 (function(){{
@@ -614,12 +615,12 @@ mod tests {
 
     #[test]
     fn render_challenge_html_escapes_inputs() {
-        let html = render_challenge_html("tok\"<>", 12, "/ok?x=\"1\"", 77);
+        let html = render_challenge_html("tok\"<>", 12, "/ok?x=\"1\"", "req-<77>");
         assert!(html.contains("action=\"/.well-known/rwaf-challenge\""));
         assert!(html.contains("var bits = 12;"));
         assert!(html.contains("tok&quot;&lt;&gt;"));
         assert!(html.contains("/ok?x=&quot;1&quot;"));
-        assert!(html.contains("Request ID: 77"));
+        assert!(html.contains("Request ID: req-&lt;77&gt;"));
     }
 
     #[test]

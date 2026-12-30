@@ -5,7 +5,7 @@ use crate::geoip::{DynamicGeoIp, GeoIpDb, GeoIpError};
 use crate::js_challenge::JsChallengeEngine;
 use crate::logs::{DEFAULT_RING_CAPACITY, LogStore};
 use crate::ratelimit::{DynamicGuard, GuardError, TrafficGuard};
-use crate::routes::RouteTable;
+use crate::routes::{RouteBuildError, RouteTable};
 use crate::state::{AppState, StateError, WafSettings};
 use crate::store::{StateStore, StoreError};
 use crate::waf::{WafEngine, WafError};
@@ -106,6 +106,15 @@ impl From<GuardError> for RuntimeError {
 impl From<GeoIpError> for RuntimeError {
     fn from(err: GeoIpError) -> Self {
         RuntimeError::GeoIp(err)
+    }
+}
+
+impl From<RouteBuildError> for RuntimeError {
+    fn from(err: RouteBuildError) -> Self {
+        match err {
+            RouteBuildError::Waf(err) => RuntimeError::Waf(err),
+            RouteBuildError::Certs(err) => RuntimeError::Certs(err),
+        }
     }
 }
 
@@ -352,6 +361,8 @@ mod tests {
                 waf_policy: None,
                 enabled: true,
                 max_request_body_bytes: None,
+                path_routes: Vec::new(),
+                upstream_tls: None,
             }],
             certificates: Vec::new(),
             settings: WafSettings {
@@ -382,6 +393,8 @@ mod tests {
                 rule_mode: crate::state::RuleMode::Auto,
                 disabled_builtin_categories: Vec::new(),
                 body_inspection: crate::state::BodyInspectionSettings::default(),
+                request_headers: crate::state::RequestHeadersSettings::default(),
+                honeypot: crate::state::HoneypotSettings::default(),
             },
             acme_account: None,
             challenge_secret: None,
@@ -518,6 +531,8 @@ mod tests {
             waf_policy: None,
             enabled: true,
             max_request_body_bytes: None,
+            path_routes: Vec::new(),
+            upstream_tls: None,
         });
         assert!(matches!(
             runtime.apply(duplicate_domains),
@@ -586,6 +601,8 @@ mod tests {
                 waf_policy: None,
                 enabled: true,
                 max_request_body_bytes: None,
+                path_routes: Vec::new(),
+                upstream_tls: None,
             }],
             certificates: vec![active_cert("cert-1", &["example.test"])],
             settings: baseline_state().settings,
@@ -686,6 +703,8 @@ mod tests {
                     waf_policy: None,
                     enabled: true,
                     max_request_body_bytes: None,
+                    path_routes: Vec::new(),
+                    upstream_tls: None,
                 };
                 barrier.wait();
                 runtime

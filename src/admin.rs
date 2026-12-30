@@ -4,8 +4,9 @@ use crate::certs::{
 use crate::logs::{LogAction, LogQuery};
 use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
-    AdminAccount, CertSource, CertStatus, CertificateRecord, HostWafPolicy, ProxyHost,
-    UpstreamScheme, UpstreamTarget, WafSettings, normalize_domain,
+    AdminAccount, CertSource, CertStatus, CertificateRecord, HostWafPolicy, PathRoute, ProxyHost,
+    UpstreamScheme, UpstreamTarget, UpstreamTlsConfig, WafSettings, normalize_domain,
+    normalize_path_prefix,
 };
 use crate::update::{UpdateError, UpdateResult, UpdateStatus};
 use argon2::{
@@ -475,6 +476,35 @@ struct HostInput {
     enabled: bool,
     #[serde(default)]
     max_request_body_bytes: Option<u64>,
+    #[serde(default)]
+    path_routes: Vec<PathRoute>,
+    #[serde(default)]
+    upstream_tls: Option<UpstreamTlsConfig>,
+}
+
+fn normalize_path_route(mut route: PathRoute) -> PathRoute {
+    route.path_prefix = normalize_path_prefix(&route.path_prefix);
+    route.upstream_tls = route.upstream_tls.and_then(|cfg| cfg.normalized());
+    route
+}
+
+fn merge_preserved_tls_key(
+    incoming: Option<UpstreamTlsConfig>,
+    existing: Option<&UpstreamTlsConfig>,
+) -> Option<UpstreamTlsConfig> {
+    let mut cfg = incoming?.normalized()?;
+    if cfg.client_cert_pem.is_some()
+        && cfg.client_key_pem.is_none()
+        && let Some(prev) = existing
+        && let Some(prev_key) = prev
+            .client_key_pem
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        cfg.client_key_pem = Some(prev_key.to_string());
+    }
+    Some(cfg)
 }
 
 impl HostInput {
@@ -496,6 +526,110 @@ impl HostInput {
             waf_policy: self.waf_policy,
             enabled: self.enabled,
             max_request_body_bytes: self.max_request_body_bytes,
+            path_routes: self
+                .path_routes
+                .into_iter()
+                .map(normalize_path_route)
+                .collect(),
+            upstream_tls: self.upstream_tls.and_then(|cfg| cfg.normalized()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct UpstreamTlsView {
+    sni: Option<String>,
+    ca_pem: Option<String>,
+    client_cert_pem: Option<String>,
+    has_client_key: bool,
+}
+
+impl From<&UpstreamTlsConfig> for UpstreamTlsView {
+    fn from(cfg: &UpstreamTlsConfig) -> Self {
+        Self {
+            sni: cfg.sni.clone(),
+            ca_pem: cfg.ca_pem.clone(),
+            client_cert_pem: cfg.client_cert_pem.clone(),
+            has_client_key: cfg
+                .client_key_pem
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PathRouteView {
+    path_prefix: String,
+    scheme: UpstreamScheme,
+    upstream_host: String,
+    upstream_port: u16,
+    extra_upstreams: Vec<UpstreamTarget>,
+    connect_timeout_ms: Option<u64>,
+    read_timeout_ms: Option<u64>,
+    write_timeout_ms: Option<u64>,
+    upstream_tls: Option<UpstreamTlsView>,
+}
+
+impl From<&PathRoute> for PathRouteView {
+    fn from(route: &PathRoute) -> Self {
+        Self {
+            path_prefix: route.path_prefix.clone(),
+            scheme: route.scheme,
+            upstream_host: route.upstream_host.clone(),
+            upstream_port: route.upstream_port,
+            extra_upstreams: route.extra_upstreams.clone(),
+            connect_timeout_ms: route.connect_timeout_ms,
+            read_timeout_ms: route.read_timeout_ms,
+            write_timeout_ms: route.write_timeout_ms,
+            upstream_tls: route.upstream_tls.as_ref().map(UpstreamTlsView::from),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ProxyHostView {
+    id: String,
+    domains: Vec<String>,
+    scheme: UpstreamScheme,
+    upstream_host: String,
+    upstream_port: u16,
+    extra_upstreams: Vec<UpstreamTarget>,
+    connect_timeout_ms: Option<u64>,
+    read_timeout_ms: Option<u64>,
+    write_timeout_ms: Option<u64>,
+    health_check_interval_secs: Option<u64>,
+    certificate_id: Option<String>,
+    waf_enabled: bool,
+    challenge_enabled: bool,
+    waf_policy: Option<HostWafPolicy>,
+    enabled: bool,
+    max_request_body_bytes: Option<u64>,
+    path_routes: Vec<PathRouteView>,
+    upstream_tls: Option<UpstreamTlsView>,
+}
+
+impl From<&ProxyHost> for ProxyHostView {
+    fn from(host: &ProxyHost) -> Self {
+        Self {
+            id: host.id.clone(),
+            domains: host.domains.clone(),
+            scheme: host.scheme,
+            upstream_host: host.upstream_host.clone(),
+            upstream_port: host.upstream_port,
+            extra_upstreams: host.extra_upstreams.clone(),
+            connect_timeout_ms: host.connect_timeout_ms,
+            read_timeout_ms: host.read_timeout_ms,
+            write_timeout_ms: host.write_timeout_ms,
+            health_check_interval_secs: host.health_check_interval_secs,
+            certificate_id: host.certificate_id.clone(),
+            waf_enabled: host.waf_enabled,
+            challenge_enabled: host.challenge_enabled,
+            waf_policy: host.waf_policy.clone(),
+            enabled: host.enabled,
+            max_request_body_bytes: host.max_request_body_bytes,
+            path_routes: host.path_routes.iter().map(PathRouteView::from).collect(),
+            upstream_tls: host.upstream_tls.as_ref().map(UpstreamTlsView::from),
         }
     }
 }
@@ -711,9 +845,16 @@ async fn update_apply(
 async fn list_hosts(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
-) -> Result<Json<Vec<ProxyHost>>, ApiError> {
+) -> Result<Json<Vec<ProxyHostView>>, ApiError> {
     require_admin(&state, &headers)?;
-    let hosts = state.runtime.state.load().hosts.clone();
+    let hosts: Vec<ProxyHostView> = state
+        .runtime
+        .state
+        .load()
+        .hosts
+        .iter()
+        .map(ProxyHostView::from)
+        .collect();
     Ok(Json(hosts))
 }
 
@@ -726,16 +867,16 @@ async fn create_host(
     let input = parse_json(payload)?;
     let id = random_id()?;
     let host = input.into_host(id);
-    let host_for_mutation = host.clone();
+    let view = ProxyHostView::from(&host);
     state
         .runtime
         .mutate(move |current| {
             let mut next = current.clone();
-            next.hosts.push(host_for_mutation);
+            next.hosts.push(host);
             Ok(next)
         })
         .map_err(map_runtime_error)?;
-    Ok((StatusCode::CREATED, Json(host)).into_response())
+    Ok((StatusCode::CREATED, Json(view)).into_response())
 }
 
 async fn update_host(
@@ -743,27 +884,48 @@ async fn update_host(
     Path(id): Path<String>,
     headers: HeaderMap,
     payload: Result<Json<HostInput>, JsonRejection>,
-) -> Result<Json<ProxyHost>, ApiError> {
+) -> Result<Json<ProxyHostView>, ApiError> {
     require_admin_mutation(&state, &headers)?;
     let input = parse_json(payload)?;
-    let updated = input.into_host(id);
-    let updated_for_mutation = updated.clone();
-    state
+    let mut updated = input.into_host(id);
+    let target_id = updated.id.clone();
+    let target_id_for_mutation = target_id.clone();
+    let next_state = state
         .runtime
         .mutate(move |current| {
             let mut next = current.clone();
             let Some(index) = next
                 .hosts
                 .iter()
-                .position(|host| host.id == updated_for_mutation.id)
+                .position(|host| host.id == target_id_for_mutation)
             else {
                 return Err(RuntimeError::NotFound("host not found".to_string()));
             };
-            next.hosts[index] = updated_for_mutation;
+            let existing = &next.hosts[index];
+            updated.upstream_tls =
+                merge_preserved_tls_key(updated.upstream_tls, existing.upstream_tls.as_ref());
+            for pr in &mut updated.path_routes {
+                let prev_tls = existing
+                    .path_routes
+                    .iter()
+                    .find(|old| {
+                        normalize_path_prefix(&old.path_prefix)
+                            == normalize_path_prefix(&pr.path_prefix)
+                    })
+                    .and_then(|old| old.upstream_tls.as_ref());
+                pr.upstream_tls = merge_preserved_tls_key(pr.upstream_tls.take(), prev_tls);
+            }
+            next.hosts[index] = updated;
             Ok(next)
         })
         .map_err(map_runtime_error)?;
-    Ok(Json(updated))
+    let view = next_state
+        .hosts
+        .iter()
+        .find(|host| host.id == target_id)
+        .map(ProxyHostView::from)
+        .ok_or_else(|| ApiError::not_found("host not found"))?;
+    Ok(Json(view))
 }
 
 async fn delete_host(
@@ -1495,7 +1657,7 @@ mod tests {
         app.runtime.logs.record(crate::logs::LogEntry {
             id: 0,
             timestamp_unix: 1_700_000_001,
-            request_id: 1,
+            request_id: "00000000-0000-4000-8000-000000000001".to_string(),
             client_ip: "198.51.100.1".to_string(),
             country: Some("TR".to_string()),
             method: "GET".to_string(),
@@ -1511,7 +1673,7 @@ mod tests {
         app.runtime.logs.record(crate::logs::LogEntry {
             id: 0,
             timestamp_unix: 1_700_000_002,
-            request_id: 2,
+            request_id: "00000000-0000-4000-8000-000000000002".to_string(),
             client_ip: "203.0.113.9".to_string(),
             country: Some("US".to_string()),
             method: "GET".to_string(),
@@ -2826,6 +2988,19 @@ mod tests {
                 "content_types": ["application/json"],
                 "excluded_paths": ["/upload"],
             },
+            "request_headers": {
+                "enabled": true,
+                "strip_spoofing_headers": true,
+                "strip_headers": ["X-Internal-Secret"],
+            },
+            "honeypot": {
+                "enabled": true,
+                "scheme": "http",
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 9999,
+                "score_threshold": 4,
+                "route_blocked_waf": true,
+            },
         });
 
         let (status, _, body) = send(
@@ -3648,5 +3823,91 @@ mod tests {
             send(&app.app, Method::GET, "/api/setup/status", None, None, None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["needs_setup"], Value::Bool(true));
+    }
+
+    #[tokio::test]
+    async fn host_upstream_tls_redacts_private_key_and_preserves_on_update() {
+        let app = TestApp::new("tls-redaction");
+        let (cookie, csrf) = app.authenticated().await;
+        let (ca_pem, _) = generate_self_signed(&["ca.internal"]);
+        let (client_cert, client_key) = generate_self_signed(&["client.internal"]);
+
+        let create_payload = json!({
+            "domains": ["mtls.test"],
+            "scheme": "https",
+            "upstream_host": "127.0.0.1",
+            "upstream_port": 9443,
+            "waf_enabled": true,
+            "enabled": true,
+            "upstream_tls": {
+                "sni": "backend.internal",
+                "ca_pem": ca_pem,
+                "client_cert_pem": client_cert,
+                "client_key_pem": client_key,
+            },
+        });
+        let (status, _, created) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(create_payload),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let id = created["id"].as_str().unwrap().to_string();
+        assert!(created["upstream_tls"].get("client_key_pem").is_none());
+        assert_eq!(created["upstream_tls"]["has_client_key"], true);
+        assert_eq!(created["upstream_tls"]["sni"], "backend.internal");
+
+        let (status, _, list) = send(
+            &app.app,
+            Method::GET,
+            "/api/hosts",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(list[0]["upstream_tls"].get("client_key_pem").is_none());
+        assert_eq!(list[0]["upstream_tls"]["has_client_key"], true);
+
+        // Update host without resending client_key_pem -> server must preserve it.
+        let update_payload = json!({
+            "domains": ["mtls.test"],
+            "scheme": "https",
+            "upstream_host": "127.0.0.1",
+            "upstream_port": 9443,
+            "waf_enabled": true,
+            "enabled": false,
+            "upstream_tls": {
+                "sni": "backend.internal",
+                "ca_pem": ca_pem,
+                "client_cert_pem": client_cert,
+                "client_key_pem": null,
+            },
+        });
+        let (status, _, updated) = send(
+            &app.app,
+            Method::PUT,
+            &format!("/api/hosts/{id}"),
+            Some(update_payload),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(updated["enabled"], false);
+        assert!(updated["upstream_tls"].get("client_key_pem").is_none());
+        assert_eq!(updated["upstream_tls"]["has_client_key"], true);
+        assert!(
+            app.runtime.state.load().hosts[0]
+                .upstream_tls
+                .as_ref()
+                .and_then(|t| t.client_key_pem.as_deref())
+                .is_some()
+        );
     }
 }

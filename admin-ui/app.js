@@ -418,13 +418,68 @@
       "Used only in Custom list mode (e.g. application/json, text/).": "Sadece Özel liste modunda kullanılır (örn. application/json, text/).",
       "No custom rules yet. Built-in protections stay active in Auto mode.": "Henüz özel kural yok. Otomatik modda yerleşik korumalar aktif kalır.",
       "No custom rules configured.": "Özel kural tanımlanmadı.",
+      "Request header cleanup": "İstek başlığı (header) temizliği",
+      "Enable upstream request header cleanup": "Backend'e giden istek başlıklarını temizle",
+      "Strip spoofable and internal headers before forwarding requests to upstreams.": "İstekleri backend'e iletmeden önce sahte veya iç sistem başlıklarını siler.",
+      "Strip spoofing & proxy headers": "Sahte IP ve proxy iz başlıklarını sil",
+      "Removes X-Original-URL, X-Rewrite-URL, X-Forwarded-Prefix, Proxy, Via, and untrusted Forwarded / CF-Connecting-IP / True-Client-IP.": "X-Original-URL, X-Rewrite-URL, X-Forwarded-Prefix, Proxy, Via ve güvenilmeyen Forwarded / CF-Connecting-IP / True-Client-IP başlıklarını siler.",
+      "Extra headers to strip (one per line)": "Silinecek ek başlıklar (satır başına bir tane)",
+      "Custom internal headers to remove before reaching the backend (e.g. X-Internal-Auth).": "Backend'e ulaşmadan silinecek özel iç başlıklar (örn. X-Internal-Auth).",
+      "Honeypot routing": "Honeypot (tuzak sunucu) yönlendirmesi",
+      "Enable honeypot routing": "Honeypot yönlendirmesini etkinleştir",
+      "Silently route suspicious or WAF-blocked traffic to an isolated decoy server instead of returning 403.": "Şüpheli veya WAF'a takılan istekleri 403 döndürmek yerine sessizce izole bir tuzak sunucuya yönlendirir.",
+      "Honeypot scheme": "Honeypot protokolü",
+      "Honeypot host": "Honeypot adresi",
+      "Honeypot port": "Honeypot portu",
+      "Route blocked WAF hits to honeypot": "WAF'ın engellediği istekleri honeypot'a yönlendir",
+      "When enabled, WAF blocks are silently sent to the honeypot instead of returning 403.": "Açıkken WAF engelleri 403 dönmek yerine sessizce honeypot'a gönderilir.",
+      "Honeypot score threshold": "Honeypot skor eşiği",
+      "Optional WAF risk score that routes suspicious traffic to the honeypot before blocking.": "İsteği engellemeden önce honeypot'a yönlendirecek isteğe bağlı WAF risk skoru.",
+      "Honeypot": "Honeypot",
+      "honeypot": "honeypot",
+      "Filter by IP, host, path, rule, request ID…": "IP, host, yol, kural veya Request ID filtrele…",
+      "Path-based routing": "Path bazlı yönlendirme",
+      "Add path route": "Path kuralı ekle",
+      "No path routes configured. All traffic uses the default upstream.": "Path kuralı yok. Tüm trafik varsayılan backend'e gider.",
+      "Route specific URL prefixes (e.g. /api, /static) to separate upstream pools. Longest prefix wins.": "Belirli URL ön eklerini (örn. /api, /static) ayrı backend havuzlarına yönlendirir. En uzun eşleşme kazanır.",
+      "Path prefix": "Path ön eki",
+      "Path route": "Path kuralı",
+      "Backend TLS & mTLS": "Backend TLS ve mTLS",
+      "Configure custom backend TLS / mTLS": "Özel backend TLS / mTLS yapılandır",
+      "Override SNI, trust a custom backend CA, or present an mTLS client certificate to HTTPS upstreams.": "HTTPS backend'ler için özel SNI belirleyin, özel CA ekleyin veya mTLS istemci sertifikası sunun.",
+      "Custom TLS SNI": "Özel TLS SNI",
+      "Optional hostname sent during the HTTPS handshake with the backend.": "Backend ile HTTPS el sıkışmasında gönderilecek isteğe bağlı alan adı.",
+      "Backend CA certificate (PEM)": "Backend CA sertifikası (PEM)",
+      "Optional private CA bundle used to verify the backend certificate.": "Backend sertifikasını doğrulamak için isteğe bağlı özel CA sertifikası.",
+      "mTLS client certificate (PEM)": "mTLS istemci sertifikası (PEM)",
+      "mTLS client private key (PEM)": "mTLS istemci özel anahtarı (PEM)",
+      "Leave empty to keep the saved private key.": "Kayıtlı özel anahtarı korumak için boş bırakın.",
+      "Saved": "Kayıtlı",
+      "mTLS key saved": "mTLS anahtarı kayıtlı",
+      "custom TLS": "özel TLS",
+      "mTLS": "mTLS",
+      "Path route prefix must start with '/'.": "Path ön eki '/' ile başlamalıdır.",
+      "Path route upstream host is required.": "Path kuralı backend adresi zorunludur.",
+      "Path route upstream port must be an integer between 1 and 65535.": "Path kuralı backend portu 1 ile 65535 arasında olmalıdır.",
+      "Duplicate path route prefix.": "Aynı path ön eki birden fazla kez eklenemez.",
+      "Honeypot host is required when honeypot routing is enabled.": "Honeypot etkinleştirildiğinde hedef adres zorunludur.",
+      "Honeypot port must be an integer between 1 and 65535.": "Honeypot portu 1 ile 65535 arasında olmalıdır.",
+      "Honeypot score threshold must be a positive integer or left empty.": "Honeypot skor eşiği pozitif tam sayı olmalı veya boş bırakılmalıdır.",
+      "Invalid header name in request header cleanup list.": "İstek başlığı temizleme listesinde geçersiz header adı var.",
+      "Both client certificate and private key are required for mTLS.": "mTLS için hem istemci sertifikası hem özel anahtar gereklidir.",
       "Customize WAF for this domain": "Bu domain için WAF ayarlarını özelleştir",
       "Override global WAF mode, threshold, categories, body inspection, or rules just for this domain.": "Sadece bu domain için global WAF modunu, eşik puanını, kategorileri, gövde taramasını veya kuralları değiştir.",
       "Inherit global setting": "Global ayarı kullan",
       "Override built-in categories for this domain": "Bu domain için yerleşik kategorileri özelleştir",
       "Domain custom rules": "Bu domain'e özel kurallar",
       "Excluded path '{path}' must start with '/'.": "Hariç tutulan adres '{path}' '/' ile başlamalıdır.",
-      "Content type '{ct}' must not contain spaces.": "İçerik türü '{ct}' boşluk içermemelidir."
+      "Content type '{ct}' must not contain spaces.": "İçerik türü '{ct}' boşluk içermemelidir.",
+      "Scheme": "Şema",
+      "Auto (form/JSON/text, skip uploads)": "Otomatik (form/JSON/metin, yüklemeleri atla)",
+      "log only": "sadece log",
+      "redb + memory": "redb + bellek",
+      "Configure custom backend TLS / mTLS for this path": "Bu path için özel backend TLS / mTLS yapılandır",
+      "Override SNI, trust a custom backend CA, or present an mTLS client certificate to this path's pool.": "Bu path havuzu için SNI'ı değiştirin, özel backend CA'sına güvenin veya mTLS istemci sertifikası sunun."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -827,13 +882,68 @@
       "Used only in Custom list mode (e.g. application/json, text/).": "Nur im Modus Eigene Liste genutzt (z. B. application/json, text/).",
       "No custom rules yet. Built-in protections stay active in Auto mode.": "Noch keine eigenen Regeln. Im Automatikmodus bleibt der integrierte Schutz aktiv.",
       "No custom rules configured.": "Keine eigenen Regeln konfiguriert.",
+      "Request header cleanup": "Request-Header-Bereinigung",
+      "Enable upstream request header cleanup": "Header-Bereinigung für Upstream-Anfragen aktivieren",
+      "Strip spoofable and internal headers before forwarding requests to upstreams.": "Entfernt fälschbare und interne Header vor dem Weiterleiten an Backends.",
+      "Strip spoofing & proxy headers": "Spoofing- und Proxy-Header entfernen",
+      "Removes X-Original-URL, X-Rewrite-URL, X-Forwarded-Prefix, Proxy, Via, and untrusted Forwarded / CF-Connecting-IP / True-Client-IP.": "Entfernt X-Original-URL, X-Rewrite-URL, X-Forwarded-Prefix, Proxy, Via sowie nicht vertrauenswürdige Forwarded / CF-Connecting-IP / True-Client-IP Header.",
+      "Extra headers to strip (one per line)": "Zusätzlich zu entfernende Header (einer pro Zeile)",
+      "Custom internal headers to remove before reaching the backend (e.g. X-Internal-Auth).": "Eigene interne Header, die vor dem Backend entfernt werden (z. B. X-Internal-Auth).",
+      "Honeypot routing": "Honeypot-Routing",
+      "Enable honeypot routing": "Honeypot-Routing aktivieren",
+      "Silently route suspicious or WAF-blocked traffic to an isolated decoy server instead of returning 403.": "Leitet verdächtigen oder von der WAF blockierten Traffic still auf einen isolierten Täuschungsserver um statt 403 zu senden.",
+      "Honeypot scheme": "Honeypot-Protokoll",
+      "Honeypot host": "Honeypot-Host",
+      "Honeypot port": "Honeypot-Port",
+      "Route blocked WAF hits to honeypot": "Blockierte WAF-Treffer zum Honeypot leiten",
+      "When enabled, WAF blocks are silently sent to the honeypot instead of returning 403.": "Wenn aktiv, werden WAF-Blockierungen still zum Honeypot geleitet.",
+      "Honeypot score threshold": "Honeypot-Schwellenwert",
+      "Optional WAF risk score that routes suspicious traffic to the honeypot before blocking.": "Optionaler WAF-Risikowert, ab dem Anfragen zum Honeypot geleitet werden.",
+      "Honeypot": "Honeypot",
+      "honeypot": "honeypot",
+      "Filter by IP, host, path, rule, request ID…": "Nach IP, Host, Pfad, Regel oder Request-ID filtern…",
+      "Path-based routing": "Pfadbasiertes Routing",
+      "Add path route": "Pfadroute hinzufügen",
+      "No path routes configured. All traffic uses the default upstream.": "Keine Pfadrouten konfiguriert. Der gesamte Traffic nutzt das Standard-Backend.",
+      "Route specific URL prefixes (e.g. /api, /static) to separate upstream pools. Longest prefix wins.": "Leitet URL-Präfixe (z. B. /api, /static) an separate Backend-Pools. Das längste Präfix gewinnt.",
+      "Path prefix": "Pfad-Präfix",
+      "Path route": "Pfadroute",
+      "Backend TLS & mTLS": "Backend-TLS & mTLS",
+      "Configure custom backend TLS / mTLS": "Benutzerdefiniertes Backend-TLS / mTLS konfigurieren",
+      "Override SNI, trust a custom backend CA, or present an mTLS client certificate to HTTPS upstreams.": "SNI überschreiben, eigene Backend-CA vertrauen oder mTLS-Client-Zertifikat an HTTPS-Backends senden.",
+      "Custom TLS SNI": "Benutzerdefiniertes TLS-SNI",
+      "Optional hostname sent during the HTTPS handshake with the backend.": "Optionaler Hostname für den HTTPS-Handshake mit dem Backend.",
+      "Backend CA certificate (PEM)": "Backend-CA-Zertifikat (PEM)",
+      "Optional private CA bundle used to verify the backend certificate.": "Optionales eigenes CA-Bundle zur Prüfung des Backend-Zertifikats.",
+      "mTLS client certificate (PEM)": "mTLS-Client-Zertifikat (PEM)",
+      "mTLS client private key (PEM)": "Privater mTLS-Client-Schlüssel (PEM)",
+      "Leave empty to keep the saved private key.": "Leer lassen, um den gespeicherten privaten Schlüssel zu behalten.",
+      "Saved": "Gespeichert",
+      "mTLS key saved": "mTLS-Schlüssel gespeichert",
+      "custom TLS": "eigenes TLS",
+      "mTLS": "mTLS",
+      "Path route prefix must start with '/'.": "Pfad-Präfix muss mit '/' beginnen.",
+      "Path route upstream host is required.": "Backend-Host für Pfadroute ist erforderlich.",
+      "Path route upstream port must be an integer between 1 and 65535.": "Backend-Port für Pfadroute muss zwischen 1 und 65535 liegen.",
+      "Duplicate path route prefix.": "Doppeltes Pfad-Präfix.",
+      "Honeypot host is required when honeypot routing is enabled.": "Honeypot-Host ist bei aktiviertem Honeypot-Routing erforderlich.",
+      "Honeypot port must be an integer between 1 and 65535.": "Honeypot-Port muss zwischen 1 und 65535 liegen.",
+      "Honeypot score threshold must be a positive integer or left empty.": "Honeypot-Schwellenwert muss eine positive Ganzzahl oder leer sein.",
+      "Invalid header name in request header cleanup list.": "Ungültiger Header-Name in der Request-Header-Bereinigungsliste.",
+      "Both client certificate and private key are required for mTLS.": "Für mTLS sind Client-Zertifikat und privater Schlüssel erforderlich.",
       "Customize WAF for this domain": "WAF für diese Domain anpassen",
       "Override global WAF mode, threshold, categories, body inspection, or rules just for this domain.": "Globalen WAF-Modus, Schwellenwert, Kategorien, Body-Prüfung oder Regeln nur für diese Domain überschreiben.",
       "Inherit global setting": "Globale Einstellung übernehmen",
       "Override built-in categories for this domain": "Integrierte Kategorien für diese Domain anpassen",
       "Domain custom rules": "Eigene Regeln für diese Domain",
       "Excluded path '{path}' must start with '/'.": "Ausgenommener Pfad '{path}' muss mit '/' beginnen.",
-      "Content type '{ct}' must not contain spaces.": "Content-Type '{ct}' darf keine Leerzeichen enthalten."
+      "Content type '{ct}' must not contain spaces.": "Content-Type '{ct}' darf keine Leerzeichen enthalten.",
+      "Scheme": "Schema",
+      "Auto (form/JSON/text, skip uploads)": "Automatisch (Form/JSON/Text, Uploads überspringen)",
+      "log only": "nur Protokoll",
+      "redb + memory": "redb + Speicher",
+      "Configure custom backend TLS / mTLS for this path": "Benutzerdefiniertes Backend-TLS / mTLS für diesen Pfad konfigurieren",
+      "Override SNI, trust a custom backend CA, or present an mTLS client certificate to this path's pool.": "SNI für diesen Pfad-Pool überschreiben, eigener Backend-CA vertrauen oder mTLS-Client-Zertifikat senden."
     }
   };
 
@@ -1980,7 +2090,17 @@
       const domains = Array.isArray(host.domains) ? host.domains : [];
       const domainLabel = domains.join(", ") || host.id;
       const extraCount = Array.isArray(host.extra_upstreams) ? host.extra_upstreams.length : 0;
+      const pathCount = Array.isArray(host.path_routes) ? host.path_routes.length : 0;
+      const hasMtls = Boolean(host.upstream_tls && host.upstream_tls.has_client_key);
+      const hasCustomTls = Boolean(host.upstream_tls && !hasMtls);
       const upstream = `${host.scheme || "http"}://${host.upstream_host}:${host.upstream_port}${extraCount ? ` (+${extraCount})` : ""}`;
+      const upstreamCell = el(
+        "span",
+        { class: "upstream-cell" },
+        el("span", { text: upstream }),
+        pathCount ? badge(`+${pathCount} path`, "info") : null,
+        hasMtls ? badge("mTLS", "ok") : hasCustomTls ? badge("custom TLS", "info") : null
+      );
       const cert = host.certificate_id
         ? certs.find((item) => item.id === host.certificate_id)
         : null;
@@ -2004,7 +2124,7 @@
           "tr",
           null,
           el("td", { class: "cell-domains" }, domainsCell(domains)),
-          el("td", { class: "cell-upstream", text: upstream }),
+          el("td", { class: "cell-upstream" }, upstreamCell),
           el("td", null, certNode),
           el(
             "td",
@@ -2671,6 +2791,302 @@
       hwRulesEditor.node
     );
 
+    const existingTls = isEdit && host.upstream_tls ? host.upstream_tls : null;
+    const hostTlsToggle = el("input", { id: "host-tls-custom", type: "checkbox" });
+    hostTlsToggle.checked = Boolean(existingTls);
+    const tlsSniInput = el("input", {
+      id: "host-tls-sni",
+      type: "text",
+      spellcheck: false,
+      placeholder: "backend.internal",
+    });
+    if (existingTls && existingTls.sni) tlsSniInput.value = existingTls.sni;
+    const tlsCaInput = el("textarea", {
+      id: "host-tls-ca",
+      rows: "3",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "-----BEGIN CERTIFICATE-----",
+    });
+    if (existingTls && existingTls.ca_pem) tlsCaInput.value = existingTls.ca_pem;
+    const tlsCertInput = el("textarea", {
+      id: "host-tls-cert",
+      rows: "3",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "-----BEGIN CERTIFICATE-----",
+    });
+    if (existingTls && existingTls.client_cert_pem) tlsCertInput.value = existingTls.client_cert_pem;
+    const tlsKeyInput = el("textarea", {
+      id: "host-tls-key",
+      rows: "3",
+      spellcheck: false,
+      autocomplete: "off",
+      class: "mono",
+      placeholder:
+        existingTls && existingTls.has_client_key
+          ? t("Leave empty to keep the saved private key.")
+          : "-----BEGIN PRIVATE KEY-----",
+    });
+    const hostTlsDetails = el(
+      "div",
+      { class: "host-tls-details", hidden: !existingTls },
+      field(
+        "Custom TLS SNI",
+        tlsSniInput,
+        "Optional hostname sent during the HTTPS handshake with the backend."
+      ),
+      field(
+        "Backend CA certificate (PEM)",
+        tlsCaInput,
+        "Optional private CA bundle used to verify the backend certificate."
+      ),
+      field("mTLS client certificate (PEM)", tlsCertInput),
+      field(
+        existingTls && existingTls.has_client_key
+          ? `${t("mTLS client private key (PEM)")} (${t("Saved")})`
+          : "mTLS client private key (PEM)",
+        tlsKeyInput,
+        existingTls && existingTls.has_client_key
+          ? "Leave empty to keep the saved private key."
+          : ""
+      )
+    );
+    hostTlsToggle.addEventListener("change", () => {
+      hostTlsDetails.hidden = !hostTlsToggle.checked;
+    });
+
+    const pathRoutesList = el("div", { class: "path-routes-editor" });
+    const pathRouteEmpty = el("p", {
+      class: "muted",
+      text: "No path routes configured. All traffic uses the default upstream.",
+    });
+    const pathRouteEntries = [];
+
+    function refreshPathRouteEmpty() {
+      const hasAny = pathRouteEntries.length > 0;
+      if (hasAny && pathRouteEmpty.parentNode) pathRouteEmpty.remove();
+      if (!hasAny && !pathRouteEmpty.parentNode) pathRoutesList.appendChild(pathRouteEmpty);
+    }
+
+    function createRouteTlsEditor(existingTls) {
+      const tls = existingTls || null;
+      const toggle = el("input", { type: "checkbox" });
+      toggle.checked = Boolean(tls);
+      const sniInput = el("input", {
+        type: "text",
+        spellcheck: false,
+        placeholder: "backend.internal",
+      });
+      if (tls && tls.sni) sniInput.value = tls.sni;
+      const caInput = el("textarea", {
+        rows: "2",
+        spellcheck: false,
+        class: "mono",
+        placeholder: "-----BEGIN CERTIFICATE-----",
+      });
+      if (tls && tls.ca_pem) caInput.value = tls.ca_pem;
+      const certInput = el("textarea", {
+        rows: "2",
+        spellcheck: false,
+        class: "mono",
+        placeholder: "-----BEGIN CERTIFICATE-----",
+      });
+      if (tls && tls.client_cert_pem) certInput.value = tls.client_cert_pem;
+      const keyInput = el("textarea", {
+        rows: "2",
+        spellcheck: false,
+        autocomplete: "off",
+        class: "mono",
+        placeholder:
+          tls && tls.has_client_key
+            ? t("Leave empty to keep the saved private key.")
+            : "-----BEGIN PRIVATE KEY-----",
+      });
+      const details = el(
+        "div",
+        { class: "host-tls-details route-tls-details", hidden: !tls },
+        field("Custom TLS SNI", sniInput, "Optional hostname sent during the HTTPS handshake with the backend."),
+        field(
+          "Backend CA certificate (PEM)",
+          caInput,
+          "Optional private CA bundle used to verify the backend certificate."
+        ),
+        field("mTLS client certificate (PEM)", certInput),
+        field(
+          tls && tls.has_client_key
+            ? `${t("mTLS client private key (PEM)")} (${t("Saved")})`
+            : "mTLS client private key (PEM)",
+          keyInput,
+          tls && tls.has_client_key ? "Leave empty to keep the saved private key." : ""
+        )
+      );
+      toggle.addEventListener("change", () => {
+        details.hidden = !toggle.checked;
+      });
+      return {
+        toggle,
+        sniInput,
+        caInput,
+        certInput,
+        keyInput,
+        existing: tls,
+        node: el(
+          "div",
+          { class: "route-tls-editor" },
+          checkboxField(
+            "Configure custom backend TLS / mTLS for this path",
+            toggle,
+            "Override SNI, trust a custom backend CA, or present an mTLS client certificate to this path's pool."
+          ),
+          details
+        ),
+      };
+    }
+
+    function addPathRouteRow(route) {
+      const prefixInput = el("input", {
+        type: "text",
+        spellcheck: false,
+        class: "mono",
+        placeholder: "/api",
+      });
+      prefixInput.value = route && route.path_prefix ? route.path_prefix : "";
+      const prSchemeSelect = el(
+        "select",
+        null,
+        el("option", { value: "http", text: "http" }),
+        el("option", { value: "https", text: "https" })
+      );
+      prSchemeSelect.value = route && route.scheme === "https" ? "https" : "http";
+      const prHostInput = el("input", {
+        type: "text",
+        spellcheck: false,
+        placeholder: "127.0.0.1",
+      });
+      prHostInput.value = route && route.upstream_host ? route.upstream_host : "";
+      const prPortInput = el("input", {
+        type: "number",
+        min: "1",
+        max: "65535",
+        step: "1",
+        placeholder: "8080",
+      });
+      prPortInput.value = route && route.upstream_port != null ? String(route.upstream_port) : "";
+      const prExtraInput = el("input", {
+        type: "text",
+        spellcheck: false,
+        class: "mono",
+        placeholder: "127.0.0.1:8082, 127.0.0.1:8083",
+      });
+      if (route && Array.isArray(route.extra_upstreams) && route.extra_upstreams.length) {
+        prExtraInput.value = route.extra_upstreams.map((ep) => `${ep.host}:${ep.port}`).join(", ");
+      }
+      const prConnectInput = el("input", {
+        type: "number",
+        min: "1",
+        step: "1",
+        placeholder: "5000",
+      });
+      if (route && route.connect_timeout_ms != null) prConnectInput.value = String(route.connect_timeout_ms);
+      const prReadInput = el("input", {
+        type: "number",
+        min: "1",
+        step: "1",
+        placeholder: "30000",
+      });
+      if (route && route.read_timeout_ms != null) prReadInput.value = String(route.read_timeout_ms);
+      const prWriteInput = el("input", {
+        type: "number",
+        min: "1",
+        step: "1",
+        placeholder: "30000",
+      });
+      if (route && route.write_timeout_ms != null) prWriteInput.value = String(route.write_timeout_ms);
+      const routeTls = createRouteTlsEditor(route && route.upstream_tls ? route.upstream_tls : null);
+      const entry = {
+        prefixInput,
+        prSchemeSelect,
+        prHostInput,
+        prPortInput,
+        prExtraInput,
+        prConnectInput,
+        prReadInput,
+        prWriteInput,
+        routeTls,
+        existingRoute: route || null,
+        row: null,
+      };
+      const removeBtn = el("button", {
+        type: "button",
+        class: "btn btn-small btn-danger-ghost",
+        text: "Remove",
+        onclick: () => {
+          const idx = pathRouteEntries.indexOf(entry);
+          if (idx >= 0) pathRouteEntries.splice(idx, 1);
+          entry.row.remove();
+          refreshPathRouteEmpty();
+        },
+      });
+      entry.row = el(
+        "div",
+        { class: "path-route-row" },
+        el(
+          "div",
+          { class: "path-route-head" },
+          el("span", { class: "eyebrow", text: "Path route" }),
+          removeBtn
+        ),
+        el(
+          "div",
+          { class: "path-route-grid" },
+          field("Path prefix", prefixInput),
+          field("Scheme", prSchemeSelect),
+          field("Upstream host", prHostInput),
+          field("Upstream port", prPortInput)
+        ),
+        field("Additional upstreams (host:port)", prExtraInput),
+        el(
+          "div",
+          { class: "form-grid form-grid-3" },
+          field("Connect timeout (ms)", prConnectInput, "Default 5000 ms."),
+          field("Read timeout (ms)", prReadInput, "Default 30000 ms."),
+          field("Write timeout (ms)", prWriteInput, "Default 30000 ms.")
+        ),
+        routeTls.node
+      );
+      pathRouteEntries.push(entry);
+      pathRoutesList.appendChild(entry.row);
+      refreshPathRouteEmpty();
+    }
+
+    if (isEdit && Array.isArray(host.path_routes)) {
+      for (const route of host.path_routes) addPathRouteRow(route);
+    }
+    refreshPathRouteEmpty();
+
+    const addPathRouteBtn = el("button", {
+      type: "button",
+      class: "btn btn-small",
+      text: "Add path route",
+      onclick: () => addPathRouteRow(null),
+    });
+    const pathRoutesSection = el(
+      "div",
+      { class: "form-section" },
+      el(
+        "div",
+        { class: "section-head" },
+        el("h3", { text: "Path-based routing" }),
+        addPathRouteBtn
+      ),
+      el("p", {
+        class: "hint",
+        text: "Route specific URL prefixes (e.g. /api, /static) to separate upstream pools. Longest prefix wins.",
+      }),
+      pathRoutesList
+    );
+
     const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
 
     const form = el(
@@ -2707,6 +3123,13 @@
         "Serve HTTPS for these domains using a certificate."
       ),
       sslDetails,
+      pathRoutesSection,
+      checkboxField(
+        "Configure custom backend TLS / mTLS",
+        hostTlsToggle,
+        "Override SNI, trust a custom backend CA, or present an mTLS client certificate to HTTPS upstreams."
+      ),
+      hostTlsDetails,
       checkboxField(
         "Proxy host enabled",
         enabledCheckbox,
@@ -2936,6 +3359,122 @@
         };
       }
 
+      const pathRoutes = [];
+      const seenPrefixes = new Set();
+      for (const entry of pathRouteEntries) {
+        const prefixRaw = entry.prefixInput.value.trim();
+        if (!prefixRaw.startsWith("/") || /[\s?#]/.test(prefixRaw)) {
+          setFieldError(errorNode, "Path route prefix must start with '/'.");
+          entry.prefixInput.focus();
+          return;
+        }
+        const normalizedPrefix = prefixRaw.replace(/\/+$/, "") || "/";
+        if (seenPrefixes.has(normalizedPrefix)) {
+          setFieldError(errorNode, "Duplicate path route prefix.");
+          entry.prefixInput.focus();
+          return;
+        }
+        seenPrefixes.add(normalizedPrefix);
+        const prHost = entry.prHostInput.value.trim();
+        if (!prHost) {
+          setFieldError(errorNode, "Path route upstream host is required.");
+          entry.prHostInput.focus();
+          return;
+        }
+        const prPortRaw = entry.prPortInput.value.trim();
+        const prPort = Number(prPortRaw);
+        if (!prPortRaw || !Number.isInteger(prPort) || prPort < 1 || prPort > 65535) {
+          setFieldError(errorNode, "Path route upstream port must be an integer between 1 and 65535.");
+          entry.prPortInput.focus();
+          return;
+        }
+        const prExtras = [];
+        const prExtraTokens = parseList(entry.prExtraInput.value);
+        for (const token of prExtraTokens) {
+          const sep = token.lastIndexOf(":");
+          if (sep <= 0 || sep === token.length - 1) {
+            setFieldError(
+              errorNode,
+              tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line: token })
+            );
+            entry.prExtraInput.focus();
+            return;
+          }
+          const epHost = token.slice(0, sep).trim();
+          const epPortRaw = token.slice(sep + 1).trim();
+          const epPort = Number(epPortRaw);
+          if (!epHost || !/^\d+$/.test(epPortRaw) || !Number.isInteger(epPort) || epPort < 1 || epPort > 65535) {
+            setFieldError(
+              errorNode,
+              tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line: token })
+            );
+            entry.prExtraInput.focus();
+            return;
+          }
+          prExtras.push({ host: epHost, port: epPort });
+        }
+        const prConnect = parseOptPositiveInt(entry.prConnectInput);
+        if (prConnect === undefined) return;
+        const prRead = parseOptPositiveInt(entry.prReadInput);
+        if (prRead === undefined) return;
+        const prWrite = parseOptPositiveInt(entry.prWriteInput);
+        if (prWrite === undefined) return;
+        let prTls = null;
+        if (entry.routeTls.toggle.checked) {
+          const prSni = entry.routeTls.sniInput.value.trim() || null;
+          const prCaPem = entry.routeTls.caInput.value.trim() || null;
+          const prClientCert = entry.routeTls.certInput.value.trim() || null;
+          const prClientKey = entry.routeTls.keyInput.value.trim() || null;
+          const hasSavedKey = Boolean(entry.routeTls.existing && entry.routeTls.existing.has_client_key);
+          if ((prClientCert && !prClientKey && !hasSavedKey) || (!prClientCert && prClientKey)) {
+            setFieldError(errorNode, "Both client certificate and private key are required for mTLS.");
+            (prClientCert ? entry.routeTls.keyInput : entry.routeTls.certInput).focus();
+            return;
+          }
+          if (prSni || prCaPem || prClientCert || prClientKey) {
+            prTls = {
+              sni: prSni,
+              ca_pem: prCaPem,
+              client_cert_pem: prClientCert,
+              client_key_pem: prClientKey,
+            };
+          }
+        }
+        pathRoutes.push({
+          path_prefix: normalizedPrefix,
+          scheme: entry.prSchemeSelect.value === "https" ? "https" : "http",
+          upstream_host: prHost,
+          upstream_port: prPort,
+          extra_upstreams: prExtras,
+          connect_timeout_ms: prConnect,
+          read_timeout_ms: prRead,
+          write_timeout_ms: prWrite,
+          upstream_tls: prTls,
+        });
+      }
+
+      let upstreamTls = null;
+      if (hostTlsToggle.checked) {
+        const sni = tlsSniInput.value.trim() || null;
+        const caPem = tlsCaInput.value.trim() || null;
+        const clientCertPem = tlsCertInput.value.trim() || null;
+        const clientKeyPem = tlsKeyInput.value.trim() || null;
+        const hasSavedKey = Boolean(existingTls && existingTls.has_client_key);
+        if ((clientCertPem && !clientKeyPem && !hasSavedKey) || (!clientCertPem && clientKeyPem)) {
+          setFieldError(errorNode, "Both client certificate and private key are required for mTLS.");
+          (clientCertPem ? tlsKeyInput : tlsCertInput).focus();
+          return;
+        }
+        if (sni || caPem || clientCertPem || clientKeyPem) {
+          upstreamTls = {
+            sni: sni,
+            ca_pem: caPem,
+            client_cert_pem: clientCertPem,
+            client_key_pem: clientKeyPem,
+          };
+        }
+      }
+
       const basePayload = (certificateId) => ({
         domains: domains,
         scheme: schemeSelect.value === "https" ? "https" : "http",
@@ -2952,6 +3491,8 @@
         waf_policy: wafPolicy,
         enabled: enabledCheckbox.checked,
         max_request_body_bytes: maxBodyBytes,
+        path_routes: pathRoutes,
+        upstream_tls: upstreamTls,
       });
       const saveHost = async (certificateId) => {
         const payload = basePayload(certificateId);
@@ -3178,6 +3719,34 @@
                   waf_policy: host.waf_policy || null,
                   enabled: nextEnabled,
                   max_request_body_bytes: host.max_request_body_bytes ?? null,
+                  path_routes: Array.isArray(host.path_routes)
+                    ? host.path_routes.map((pr) => ({
+                        path_prefix: pr.path_prefix,
+                        scheme: pr.scheme || "http",
+                        upstream_host: pr.upstream_host,
+                        upstream_port: pr.upstream_port,
+                        extra_upstreams: Array.isArray(pr.extra_upstreams) ? pr.extra_upstreams : [],
+                        connect_timeout_ms: pr.connect_timeout_ms ?? null,
+                        read_timeout_ms: pr.read_timeout_ms ?? null,
+                        write_timeout_ms: pr.write_timeout_ms ?? null,
+                        upstream_tls: pr.upstream_tls
+                          ? {
+                              sni: pr.upstream_tls.sni || null,
+                              ca_pem: pr.upstream_tls.ca_pem || null,
+                              client_cert_pem: pr.upstream_tls.client_cert_pem || null,
+                              client_key_pem: null,
+                            }
+                          : null,
+                      }))
+                    : [],
+                  upstream_tls: host.upstream_tls
+                    ? {
+                        sni: host.upstream_tls.sni || null,
+                        ca_pem: host.upstream_tls.ca_pem || null,
+                        client_cert_pem: host.upstream_tls.client_cert_pem || null,
+                        client_key_pem: null,
+                      }
+                    : null,
                 },
               });
               toast(nextEnabled ? "Proxy host enabled." : "Proxy host disabled.", "ok");
@@ -3508,6 +4077,7 @@
   function logActionTone(action) {
     if (action === "block") return "danger";
     if (action === "challenge") return "warn";
+    if (action === "honeypot") return "honeypot";
     if (action === "monitor") return "info";
     return "ok";
   }
@@ -3528,13 +4098,14 @@
       el("option", { value: "allow", text: "allow" }),
       el("option", { value: "block", text: "block" }),
       el("option", { value: "challenge", text: "challenge" }),
+      el("option", { value: "honeypot", text: "honeypot" }),
       el("option", { value: "monitor", text: "monitor" })
     );
     const searchInput = el("input", {
       id: "log-search-filter",
       type: "search",
       class: "log-filter-input",
-      placeholder: t("Filter by IP, host, path, rule…"),
+      placeholder: t("Filter by IP, host, path, rule, request ID…"),
       spellcheck: false,
       autocomplete: "off",
     });
@@ -3621,6 +4192,7 @@
         statCard("Total requests", String(s.total_requests || 0), s.persisted_enabled ? "redb + memory" : "memory"),
         statCard("Blocked", String(s.blocked_requests || 0), "403 / 429 / 413", (s.blocked_requests || 0) > 0 ? "danger" : "ok"),
         statCard("Challenged", String(s.challenged_requests || 0), "JS PoW", (s.challenged_requests || 0) > 0 ? "warn" : "ok"),
+        statCard("Honeypot", String(s.honeypot_requests || 0), "decoy", (s.honeypot_requests || 0) > 0 ? "warn" : "ok"),
         statCard("Monitored", String(s.monitored_requests || 0), "log only", "info")
       );
     }
@@ -3665,6 +4237,8 @@
           ? `${entry.reason} · ${entry.matched_rules.join(", ")}`
           : String(entry.reason || "—");
         const reqText = `${entry.method || "GET"} ${entry.path || "/"}`;
+        const reqIdFull = String(entry.request_id || "");
+        const reqIdShort = reqIdFull.length > 8 ? reqIdFull.slice(0, 8) : reqIdFull;
         tbody.appendChild(
           el(
             "tr",
@@ -3674,7 +4248,12 @@
             el("td", { class: "mono", text: String(entry.status || 0) }),
             el("td", { class: "mono", text: ipText }),
             el("td", { class: "mono", text: String(entry.host || "—") }),
-            el("td", { class: "mono cell-path", title: reqText, text: reqText }),
+            el(
+              "td",
+              { class: "mono cell-path", title: reqIdFull ? `${reqText} [${reqIdFull}]` : reqText },
+              el("div", { text: reqText }),
+              reqIdShort ? el("div", { class: "log-req-id", text: reqIdShort }) : null
+            ),
             el("td", { class: "mono cell-rules", text: entry.risk_score ? `${rules} (${entry.risk_score})` : rules }),
             el("td", { class: "mono", text: `${entry.latency_ms != null ? entry.latency_ms : 0} ms` })
           )
@@ -4226,6 +4805,108 @@
     );
     body.appendChild(bodyModeSection);
 
+    const reqHdrCfg = settings && settings.request_headers ? settings.request_headers : {};
+    const rhEnabledCheckbox = el("input", { id: "set-rh-enabled", type: "checkbox" });
+    rhEnabledCheckbox.checked = reqHdrCfg.enabled !== false;
+    const rhSpoofCheckbox = el("input", { id: "set-rh-spoof", type: "checkbox" });
+    rhSpoofCheckbox.checked = reqHdrCfg.strip_spoofing_headers !== false;
+    const rhStripInput = el("textarea", {
+      id: "set-rh-strip",
+      rows: "3",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "X-Internal-Auth\nX-Debug-User",
+    });
+    rhStripInput.value = Array.isArray(reqHdrCfg.strip_headers)
+      ? reqHdrCfg.strip_headers.join("\n")
+      : "";
+    const requestHeadersSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-req-headers-title" },
+      el("h3", { id: "set-req-headers-title", text: "Request header cleanup" }),
+      checkboxField(
+        "Enable upstream request header cleanup",
+        rhEnabledCheckbox,
+        "Strip spoofable and internal headers before forwarding requests to upstreams."
+      ),
+      checkboxField(
+        "Strip spoofing & proxy headers",
+        rhSpoofCheckbox,
+        "Removes X-Original-URL, X-Rewrite-URL, X-Forwarded-Prefix, Proxy, Via, and untrusted Forwarded / CF-Connecting-IP / True-Client-IP."
+      ),
+      field(
+        "Extra headers to strip (one per line)",
+        rhStripInput,
+        "Custom internal headers to remove before reaching the backend (e.g. X-Internal-Auth)."
+      )
+    );
+    body.appendChild(requestHeadersSection);
+
+    const hpCfg = settings && settings.honeypot ? settings.honeypot : {};
+    const hpEnabledCheckbox = el("input", { id: "set-hp-enabled", type: "checkbox" });
+    hpEnabledCheckbox.checked = Boolean(hpCfg.enabled);
+    const hpSchemeSelect = el(
+      "select",
+      { id: "set-hp-scheme" },
+      el("option", { value: "http", text: "http" }),
+      el("option", { value: "https", text: "https" })
+    );
+    hpSchemeSelect.value = hpCfg.scheme === "https" ? "https" : "http";
+    const hpHostInput = el("input", {
+      id: "set-hp-host",
+      type: "text",
+      spellcheck: false,
+      placeholder: "127.0.0.1",
+    });
+    hpHostInput.value = hpCfg.upstream_host || "";
+    const hpPortInput = el("input", {
+      id: "set-hp-port",
+      type: "number",
+      min: "1",
+      max: "65535",
+      step: "1",
+      placeholder: "9999",
+    });
+    if (hpCfg.upstream_port) hpPortInput.value = String(hpCfg.upstream_port);
+    const hpBlockedCheckbox = el("input", { id: "set-hp-blocked", type: "checkbox" });
+    hpBlockedCheckbox.checked = hpCfg.route_blocked_waf !== false;
+    const hpScoreInput = el("input", {
+      id: "set-hp-score",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "Disabled",
+    });
+    if (hpCfg.score_threshold != null) hpScoreInput.value = String(hpCfg.score_threshold);
+    const honeypotSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-honeypot-title" },
+      el("h3", { id: "set-honeypot-title", text: "Honeypot routing" }),
+      checkboxField(
+        "Enable honeypot routing",
+        hpEnabledCheckbox,
+        "Silently route suspicious or WAF-blocked traffic to an isolated decoy server instead of returning 403."
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-upstream" },
+        field("Honeypot scheme", hpSchemeSelect),
+        field("Honeypot host", hpHostInput),
+        field("Honeypot port", hpPortInput)
+      ),
+      checkboxField(
+        "Route blocked WAF hits to honeypot",
+        hpBlockedCheckbox,
+        "When enabled, WAF blocks are silently sent to the honeypot instead of returning 403."
+      ),
+      field(
+        "Honeypot score threshold",
+        hpScoreInput,
+        "Optional WAF risk score that routes suspicious traffic to the honeypot before blocking."
+      )
+    );
+    body.appendChild(honeypotSection);
+
     const rulesEditor = createRulesEditor(
       Array.isArray(settings && settings.rules) ? settings.rules : [],
       "No custom rules yet. Built-in protections stay active in Auto mode."
@@ -4415,6 +5096,39 @@
           .split(/\r?\n/)
           .map((line) => line.trim())
           .filter(Boolean);
+      const stripHeaders = splitLines(rhStripInput.value);
+      for (const h of stripHeaders) {
+        if (!/^[A-Za-z0-9_-]+$/.test(h)) {
+          setFieldError(errorNode, "Invalid header name in request header cleanup list.");
+          rhStripInput.focus();
+          return;
+        }
+      }
+      const hpEnabled = hpEnabledCheckbox.checked;
+      const hpHost = hpHostInput.value.trim();
+      const hpPortRaw = hpPortInput.value.trim();
+      const hpPort = hpPortRaw ? Number(hpPortRaw) : 0;
+      if (hpEnabled) {
+        if (!hpHost) {
+          setFieldError(errorNode, "Honeypot host is required when honeypot routing is enabled.");
+          hpHostInput.focus();
+          return;
+        }
+        if (!hpPortRaw || !Number.isInteger(hpPort) || hpPort < 1 || hpPort > 65535) {
+          setFieldError(errorNode, "Honeypot port must be an integer between 1 and 65535.");
+          hpPortInput.focus();
+          return;
+        }
+      }
+      let hpScore = null;
+      if (hpScoreInput.value.trim() !== "") {
+        hpScore = Number(hpScoreInput.value.trim());
+        if (!Number.isInteger(hpScore) || hpScore < 1) {
+          setFieldError(errorNode, "Honeypot score threshold must be a positive integer or left empty.");
+          hpScoreInput.focus();
+          return;
+        }
+      }
       const payload = {
         rate_limit: {
           requests_per_second: rps,
@@ -4456,6 +5170,19 @@
           mode: biModeSelect.value,
           content_types: parsedGlobalBi.contentTypes,
           excluded_paths: parsedGlobalBi.excludedPaths,
+        },
+        request_headers: {
+          enabled: rhEnabledCheckbox.checked,
+          strip_spoofing_headers: rhSpoofCheckbox.checked,
+          strip_headers: stripHeaders,
+        },
+        honeypot: {
+          enabled: hpEnabled,
+          scheme: hpSchemeSelect.value === "https" ? "https" : "http",
+          upstream_host: hpHost,
+          upstream_port: hpPort,
+          score_threshold: hpScore,
+          route_blocked_waf: hpBlockedCheckbox.checked,
         },
       };
 

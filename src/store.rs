@@ -302,6 +302,8 @@ mod tests {
                 waf_policy: None,
                 enabled: true,
                 max_request_body_bytes: Some(2 * 1024 * 1024),
+                path_routes: Vec::new(),
+                upstream_tls: None,
             }],
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),
@@ -343,6 +345,8 @@ mod tests {
                 rule_mode: crate::state::RuleMode::Auto,
                 disabled_builtin_categories: Vec::new(),
                 body_inspection: crate::state::BodyInspectionSettings::default(),
+                request_headers: crate::state::RequestHeadersSettings::default(),
+                honeypot: crate::state::HoneypotSettings::default(),
             },
             acme_account: Some("{\"account\":\"secret\"}".to_string()),
             challenge_secret: None,

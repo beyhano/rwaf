@@ -1,7 +1,12 @@
-use crate::state::{AppState, UpstreamScheme, normalize_domain};
+use crate::certs::{CertsError, CompiledUpstreamTls, compile_upstream_tls};
+use crate::state::{
+    AppState, UpstreamScheme, UpstreamTarget, UpstreamTlsConfig, normalize_domain,
+    normalize_path_prefix,
+};
 use crate::waf::{WafEngine, WafError, effective_host_settings};
 use arc_swap::ArcSwap;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -39,26 +44,90 @@ impl UpstreamEndpoint {
 }
 
 #[derive(Debug)]
-pub struct HostRoute {
-    pub host_id: String,
-    pub domains: Vec<String>,
+pub enum RouteBuildError {
+    Waf(WafError),
+    Certs(CertsError),
+}
+
+impl fmt::Display for RouteBuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RouteBuildError::Waf(err) => write!(f, "{err}"),
+            RouteBuildError::Certs(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for RouteBuildError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            RouteBuildError::Waf(err) => Some(err),
+            RouteBuildError::Certs(err) => Some(err),
+        }
+    }
+}
+
+impl From<WafError> for RouteBuildError {
+    fn from(err: WafError) -> Self {
+        RouteBuildError::Waf(err)
+    }
+}
+
+impl From<CertsError> for RouteBuildError {
+    fn from(err: CertsError) -> Self {
+        RouteBuildError::Certs(err)
+    }
+}
+
+#[derive(Debug)]
+pub struct UpstreamPool {
     pub scheme: UpstreamScheme,
-    pub upstream_host: String,
-    pub upstream_port: u16,
     pub upstreams: Vec<UpstreamEndpoint>,
     next_upstream: AtomicUsize,
     pub connect_timeout: Duration,
     pub read_timeout: Duration,
     pub write_timeout: Duration,
-    pub health_check_interval: Option<Duration>,
-    pub certificate_id: Option<String>,
-    pub waf_enabled: bool,
-    pub waf_engine: Option<Arc<WafEngine>>,
-    pub challenge_enabled: bool,
-    pub max_request_body_bytes: Option<u64>,
+    pub upstream_tls: Option<CompiledUpstreamTls>,
 }
 
-impl HostRoute {
+impl UpstreamPool {
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        scheme: UpstreamScheme,
+        primary_host: &str,
+        primary_port: u16,
+        extra_upstreams: &[UpstreamTarget],
+        connect_timeout_ms: Option<u64>,
+        read_timeout_ms: Option<u64>,
+        write_timeout_ms: Option<u64>,
+        tls_cfg: Option<&UpstreamTlsConfig>,
+        strict: bool,
+    ) -> Result<Self, RouteBuildError> {
+        let mut upstreams = Vec::with_capacity(1 + extra_upstreams.len());
+        upstreams.push(UpstreamEndpoint::new(primary_host.to_owned(), primary_port));
+        for extra in extra_upstreams {
+            upstreams.push(UpstreamEndpoint::new(extra.host.clone(), extra.port));
+        }
+        let upstream_tls = match (tls_cfg, strict) {
+            (Some(cfg), true) => Some(compile_upstream_tls(cfg)?),
+            (Some(cfg), false) => compile_upstream_tls(cfg).ok(),
+            (None, _) => None,
+        };
+        Ok(Self {
+            scheme,
+            upstreams,
+            next_upstream: AtomicUsize::new(0),
+            connect_timeout: Duration::from_millis(
+                connect_timeout_ms.unwrap_or(DEFAULT_CONNECT_TIMEOUT_MS),
+            ),
+            read_timeout: Duration::from_millis(read_timeout_ms.unwrap_or(DEFAULT_READ_TIMEOUT_MS)),
+            write_timeout: Duration::from_millis(
+                write_timeout_ms.unwrap_or(DEFAULT_WRITE_TIMEOUT_MS),
+            ),
+            upstream_tls,
+        })
+    }
+
     /// Selects an upstream endpoint using round-robin order, preferring
     /// healthy endpoints that have not already been tried for this request.
     pub fn select_upstream(&self, exclude: &[usize]) -> (usize, &UpstreamEndpoint) {
@@ -88,7 +157,6 @@ impl HostRoute {
             && endpoint.set_healthy(false)
         {
             tracing::warn!(
-                host_id = %self.host_id,
                 upstream = %format!("{}:{}", endpoint.host, endpoint.port),
                 "upstream marked unhealthy"
             );
@@ -100,11 +168,73 @@ impl HostRoute {
             && !endpoint.set_healthy(true)
         {
             tracing::info!(
-                host_id = %self.host_id,
                 upstream = %format!("{}:{}", endpoint.host, endpoint.port),
                 "upstream recovered and marked healthy"
             );
         }
+    }
+}
+
+#[derive(Debug)]
+pub struct CompiledPathRoute {
+    pub path_prefix: String,
+    pub pool: UpstreamPool,
+}
+
+#[derive(Debug)]
+pub struct HostRoute {
+    pub host_id: String,
+    pub domains: Vec<String>,
+    pub scheme: UpstreamScheme,
+    pub upstream_host: String,
+    pub upstream_port: u16,
+    pub default_pool: UpstreamPool,
+    pub path_routes: Vec<CompiledPathRoute>,
+    pub health_check_interval: Option<Duration>,
+    pub certificate_id: Option<String>,
+    pub waf_enabled: bool,
+    pub waf_engine: Option<Arc<WafEngine>>,
+    pub challenge_enabled: bool,
+    pub max_request_body_bytes: Option<u64>,
+}
+
+impl HostRoute {
+    /// Returns the index of the longest matching path route on a segment
+    /// boundary (`/api` matches `/api` and `/api/users`, not `/apiv2`).
+    pub fn match_path_route(&self, req_path: &str) -> Option<usize> {
+        self.path_routes.iter().position(|route| {
+            let prefix = route.path_prefix.as_str();
+            if prefix == "/" {
+                return req_path.starts_with('/');
+            }
+            req_path == prefix
+                || req_path
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
+
+    pub fn pool_for(&self, path_route_idx: Option<usize>) -> &UpstreamPool {
+        path_route_idx
+            .and_then(|idx| self.path_routes.get(idx))
+            .map(|pr| &pr.pool)
+            .unwrap_or(&self.default_pool)
+    }
+
+    pub fn select_upstream(&self, exclude: &[usize]) -> (usize, &UpstreamEndpoint) {
+        self.default_pool.select_upstream(exclude)
+    }
+
+    pub fn has_untried_upstream(&self, exclude: &[usize]) -> bool {
+        self.default_pool.has_untried_upstream(exclude)
+    }
+
+    pub fn mark_unhealthy(&self, index: usize) {
+        self.default_pool.mark_unhealthy(index);
+    }
+
+    pub fn mark_healthy(&self, index: usize) {
+        self.default_pool.mark_healthy(index);
     }
 }
 
@@ -122,13 +252,13 @@ impl RouteTable {
         Self::build_table(state, false).unwrap_or_default()
     }
 
-    /// Builds the route table and compiles per-host WAF engines, returning an
-    /// error if any host custom WAF rule fails to compile.
-    pub fn try_from_state(state: &AppState) -> Result<Self, WafError> {
+    /// Builds the route table and compiles per-host WAF engines and upstream
+    /// TLS settings, returning an error if compilation fails.
+    pub fn try_from_state(state: &AppState) -> Result<Self, RouteBuildError> {
         Self::build_table(state, true)
     }
 
-    fn build_table(state: &AppState, strict: bool) -> Result<Self, WafError> {
+    fn build_table(state: &AppState, strict: bool) -> Result<Self, RouteBuildError> {
         let mut by_domain = HashMap::new();
         for host in &state.hosts {
             if !host.enabled {
@@ -145,17 +275,42 @@ impl RouteTable {
                 }
                 (None, _) => None,
             };
-            let mut upstreams = Vec::with_capacity(1 + host.extra_upstreams.len());
-            upstreams.push(UpstreamEndpoint::new(
-                host.upstream_host.clone(),
+            let default_pool = UpstreamPool::build(
+                host.scheme,
+                &host.upstream_host,
                 host.upstream_port,
-            ));
-            for extra in &host.extra_upstreams {
-                upstreams.push(UpstreamEndpoint::new(extra.host.clone(), extra.port));
+                &host.extra_upstreams,
+                host.connect_timeout_ms,
+                host.read_timeout_ms,
+                host.write_timeout_ms,
+                host.upstream_tls.as_ref(),
+                strict,
+            )?;
+            let mut path_routes = Vec::with_capacity(host.path_routes.len());
+            for pr in &host.path_routes {
+                let pool = UpstreamPool::build(
+                    pr.scheme,
+                    &pr.upstream_host,
+                    pr.upstream_port,
+                    &pr.extra_upstreams,
+                    pr.connect_timeout_ms,
+                    pr.read_timeout_ms,
+                    pr.write_timeout_ms,
+                    pr.upstream_tls.as_ref(),
+                    strict,
+                )?;
+                path_routes.push(CompiledPathRoute {
+                    path_prefix: normalize_path_prefix(&pr.path_prefix),
+                    pool,
+                });
             }
+            // Longest prefix first so more specific routes always win.
+            path_routes.sort_by_key(|pr| std::cmp::Reverse(pr.path_prefix.len()));
+            let has_multi_upstream = default_pool.upstreams.len() > 1
+                || path_routes.iter().any(|pr| pr.pool.upstreams.len() > 1);
             let health_check_interval = host
                 .health_check_interval_secs
-                .or((upstreams.len() > 1).then_some(DEFAULT_MULTI_UPSTREAM_HC_SECS))
+                .or(has_multi_upstream.then_some(DEFAULT_MULTI_UPSTREAM_HC_SECS))
                 .map(Duration::from_secs);
             let route = Arc::new(HostRoute {
                 host_id: host.id.clone(),
@@ -167,18 +322,8 @@ impl RouteTable {
                 scheme: host.scheme,
                 upstream_host: host.upstream_host.clone(),
                 upstream_port: host.upstream_port,
-                upstreams,
-                next_upstream: AtomicUsize::new(0),
-                connect_timeout: Duration::from_millis(
-                    host.connect_timeout_ms
-                        .unwrap_or(DEFAULT_CONNECT_TIMEOUT_MS),
-                ),
-                read_timeout: Duration::from_millis(
-                    host.read_timeout_ms.unwrap_or(DEFAULT_READ_TIMEOUT_MS),
-                ),
-                write_timeout: Duration::from_millis(
-                    host.write_timeout_ms.unwrap_or(DEFAULT_WRITE_TIMEOUT_MS),
-                ),
+                default_pool,
+                path_routes,
                 health_check_interval,
                 certificate_id: host.certificate_id.clone(),
                 waf_enabled: host.waf_enabled,
@@ -270,16 +415,30 @@ pub async fn health_check_loop(routes: Arc<ArcSwap<RouteTable>>) {
                 continue;
             }
             last_checked.insert(route.host_id.clone(), now);
-            for (index, endpoint) in route.upstreams.iter().enumerate() {
+            for (index, endpoint) in route.default_pool.upstreams.iter().enumerate() {
                 let probe = tokio::time::timeout(
                     HEALTH_CHECK_TIMEOUT,
                     tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port)),
                 )
                 .await;
                 if matches!(probe, Ok(Ok(_))) {
-                    route.mark_healthy(index);
+                    route.default_pool.mark_healthy(index);
                 } else {
-                    route.mark_unhealthy(index);
+                    route.default_pool.mark_unhealthy(index);
+                }
+            }
+            for pr in &route.path_routes {
+                for (index, endpoint) in pr.pool.upstreams.iter().enumerate() {
+                    let probe = tokio::time::timeout(
+                        HEALTH_CHECK_TIMEOUT,
+                        tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port)),
+                    )
+                    .await;
+                    if matches!(probe, Ok(Ok(_))) {
+                        pr.pool.mark_healthy(index);
+                    } else {
+                        pr.pool.mark_unhealthy(index);
+                    }
                 }
             }
         }
@@ -316,6 +475,8 @@ mod tests {
             waf_policy: None,
             enabled: true,
             max_request_body_bytes: None,
+            path_routes: Vec::new(),
+            upstream_tls: None,
         }
     }
 
@@ -496,10 +657,19 @@ mod tests {
         let table = RouteTable::from_state(&state_with(vec![h]));
         assert_eq!(table.unique_routes().len(), 1);
         let route = table.lookup("lb.example.com").expect("route exists");
-        assert_eq!(route.upstreams.len(), 2);
-        assert_eq!(route.connect_timeout, Duration::from_millis(1500));
-        assert_eq!(route.read_timeout, Duration::from_millis(10000));
-        assert_eq!(route.write_timeout, Duration::from_millis(12000));
+        assert_eq!(route.default_pool.upstreams.len(), 2);
+        assert_eq!(
+            route.default_pool.connect_timeout,
+            Duration::from_millis(1500)
+        );
+        assert_eq!(
+            route.default_pool.read_timeout,
+            Duration::from_millis(10000)
+        );
+        assert_eq!(
+            route.default_pool.write_timeout,
+            Duration::from_millis(12000)
+        );
         assert_eq!(
             route.health_check_interval,
             Some(Duration::from_secs(DEFAULT_MULTI_UPSTREAM_HC_SECS))
@@ -521,7 +691,7 @@ mod tests {
         assert!(!route.has_untried_upstream(&[0, 1]));
 
         route.mark_healthy(0);
-        assert!(route.upstreams[0].is_healthy());
+        assert!(route.default_pool.upstreams[0].is_healthy());
     }
 
     #[test]
@@ -582,5 +752,66 @@ mod tests {
             ..Default::default()
         });
         assert!(RouteTable::try_from_state(&state_with(vec![bad])).is_err());
+    }
+
+    #[test]
+    fn path_routes_match_longest_prefix_on_segment_boundary() {
+        let mut h = host(
+            "host-path",
+            &["app.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8080,
+            true,
+        );
+        h.path_routes = vec![
+            crate::state::PathRoute {
+                path_prefix: "/api".to_string(),
+                scheme: UpstreamScheme::Http,
+                upstream_host: "127.0.0.1".to_string(),
+                upstream_port: 9001,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                upstream_tls: None,
+            },
+            crate::state::PathRoute {
+                path_prefix: "/api/v2/".to_string(),
+                scheme: UpstreamScheme::Http,
+                upstream_host: "127.0.0.1".to_string(),
+                upstream_port: 9002,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                upstream_tls: None,
+            },
+            crate::state::PathRoute {
+                path_prefix: "/static".to_string(),
+                scheme: UpstreamScheme::Http,
+                upstream_host: "127.0.0.1".to_string(),
+                upstream_port: 9003,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                upstream_tls: None,
+            },
+        ];
+        let table = RouteTable::try_from_state(&state_with(vec![h])).unwrap();
+        let route = table.lookup("app.example.com").unwrap();
+
+        let port_for = |path: &str| {
+            let idx = route.match_path_route(path);
+            route.pool_for(idx).upstreams[0].port
+        };
+        assert_eq!(port_for("/api/v2"), 9002);
+        assert_eq!(port_for("/api/v2/items"), 9002);
+        assert_eq!(port_for("/api"), 9001);
+        assert_eq!(port_for("/api/users"), 9001);
+        assert_eq!(port_for("/apiv2"), 8080);
+        assert_eq!(port_for("/static/app.js"), 9003);
+        assert_eq!(port_for("/"), 8080);
     }
 }

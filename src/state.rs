@@ -120,6 +120,133 @@ pub const DEFAULT_MAX_REQUEST_BODY_BYTES: u64 = 10 * 1024 * 1024;
 pub const DEFAULT_BODY_INSPECTION_LIMIT_BYTES: u64 = 64 * 1024;
 pub const MAX_BODY_INSPECTION_LIMIT_BYTES: u64 = 10 * 1024 * 1024;
 pub const BUILTIN_WAF_CATEGORIES: [&str; 5] = ["scanner", "xss", "lfi", "rce", "sqli"];
+pub const DEFAULT_STRIPPED_REQUEST_HEADERS: [&str; 6] = [
+    "proxy",
+    "x-original-url",
+    "x-rewrite-url",
+    "x-forwarded-prefix",
+    "x-custom-ip-authorization",
+    "via",
+];
+pub const UNTRUSTED_CLIENT_IP_HEADERS: [&str; 3] =
+    ["forwarded", "true-client-ip", "cf-connecting-ip"];
+pub const FORBIDDEN_STRIP_HEADERS: [&str; 4] =
+    ["host", "content-length", "transfer-encoding", "connection"];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestHeadersSettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub strip_spoofing_headers: bool,
+    #[serde(default)]
+    pub strip_headers: Vec<String>,
+}
+
+impl Default for RequestHeadersSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            strip_spoofing_headers: true,
+            strip_headers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoneypotSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub scheme: UpstreamScheme,
+    #[serde(default)]
+    pub upstream_host: String,
+    #[serde(default)]
+    pub upstream_port: u16,
+    #[serde(default)]
+    pub score_threshold: Option<u32>,
+    #[serde(default = "default_true")]
+    pub route_blocked_waf: bool,
+}
+
+impl Default for HoneypotSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            scheme: UpstreamScheme::Http,
+            upstream_host: String::new(),
+            upstream_port: 0,
+            score_threshold: None,
+            route_blocked_waf: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpstreamTlsConfig {
+    #[serde(default)]
+    pub sni: Option<String>,
+    #[serde(default)]
+    pub ca_pem: Option<String>,
+    #[serde(default)]
+    pub client_cert_pem: Option<String>,
+    #[serde(default)]
+    pub client_key_pem: Option<String>,
+}
+
+impl UpstreamTlsConfig {
+    /// Trims optional fields, converts empty strings to `None`, and returns
+    /// `None` if every field is absent.
+    pub fn normalized(self) -> Option<Self> {
+        let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let out = Self {
+            sni: clean(self.sni),
+            ca_pem: clean(self.ca_pem),
+            client_cert_pem: clean(self.client_cert_pem),
+            client_key_pem: clean(self.client_key_pem),
+        };
+        if out.sni.is_none()
+            && out.ca_pem.is_none()
+            && out.client_cert_pem.is_none()
+            && out.client_key_pem.is_none()
+        {
+            None
+        } else {
+            Some(out)
+        }
+    }
+}
+
+/// Normalizes a path-route prefix: trims whitespace, collapses root slashes to
+/// `"/"`, and strips trailing slashes from non-root prefixes.
+pub fn normalize_path_prefix(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let stripped = trimmed.trim_end_matches('/');
+    if stripped.is_empty() {
+        "/".to_string()
+    } else {
+        stripped.to_string()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathRoute {
+    pub path_prefix: String,
+    #[serde(default)]
+    pub scheme: UpstreamScheme,
+    pub upstream_host: String,
+    pub upstream_port: u16,
+    #[serde(default)]
+    pub extra_upstreams: Vec<UpstreamTarget>,
+    #[serde(default)]
+    pub connect_timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub read_timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub write_timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub upstream_tls: Option<UpstreamTlsConfig>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -304,6 +431,10 @@ pub struct ProxyHost {
     pub enabled: bool,
     #[serde(default)]
     pub max_request_body_bytes: Option<u64>,
+    #[serde(default)]
+    pub path_routes: Vec<PathRoute>,
+    #[serde(default)]
+    pub upstream_tls: Option<UpstreamTlsConfig>,
 }
 
 fn default_true() -> bool {
@@ -393,6 +524,10 @@ pub struct WafSettings {
     pub disabled_builtin_categories: Vec<String>,
     #[serde(default)]
     pub body_inspection: BodyInspectionSettings,
+    #[serde(default)]
+    pub request_headers: RequestHeadersSettings,
+    #[serde(default)]
+    pub honeypot: HoneypotSettings,
 }
 
 impl Default for WafSettings {
@@ -413,6 +548,8 @@ impl Default for WafSettings {
             rule_mode: RuleMode::Auto,
             disabled_builtin_categories: Vec::new(),
             body_inspection: BodyInspectionSettings::default(),
+            request_headers: RequestHeadersSettings::default(),
+            honeypot: HoneypotSettings::default(),
         }
     }
 }
@@ -539,6 +676,40 @@ fn validate_body_inspection(
                 "{context}.excluded_paths entry '{path}' must start with '/'"
             )));
         }
+    }
+    Ok(())
+}
+
+fn validate_upstream_tls(cfg: &UpstreamTlsConfig, context: &str) -> Result<(), StateError> {
+    if let Some(sni) = cfg.sni.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        validate_domain(sni, &format!("{context}.sni"))?;
+    }
+    let has_cert = cfg
+        .client_cert_pem
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_key = cfg
+        .client_key_pem
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if has_cert != has_key {
+        return Err(StateError::Invalid(format!(
+            "{context} requires both client_cert_pem and client_key_pem for mTLS"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_upstream_host_value(host: &str, context: &str) -> Result<(), StateError> {
+    let trimmed = host.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b == b'\r' || b == b'\n')
+    {
+        return Err(StateError::Invalid(format!(
+            "{context} upstream_host must not be empty or contain whitespace"
+        )));
     }
     Ok(())
 }
@@ -750,6 +921,62 @@ impl AppState {
                 }
                 validate_rules(&policy.custom_rules, &ctx)?;
             }
+            if let Some(tls) = &host.upstream_tls {
+                validate_upstream_tls(tls, &format!("host '{}' upstream_tls", host.id))?;
+            }
+            let mut seen_prefixes = HashSet::new();
+            for route in &host.path_routes {
+                let ctx = format!("host '{}' path_route '{}'", host.id, route.path_prefix);
+                let trimmed = route.path_prefix.trim();
+                if !trimmed.starts_with('/')
+                    || trimmed.bytes().any(|b| {
+                        b.is_ascii_whitespace() || matches!(b, b'\r' | b'\n' | b'?' | b'#')
+                    })
+                {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx} path_prefix must start with '/' and contain no whitespace, query, or fragment"
+                    )));
+                }
+                let normalized_prefix = normalize_path_prefix(trimmed);
+                if !seen_prefixes.insert(normalized_prefix.clone()) {
+                    return Err(StateError::Invalid(format!(
+                        "host '{}' contains duplicate path_route prefix '{normalized_prefix}'",
+                        host.id
+                    )));
+                }
+                validate_upstream_host_value(&route.upstream_host, &ctx)?;
+                if route.upstream_port == 0 {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx} upstream_port must be greater than 0"
+                    )));
+                }
+                for target in &route.extra_upstreams {
+                    validate_upstream_host_value(&target.host, &format!("{ctx} extra_upstreams"))?;
+                    if target.port == 0 {
+                        return Err(StateError::Invalid(format!(
+                            "{ctx} extra_upstreams port must be greater than 0"
+                        )));
+                    }
+                }
+                if route.connect_timeout_ms == Some(0) {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx} connect_timeout_ms must be greater than 0 when set"
+                    )));
+                }
+                if route.read_timeout_ms == Some(0) {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx} read_timeout_ms must be greater than 0 when set"
+                    )));
+                }
+                if route.write_timeout_ms == Some(0) {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx} write_timeout_ms must be greater than 0 when set"
+                    )));
+                }
+                if let Some(tls) = &route.upstream_tls {
+                    validate_upstream_tls(tls, &format!("{ctx}.upstream_tls"))?;
+                }
+            }
             if let Some(certificate_id) = &host.certificate_id {
                 let Some(certificate) = certificates_by_id.get(certificate_id.as_str()) else {
                     return Err(StateError::Invalid(format!(
@@ -883,6 +1110,37 @@ impl AppState {
                 "challenge.score_threshold must be greater than 0 when set".to_string(),
             ));
         }
+        for header in &settings.request_headers.strip_headers {
+            let trimmed = header.trim();
+            if trimmed.is_empty()
+                || !trimmed
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            {
+                return Err(StateError::Invalid(format!(
+                    "request_headers.strip_headers contains invalid header name '{header}'"
+                )));
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            if FORBIDDEN_STRIP_HEADERS.contains(&lower.as_str()) {
+                return Err(StateError::Invalid(format!(
+                    "request_headers.strip_headers must not strip hop-by-hop/framing header '{header}'"
+                )));
+            }
+        }
+        if settings.honeypot.score_threshold == Some(0) {
+            return Err(StateError::Invalid(
+                "honeypot.score_threshold must be greater than 0 when set".to_string(),
+            ));
+        }
+        if settings.honeypot.enabled {
+            validate_upstream_host_value(&settings.honeypot.upstream_host, "honeypot")?;
+            if settings.honeypot.upstream_port == 0 {
+                return Err(StateError::Invalid(
+                    "honeypot.upstream_port must be greater than 0 when enabled".to_string(),
+                ));
+            }
+        }
         validate_builtin_categories(
             &settings.disabled_builtin_categories,
             "disabled_builtin_categories",
@@ -933,6 +1191,8 @@ mod tests {
                 waf_policy: None,
                 enabled: true,
                 max_request_body_bytes: None,
+                path_routes: Vec::new(),
+                upstream_tls: None,
             }],
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),
@@ -967,6 +1227,8 @@ mod tests {
                 rule_mode: RuleMode::Auto,
                 disabled_builtin_categories: Vec::new(),
                 body_inspection: BodyInspectionSettings::default(),
+                request_headers: RequestHeadersSettings::default(),
+                honeypot: HoneypotSettings::default(),
             },
             acme_account: None,
             challenge_secret: None,
@@ -1093,6 +1355,8 @@ mod tests {
             waf_policy: None,
             enabled: true,
             max_request_body_bytes: None,
+            path_routes: Vec::new(),
+            upstream_tls: None,
         });
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
     }
@@ -1586,5 +1850,110 @@ mod tests {
         assert_eq!(legacy.rule_mode, RuleMode::Auto);
         assert!(legacy.disabled_builtin_categories.is_empty());
         assert_eq!(legacy.body_inspection.mode, BodyInspectionMode::Auto);
+        assert!(legacy.request_headers.enabled);
+        assert!(legacy.request_headers.strip_spoofing_headers);
+        assert!(!legacy.honeypot.enabled);
+        assert!(legacy.honeypot.route_blocked_waf);
+    }
+
+    #[test]
+    fn validates_request_headers_path_routes_upstream_tls_and_honeypot() {
+        // Invalid strip header name and forbidden hop-by-hop headers.
+        for bad in ["", "X Bad", "Host", "content-length", "Connection"] {
+            let mut state = valid_state();
+            state.settings.request_headers.strip_headers = vec![bad.to_string()];
+            assert!(
+                matches!(state.validate(), Err(StateError::Invalid(_))),
+                "expected '{bad}' to be rejected"
+            );
+        }
+
+        // Valid custom strip header.
+        let mut ok_headers = valid_state();
+        ok_headers.settings.request_headers.strip_headers = vec!["X-Internal-Secret".to_string()];
+        assert!(ok_headers.validate().is_ok());
+
+        // Honeypot validation.
+        let mut hp_no_host = valid_state();
+        hp_no_host.settings.honeypot = HoneypotSettings {
+            enabled: true,
+            upstream_host: String::new(),
+            upstream_port: 9999,
+            ..Default::default()
+        };
+        assert!(matches!(hp_no_host.validate(), Err(StateError::Invalid(_))));
+
+        let mut hp_zero_port = valid_state();
+        hp_zero_port.settings.honeypot = HoneypotSettings {
+            enabled: true,
+            upstream_host: "127.0.0.1".to_string(),
+            upstream_port: 0,
+            ..Default::default()
+        };
+        assert!(matches!(
+            hp_zero_port.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        let mut hp_zero_score = valid_state();
+        hp_zero_score.settings.honeypot.score_threshold = Some(0);
+        assert!(matches!(
+            hp_zero_score.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        // PathRoute validation: invalid prefix, duplicate after normalization.
+        let mut pr_bad_prefix = valid_state();
+        pr_bad_prefix.hosts[0].path_routes.push(PathRoute {
+            path_prefix: "api".to_string(),
+            scheme: UpstreamScheme::Http,
+            upstream_host: "127.0.0.1".to_string(),
+            upstream_port: 8081,
+            extra_upstreams: Vec::new(),
+            connect_timeout_ms: None,
+            read_timeout_ms: None,
+            write_timeout_ms: None,
+            upstream_tls: None,
+        });
+        assert!(matches!(
+            pr_bad_prefix.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        let mut pr_dup = valid_state();
+        for p in ["/api", "/api/"] {
+            pr_dup.hosts[0].path_routes.push(PathRoute {
+                path_prefix: p.to_string(),
+                scheme: UpstreamScheme::Http,
+                upstream_host: "127.0.0.1".to_string(),
+                upstream_port: 8081,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                upstream_tls: None,
+            });
+        }
+        assert!(matches!(pr_dup.validate(), Err(StateError::Invalid(_))));
+
+        // UpstreamTlsConfig validation: mTLS requires both cert and key.
+        let mut tls_half = valid_state();
+        tls_half.hosts[0].upstream_tls = Some(UpstreamTlsConfig {
+            sni: Some("backend.internal".to_string()),
+            ca_pem: None,
+            client_cert_pem: Some("cert".to_string()),
+            client_key_pem: None,
+        });
+        assert!(matches!(tls_half.validate(), Err(StateError::Invalid(_))));
+
+        let mut tls_bad_sni = valid_state();
+        tls_bad_sni.hosts[0].upstream_tls = Some(UpstreamTlsConfig {
+            sni: Some("bad host".to_string()),
+            ..Default::default()
+        });
+        assert!(matches!(
+            tls_bad_sni.validate(),
+            Err(StateError::Invalid(_))
+        ));
     }
 }

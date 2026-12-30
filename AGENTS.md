@@ -102,16 +102,28 @@ Single process, single binary:
      header values (max 3 rounds), query `+` → space; borrowed fast path when no
      decoding applies.
    - Host routing: `Host` header lookup in `RouteTable` (port stripped, exact
-     case-insensitive match) selects the upstream host and per-host WAF toggle.
+     case-insensitive match) selects the upstream host and per-host WAF toggle;
+     per-host `path_routes` select the longest segment-boundary prefix pool
+     (else default pool).
    - Rule engine: `aho-corasick` O(n) prefilter for signatures/forbidden
      user-agents/simple payloads; linear-time `regex` (`RegexSet`) deep analysis
      for SQLi/RCE/XSS/LFI; per-rule anomaly scoring; block when score ≥ threshold.
-     WAF settings are reloaded live via `WafEngine::apply_settings`.
+     WAF settings and per-domain `waf_policy` engines are reloaded live.
+   - Honeypot: when enabled, WAF-blocked (or score ≥ `honeypot.score_threshold`)
+     requests are silently routed to the decoy upstream with
+     `X-Rwaf-Honeypot: 1` and logged as `action: "honeypot"`.
+   - Upstream selection (`upstream_peer`): selected default/path pool picks a
+     round-robin healthy endpoint, applies per-pool timeouts, and configures
+     HTTPS with optional SNI, custom CA, and mTLS client cert/key; connect
+     failures mark the endpoint unhealthy and retry the next untried endpoint.
+   - Outbound request filter (`upstream_request_filter`): strips spoofable /
+     configured headers, overwrites `X-Real-IP`, `X-Forwarded-For`,
+     `X-Forwarded-Proto`, `X-Forwarded-Host`, and writes the UUIDv4
+     `X-Request-Id` (same ID in response, block pages, logs, and backend).
    - Allow or block: matched host routes are forwarded to the configured upstream
-     (HTTP or HTTPS with SNI = upstream host); unmatched hosts fall back to the
-     embedded web server. Blocked requests return `403` and a structured JSON log
-     containing `request_id`, `client_ip`, `reason`, `risk_score`,
-     `matched_rules`, and `X-Request-Id`.
+     pool; unmatched hosts fall back to the embedded web server. Blocked requests
+     return `403` and a structured JSON log containing `request_id`, `client_ip`,
+     `reason`, `risk_score`, `matched_rules`, and `X-Request-Id`.
 3. **Embedded Axum web server** — served by `src/web.rs` inside the same process,
    bound to `web.listen` (e.g. `0.0.0.0:9001` or `127.0.0.1:9001`; any bind
    address is allowed). It is the default upstream for requests with no matching
@@ -123,13 +135,16 @@ Single process, single binary:
    settings, and the embedded SPA assets from `admin-ui/`. Plain HTTP on any bind
    address is allowed (login + CSRF protected); with `0.0.0.0` exposure restrict
    access via firewall and use TLS/SSH tunnel or a front proxy for remote admin.
-5. **Persistent state and live apply** — `AppState` (admin account, proxy hosts,
-   certificates with private keys, WAF/rate-limit settings, ACME account
-   credentials) is persisted through `StateStore` selected by `storage.backend`
-   (`json` or `redb`), written atomically with `0600` permissions. `Runtime::apply`
-   validates and compiles all derived components before persisting, then atomically
-   swaps the state snapshot, `RouteTable`, `CertStore`, `WafEngine` and
-   `DynamicGuard` (`ArcSwap`/live reload) without restart.
+5. **Persistent state and live apply** — `AppState` (admin account, proxy hosts
+   with enabled/upstream pools/path routes/backend TLS/mTLS/WAF policies,
+   certificates with private keys, WAF/rate-limit/header/honeypot/GeoIP/JS
+   challenge/Security-header settings, ACME credentials) is persisted through
+   `StateStore` selected by `storage.backend` (`json` or `redb`), written
+   atomically with `0600` permissions. `Runtime::apply` validates and compiles
+   all derived components before persisting, then atomically swaps the state
+   snapshot, `RouteTable`, `CertStore`, `WafEngine` and `DynamicGuard`
+   (`ArcSwap`/live reload) without restart. Logs (ring + `logs.redb`) are
+   separate; request logs carry UUIDv4 `request_id`.
 6. **ACME HTTP-01 issuance and renewal** — `src/acme.rs` creates/restores the ACME
    account, runs HTTP-01 orders using the shared challenge map, stores pending/
    active/error certificate records, and drives a background renewal loop (initial
@@ -162,12 +177,16 @@ Bootstrap-only schema (`serde(deny_unknown_fields)`):
 - `acme`: optional `{ email, directory_url? }`; `email` is required when present,
   `directory_url` defaults to Let's Encrypt production. Enables automatic HTTP-01
   issuance/renewal; requires `http_listen` reachable on port 80 for validation.
+- `geoip`: optional `{ db_path }` for `.mmdb` country rules; `logs`: optional
+  `{ path?, max_entries?, ring_capacity? }` for `logs.redb`/ring buffer.
 - Validation: at least one of `http_listen`/`https` is required, `storage.path`
   non-empty, ACME email/directory URL non-empty when set.
-- **WAF/rate-limit settings are no longer in config.** Threshold, rules, rate
-  limit and blacklist IPs live in persisted `AppState.settings` and are edited via
-  the admin UI/API; defaults apply on first run (`100 rps`, burst `200`, threshold
-  `5`, empty blacklist/rules → builtin rules).
+- **WAF/rate-limit/header/honeypot settings are no longer in config.** Threshold,
+  rules, rate limits, CIDR allow/block/trusted proxies, WAF mode/rule/body
+  inspection, request header cleanup, honeypot, GeoIP country rules, JS challenge
+  policy, response security headers, path-routed hosts, and backend TLS/mTLS
+  live in persisted `AppState` and are edited via the admin UI/API; defaults
+  apply on first run.
 - **Admin first-run setup:** there is no default admin account or password; the
   first visit to the admin UI creates the single admin account (Argon2 hash stored
   in state).
@@ -179,10 +198,10 @@ Bootstrap-only schema (`serde(deny_unknown_fields)`):
   `config.example.json` in the same change (keep the example valid and passing
   `Config::load`). Local `config.json` and runtime `data/` stay untracked/gitignored.
 
-Known non-goals for v1: request body inspection, GeoIP, periodic rate-limiter map
-eviction, rule tuning for all field contexts, wildcard domains, DNS-01 (deferred),
-TCP/UDP streams, access lists, redirect/404-only hosts, user roles, audit log,
-dashboard statistics.
+Known non-goals for v1: periodic rate-limiter eviction, wildcard domains,
+DNS-01/wildcard certificate automation (deferred), TCP/UDP streams, access lists,
+redirect/404-only hosts, user roles, audit log, and advanced dashboard
+statistics beyond current counters.
 
 ## Module map
 
@@ -191,19 +210,23 @@ dashboard statistics.
 | `src/lib.rs` | Crate root, `#![forbid(unsafe_code)]`, module declarations |
 | `src/main.rs` | `#![forbid(unsafe_code)]`, tracing JSON init, config load, store/runtime init, web + admin server start, ACME renewal runtime spawn, Pingora server + HTTP/HTTPS dynamic SNI listeners |
 | `src/config.rs` | Bootstrap JSON config (`serde`, `deny_unknown_fields`), validation, `ConfigError` |
-| `src/state.rs` | Persisted `AppState` model (admin, hosts with `enabled` flag, certificates, WAF settings, ACME account), defaults, validation |
+| `src/state.rs` | Persisted `AppState` model (admin, hosts with enabled/path routes/upstream TLS, certificates, WAF/request-header/honeypot/GeoIP/challenge/security settings, ACME account), defaults, validation |
 | `src/store.rs` | `StateStore` trait, JSON and redb backends, atomic writes, `0600` permissions, `open_store` |
-| `src/certs.rs` | PEM parsing, expiry parsing, `CertStore`, `DynamicCertResolver` (`rustls::server::ResolvesServerCert`) |
+| `src/certs.rs` | PEM parsing, expiry parsing, `CertStore`, `DynamicCertResolver`, upstream CA/mTLS client key compilation |
 | `src/challenges.rs` | In-memory ACME HTTP-01 challenge token map |
-| `src/routes.rs` | `RouteTable` derived from enabled proxy hosts, `Host` header lookup |
+| `src/routes.rs` | `RouteTable` from enabled proxy hosts, path-route longest-prefix matching, upstream pools (round-robin/failover/health checks), pool TLS/mTLS |
 | `src/runtime.rs` | `Runtime` snapshot and live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard) |
 | `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, embedded SPA assets |
 | `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
 | `src/update.rs` | Version constant usage, GitHub release check, platform asset mapping, archive binary extraction, atomic binary replacement (self-update), `restarting` result flag |
+| `src/geoip.rs` | Optional MaxMind `.mmdb` GeoIP country evaluation and live swap |
+| `src/js_challenge.rs` | Stateless HMAC-SHA256 JS proof-of-work challenge tokens/cookies |
+| `src/logs.rs` | Ring-buffer + `logs.redb` request log store, queries/stats, request-id search |
+| `src/response.rs` | Negotiated block responses, request header sanitization, response security headers |
 | `src/normalize.rs` | Percent-decoding, query `+` decoding, repeated-decode anti-bypass, borrowed fast path |
 | `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
 | `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist, `DynamicGuard` live swap |
-| `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, per-host WAF toggle, upstream selection, short-circuit 403/429, `X-Request-Id`, structured JSON logs |
+| `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, WAF/GeoIP/JS challenge/honeypot routing, upstream_peer pool selection, upstream_request_filter header hygiene, UUID `X-Request-Id`, structured logs |
 | `src/web.rs` | Embedded Axum default router + server lifecycle (bind errors surfaced cleanly) |
 | `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`) with Türkçe/English/Deutsch i18n, compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |

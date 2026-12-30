@@ -25,13 +25,48 @@ pub enum LogAction {
     Block,
     Monitor,
     Challenge,
+    Honeypot,
+}
+
+fn deserialize_request_id<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct RequestIdVisitor;
+
+    impl serde::de::Visitor<'_> for RequestIdVisitor {
+        type Value = String;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a string or integer request id")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(v.to_string())
+        }
+
+        fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(v)
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(v.to_string())
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(v.to_string())
+        }
+    }
+
+    deserializer.deserialize_any(RequestIdVisitor)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogEntry {
     pub id: u64,
     pub timestamp_unix: i64,
-    pub request_id: u64,
+    #[serde(deserialize_with = "deserialize_request_id")]
+    pub request_id: String,
     pub client_ip: String,
     #[serde(default)]
     pub country: Option<String>,
@@ -53,6 +88,7 @@ pub struct LogStats {
     pub blocked_requests: u64,
     pub monitored_requests: u64,
     pub challenged_requests: u64,
+    pub honeypot_requests: u64,
     pub dropped_disk_writes: u64,
     pub buffered_entries: usize,
     pub persisted_enabled: bool,
@@ -111,6 +147,7 @@ impl LogQuery {
         }
         if let Some(needle) = search_lower {
             let hit = entry.client_ip.to_ascii_lowercase().contains(needle)
+                || entry.request_id.to_ascii_lowercase().contains(needle)
                 || entry.host.to_ascii_lowercase().contains(needle)
                 || entry.path.to_ascii_lowercase().contains(needle)
                 || entry.reason.to_ascii_lowercase().contains(needle)
@@ -208,6 +245,7 @@ pub struct LogStore {
     blocked_requests: AtomicU64,
     monitored_requests: AtomicU64,
     challenged_requests: AtomicU64,
+    honeypot_requests: AtomicU64,
     dropped_disk_writes: AtomicU64,
     db: Option<Arc<Database>>,
     tx: Option<mpsc::Sender<LogEntry>>,
@@ -232,6 +270,7 @@ impl LogStore {
             blocked_requests: AtomicU64::new(0),
             monitored_requests: AtomicU64::new(0),
             challenged_requests: AtomicU64::new(0),
+            honeypot_requests: AtomicU64::new(0),
             dropped_disk_writes: AtomicU64::new(0),
             db: None,
             tx: None,
@@ -268,6 +307,7 @@ impl LogStore {
         let mut blocked_requests = 0u64;
         let mut monitored_requests = 0u64;
         let mut challenged_requests = 0u64;
+        let mut honeypot_requests = 0u64;
 
         let read_txn = db.begin_read().map_err(redb_error)?;
         let table = read_txn.open_table(LOGS_TABLE).map_err(redb_error)?;
@@ -287,6 +327,9 @@ impl LogStore {
                 LogAction::Monitor => monitored_requests = monitored_requests.saturating_add(1),
                 LogAction::Challenge => {
                     challenged_requests = challenged_requests.saturating_add(1);
+                }
+                LogAction::Honeypot => {
+                    honeypot_requests = honeypot_requests.saturating_add(1);
                 }
                 LogAction::Allow => {}
             }
@@ -313,6 +356,7 @@ impl LogStore {
             blocked_requests: AtomicU64::new(blocked_requests),
             monitored_requests: AtomicU64::new(monitored_requests),
             challenged_requests: AtomicU64::new(challenged_requests),
+            honeypot_requests: AtomicU64::new(honeypot_requests),
             dropped_disk_writes: AtomicU64::new(0),
             db: Some(Arc::clone(&db)),
             tx: Some(tx),
@@ -342,6 +386,9 @@ impl LogStore {
             }
             LogAction::Challenge => {
                 self.challenged_requests.fetch_add(1, Ordering::Relaxed);
+            }
+            LogAction::Honeypot => {
+                self.honeypot_requests.fetch_add(1, Ordering::Relaxed);
             }
             LogAction::Allow => {}
         }
@@ -452,6 +499,7 @@ impl LogStore {
             blocked_requests: self.blocked_requests.load(Ordering::Relaxed),
             monitored_requests: self.monitored_requests.load(Ordering::Relaxed),
             challenged_requests: self.challenged_requests.load(Ordering::Relaxed),
+            honeypot_requests: self.honeypot_requests.load(Ordering::Relaxed),
             dropped_disk_writes: self.dropped_disk_writes.load(Ordering::Relaxed),
             buffered_entries,
             persisted_enabled: self.db.is_some(),
@@ -470,6 +518,7 @@ impl LogStore {
         self.blocked_requests.store(0, Ordering::Relaxed);
         self.monitored_requests.store(0, Ordering::Relaxed);
         self.challenged_requests.store(0, Ordering::Relaxed);
+        self.honeypot_requests.store(0, Ordering::Relaxed);
         self.dropped_disk_writes.store(0, Ordering::Relaxed);
 
         if let Some(db) = &self.db {
@@ -604,14 +653,14 @@ mod tests {
         LogEntry {
             id: 0,
             timestamp_unix: 1_700_000_000,
-            request_id: 1,
+            request_id: "00000000-0000-4000-8000-000000000001".to_string(),
             client_ip: ip.to_string(),
             country: Some("TR".to_string()),
             method: "GET".to_string(),
             host: host.to_string(),
             path: path.to_string(),
             status: match action {
-                LogAction::Allow | LogAction::Monitor => 200,
+                LogAction::Allow | LogAction::Monitor | LogAction::Honeypot => 200,
                 LogAction::Block | LogAction::Challenge => 403,
             },
             action,
@@ -663,19 +712,36 @@ mod tests {
         assert_eq!(stats.blocked_requests, 1);
         assert_eq!(stats.challenged_requests, 1);
         assert_eq!(stats.monitored_requests, 1);
+        assert_eq!(stats.honeypot_requests, 0);
         assert_eq!(stats.buffered_entries, 3);
         assert!(!stats.persisted_enabled);
 
+        store.record(sample_entry(
+            "10.0.0.5",
+            "d.test",
+            "/five",
+            LogAction::Honeypot,
+            "honeypot",
+            vec!["sqli-union"],
+        ));
+        assert_eq!(store.stats().honeypot_requests, 1);
+
         let all = store.query(&LogQuery::default());
         assert_eq!(all.len(), 3);
-        assert_eq!(all.iter().map(|e| e.id).collect::<Vec<_>>(), vec![4, 3, 2]);
+        assert_eq!(all.iter().map(|e| e.id).collect::<Vec<_>>(), vec![5, 4, 3]);
 
-        let blocked = store.query(&LogQuery {
-            action: Some(LogAction::Block),
+        let by_req_id = store.query(&LogQuery {
+            search: Some("00000000-0000-4000-8000-000000000001".to_string()),
             ..Default::default()
         });
-        assert_eq!(blocked.len(), 1);
-        assert_eq!(blocked[0].client_ip, "10.0.0.2");
+        assert_eq!(by_req_id.len(), 3);
+
+        let honeypot_only = store.query(&LogQuery {
+            action: Some(LogAction::Honeypot),
+            ..Default::default()
+        });
+        assert_eq!(honeypot_only.len(), 1);
+        assert_eq!(honeypot_only[0].client_ip, "10.0.0.5");
 
         let by_rule = store.query(&LogQuery {
             search: Some("XSS-SCRIPT".to_string()),
@@ -691,6 +757,21 @@ mod tests {
         });
         assert_eq!(paged.len(), 1);
         assert_eq!(paged[0].id, 3);
+    }
+
+    #[test]
+    fn deserialize_legacy_numeric_and_string_request_id() {
+        let numeric_json = r#"{"id":1,"timestamp_unix":1,"request_id":42,"client_ip":"1.2.3.4","method":"GET","host":"a.test","path":"/","status":200,"action":"allow","reason":"allow","risk_score":0,"latency_ms":1}"#;
+        let parsed: LogEntry = serde_json::from_str(numeric_json).unwrap();
+        assert_eq!(parsed.request_id, "42");
+
+        let uuid_json = r#"{"id":2,"timestamp_unix":1,"request_id":"11111111-2222-4333-8444-555555555555","client_ip":"1.2.3.4","method":"GET","host":"a.test","path":"/","status":200,"action":"honeypot","reason":"honeypot","risk_score":5,"latency_ms":1}"#;
+        let parsed_uuid: LogEntry = serde_json::from_str(uuid_json).unwrap();
+        assert_eq!(
+            parsed_uuid.request_id,
+            "11111111-2222-4333-8444-555555555555"
+        );
+        assert_eq!(parsed_uuid.action, LogAction::Honeypot);
     }
 
     #[test]

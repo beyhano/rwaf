@@ -2,8 +2,8 @@ use crate::config::{RuleConfig, RuleKind as ConfigRuleKind, RuleTarget};
 use crate::normalize;
 use crate::state::{
     BodyInspectionMode, BodyInspectionSettings, DEFAULT_BODY_INSPECTION_LIMIT_BYTES,
-    DEFAULT_MAX_REQUEST_BODY_BYTES, HostWafPolicy, RuleMode, SecurityHeadersSettings, WafMode,
-    WafSettings,
+    DEFAULT_MAX_REQUEST_BODY_BYTES, HoneypotSettings, HostWafPolicy, RequestHeadersSettings,
+    RuleMode, SecurityHeadersSettings, WafMode, WafSettings,
 };
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use arc_swap::ArcSwap;
@@ -185,6 +185,8 @@ struct RuleSet {
     body_inspection_limit_bytes: Option<u64>,
     body_inspection: Arc<BodyInspectionSettings>,
     security_headers: Arc<SecurityHeadersSettings>,
+    request_headers: Arc<RequestHeadersSettings>,
+    honeypot: Arc<HoneypotSettings>,
     prefilter: AhoCorasick,
     prefilter_rules: Vec<RuleSpec>,
     deep: regex::RegexSet,
@@ -192,6 +194,7 @@ struct RuleSet {
 }
 
 impl RuleSet {
+    #[allow(clippy::too_many_arguments)]
     fn build(
         threshold: u32,
         rules: &[RuleSpec],
@@ -200,6 +203,8 @@ impl RuleSet {
         body_inspection_limit_bytes: Option<u64>,
         body_inspection: Arc<BodyInspectionSettings>,
         security_headers: Arc<SecurityHeadersSettings>,
+        request_headers: Arc<RequestHeadersSettings>,
+        honeypot: Arc<HoneypotSettings>,
     ) -> Result<Self, WafError> {
         if threshold == 0 {
             return Err(WafError::Invalid(
@@ -251,6 +256,8 @@ impl RuleSet {
             body_inspection_limit_bytes,
             body_inspection,
             security_headers,
+            request_headers,
+            honeypot,
             prefilter,
             prefilter_rules,
             deep,
@@ -337,6 +344,8 @@ pub fn effective_host_settings(global: &WafSettings, policy: &HostWafPolicy) -> 
             .body_inspection
             .clone()
             .unwrap_or_else(|| global.body_inspection.clone()),
+        request_headers: global.request_headers.clone(),
+        honeypot: global.honeypot.clone(),
     }
 }
 
@@ -369,6 +378,8 @@ fn build_rule_set(settings: &WafSettings) -> Result<RuleSet, WafError> {
         settings.body_inspection_limit_bytes,
         Arc::new(settings.body_inspection.clone()),
         Arc::new(settings.security_headers.clone()),
+        Arc::new(settings.request_headers.clone()),
+        Arc::new(settings.honeypot.clone()),
     )
 }
 
@@ -398,6 +409,8 @@ impl WafEngine {
             Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
             Arc::new(BodyInspectionSettings::default()),
             Arc::new(SecurityHeadersSettings::default()),
+            Arc::new(RequestHeadersSettings::default()),
+            Arc::new(HoneypotSettings::default()),
         )?;
         Ok(Self {
             rules: ArcSwap::from_pointee(set),
@@ -429,6 +442,14 @@ impl WafEngine {
 
     pub fn security_headers(&self) -> Arc<SecurityHeadersSettings> {
         Arc::clone(&self.rules.load().security_headers)
+    }
+
+    pub fn request_headers(&self) -> Arc<RequestHeadersSettings> {
+        Arc::clone(&self.rules.load().request_headers)
+    }
+
+    pub fn honeypot(&self) -> Arc<HoneypotSettings> {
+        Arc::clone(&self.rules.load().honeypot)
     }
 
     /// Evaluates whether a request body should be inspected under the active
@@ -486,6 +507,8 @@ impl WafEngine {
             current.body_inspection_limit_bytes,
             Arc::clone(&current.body_inspection),
             Arc::clone(&current.security_headers),
+            Arc::clone(&current.request_headers),
+            Arc::clone(&current.honeypot),
         )?;
         self.rules.store(Arc::new(set));
         Ok(())
@@ -679,6 +702,8 @@ mod tests {
             rule_mode: RuleMode::Auto,
             disabled_builtin_categories: Vec::new(),
             body_inspection: BodyInspectionSettings::default(),
+            request_headers: RequestHeadersSettings::default(),
+            honeypot: HoneypotSettings::default(),
         }
     }
 

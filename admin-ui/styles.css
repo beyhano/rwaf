@@ -1651,3 +1651,65 @@ input[type="checkbox"] {
   align-items: center;
   gap: 6px;
 }
+
+.badge-honeypot {
+  border-color: rgba(192, 132, 252, 0.45);
+  color: #d8b4fe;
+  background: rgba(168, 85, 247, 0.14);
+}
+
+.upstream-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.path-routes-editor {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.path-route-row {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--info-line);
+  border-radius: var(--radius);
+}
+
+.path-route-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.path-route-grid {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.2fr) minmax(90px, 0.7fr) minmax(140px, 1.4fr) minmax(90px, 0.7fr);
+  gap: var(--space-2);
+}
+
+.host-tls-details {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--info-line);
+  border-radius: var(--radius);
+}
+
+.log-req-id {
+  font-size: 0.7rem;
+  color: var(--text-faint);
+}
+
+@media (max-width: 720px) {
+  .path-route-grid {
+    grid-template-columns: 1fr;
+  }
+}
