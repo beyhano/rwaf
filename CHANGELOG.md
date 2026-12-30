@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.11.2] - 2026-12-31
+
+### Fixed
+
+- **ACME order finalization rejected CSR:** rcgen's default distinguished name
+  carries the CommonName `"rcgen self signed cert"`, which Let's Encrypt rejects
+  as an invalid domain identifier during `finalize` (`rejectedIdentifier`:
+  Domain name contains an invalid character). CSR generation now replaces the
+  default DN with the primary requested domain as CommonName when it fits the
+  64-character CN limit (omitting CN otherwise) while keeping all requested
+  domains in the DNS SAN extension.
+- Added unit test asserting the CSR CommonName is the primary domain and never
+  contains rcgen's default string.
+- Version bumped to `0.11.2` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.11.1] - 2026-12-30
 
 ### Changed

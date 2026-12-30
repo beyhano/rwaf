@@ -296,6 +296,24 @@ pub async fn issue_certificate(
     result
 }
 
+/// Builds rcgen certificate parameters for an ACME CSR. rcgen's default
+/// distinguished name contains the human-readable CN "rcgen self signed cert",
+/// which Let's Encrypt rejects as an invalid domain identifier during order
+/// finalization. Use the primary domain as CN (when it fits the X.509 CN
+/// limit) and rely on the DNS SAN entries for every requested domain.
+fn build_csr_params(domains: &[String]) -> Result<rcgen::CertificateParams, AcmeError> {
+    let mut params = rcgen::CertificateParams::new(domains.to_vec()).map_err(AcmeError::Rcgen)?;
+    params.distinguished_name = rcgen::DistinguishedName::new();
+    if let Some(primary) = domains.first()
+        && primary.len() <= 64
+    {
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, primary.as_str());
+    }
+    Ok(params)
+}
+
 async fn complete_order(
     runtime: &Arc<Runtime>,
     order: &mut Order,
@@ -337,7 +355,7 @@ async fn complete_order(
     }
 
     let key_pair = rcgen::KeyPair::generate().map_err(AcmeError::Rcgen)?;
-    let params = rcgen::CertificateParams::new(domains.to_vec()).map_err(AcmeError::Rcgen)?;
+    let params = build_csr_params(domains)?;
     let csr = params
         .serialize_request(&key_pair)
         .map_err(AcmeError::Rcgen)?;
@@ -1013,5 +1031,30 @@ mod tests {
         let state = AppState::default();
         let (_dir, _path, runtime) = runtime_with_state("spawn-sync", state, None);
         spawn_issuance(Arc::clone(&runtime), "cert-missing".to_string());
+    }
+    #[test]
+    fn acme_csr_common_name_uses_primary_domain_not_rcgen_default() {
+        let domains = vec!["example.com".to_string(), "www.example.com".to_string()];
+        let params = build_csr_params(&domains).expect("build csr params");
+        match params.distinguished_name.get(&rcgen::DnType::CommonName) {
+            Some(rcgen::DnValue::Utf8String(cn)) => assert_eq!(cn, "example.com"),
+            other => panic!("unexpected common name: {other:?}"),
+        }
+        let key = KeyPair::generate().expect("generate key");
+        let csr = params.serialize_request(&key).expect("serialize csr");
+        assert!(
+            !String::from_utf8_lossy(csr.der()).contains("rcgen self signed cert"),
+            "CSR must not contain rcgen's default CN"
+        );
+
+        let long_primary = format!("{}.example.com", "a".repeat(60));
+        let long_domains = vec![long_primary];
+        let long_params = build_csr_params(&long_domains).expect("long csr params");
+        assert!(
+            long_params
+                .distinguished_name
+                .get(&rcgen::DnType::CommonName)
+                .is_none()
+        );
     }
 }

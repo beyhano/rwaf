@@ -1,6 +1,6 @@
 # rwaf Roadmap
 
-Status as of v0.11.1 (2026-12-30).
+Status as of v0.11.2 (2026-12-31).
 
 ## Completed
 
@@ -75,6 +75,12 @@ Status as of v0.11.1 (2026-12-30).
   issuance/renewal read live `Runtime::acme_config()` without restart.
 - [x] UI section + EN/TR/DE translations, config example updated, unit/jsdom/
   live E2E tests, docs/changelog/version `0.11.0`.
+
+## Fixed in v0.11.2 — ACME CSR CommonName
+
+- [x] Replaced rcgen's default `rcgen self signed cert` CommonName with the
+  primary domain (or omitted for >64 chars) so Let's Encrypt order finalization
+  no longer fails with `rejectedIdentifier`; unit test added and released.
 
 ## Completed in v0.11.1 — Apache-2.0 licensing
 
