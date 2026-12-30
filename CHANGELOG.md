@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.2.6] - 2026-12-30
+
+### Added
+
+- Proxy host form now exposes an **Enable SSL certificate** toggle with a
+  **Certificate source** selector: **Let's Encrypt (ACME)** or **Manual SSL
+  certificate**. Let's Encrypt reuses a matching active/pending ACME
+  certificate or requests HTTP-01 issuance for the host domains on save;
+  Manual lets you pick an uploaded manual certificate or paste a new
+  certificate/key pair inline (uploaded for the host domains before linking).
+  Replacing a host's certificate deletes the previous certificate when it is
+  not shared by another host, and new orphan certificates are cleaned up if
+  saving the host fails.
+- README documents the proxy host SSL source workflow.
+
 ## [0.2.5] - 2026-12-30
 
 ### Fixed

@@ -67,7 +67,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.2.5`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.2.6`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -82,7 +82,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.2.5` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.2.6` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -131,8 +131,11 @@ On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
    (Argon2 password hash stored in state; there is no default password).
 3. Use the screens:
    - **Dashboard** — host/certificate counts and certificates expiring within 30 days.
-   - **Proxy Hosts** — add domain → upstream mappings (scheme/host/port, certificate,
-     WAF on/off), edit, delete.
+   - **Proxy Hosts** — add domain → upstream mappings (scheme/host/port, SSL
+     certificate toggle with source **Let's Encrypt (ACME)** or **Manual SSL
+     certificate**, WAF on/off), edit, delete. Let's Encrypt reuses a matching
+     ACME certificate or requests one for the host domains on save; Manual can
+     select an uploaded certificate or paste a new PEM certificate/key inline.
    - **SSL Certificates** — upload PEM certificate/key, request Let's Encrypt
      (HTTP-01), see status/expiry/last error, delete (blocked while in use).
    - **Settings** — rate limit, anomaly threshold, IP blocklist, custom WAF rules.
@@ -183,6 +186,16 @@ sync with any config schema change (see `AGENTS.md`).
   certificate/key match via `keys_match`, expiry in the future, submitted domains
   covered by DNS SANs), then stored in state (file mode `0600` on Unix, restricted
   ACL on Windows install).
+- **Proxy host SSL selection:** the proxy host form has an **Enable SSL
+  certificate** option with a certificate source:
+  - **Let's Encrypt (ACME):** reuses an existing active/pending ACME
+    certificate covering the host domains, or creates a pending record and
+    requests HTTP-01 issuance for those domains on save.
+  - **Manual SSL certificate:** select an already-uploaded manual certificate
+    or upload a new certificate/key pair inline for the host domains.
+  Changing or removing the certificate source updates `certificate_id` on the
+  host; old certificates replaced by the new source are deleted when they are
+  not shared with another host.
 - **Let's Encrypt HTTP-01:** `POST /api/certificates/acme` from the UI creates a
   pending record, serves `/.well-known/acme-challenge/<token>` through Pingora
   before WAF/rate limiting, finalizes via `instant-acme` + `rcgen` CSR, and stores
@@ -250,7 +263,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.2.5    # pin a release
+sh ./install.sh --version v0.2.6    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -277,7 +290,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.2.5
+.\install.ps1 -Version v0.2.6
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -316,7 +329,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.2.5 && git push origin v0.2.5`.
+- Create a release: `git tag v0.2.6 && git push origin v0.2.6`.
 
 ## Troubleshooting
 

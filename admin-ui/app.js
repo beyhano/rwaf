@@ -1043,9 +1043,53 @@
     return el("div", { class: "table-wrap" }, table);
   }
 
+  function normalizeDomainValue(value) {
+    return String(value || "").trim().toLowerCase().replace(/\.+$/, "");
+  }
+
+  function domainPatternMatches(pattern, domain) {
+    const normalizedPattern = normalizeDomainValue(pattern);
+    const normalizedDomain = normalizeDomainValue(domain);
+    if (!normalizedPattern || !normalizedDomain) return false;
+    if (normalizedPattern === normalizedDomain) return true;
+    if (!normalizedPattern.startsWith("*.")) return false;
+    const suffix = normalizedPattern.slice(2);
+    if (!suffix) return false;
+    const marker = `.${suffix}`;
+    if (!normalizedDomain.endsWith(marker)) return false;
+    const prefix = normalizedDomain.slice(0, -marker.length);
+    return Boolean(prefix) && !prefix.startsWith(".") && !prefix.endsWith(".") && !prefix.includes("..");
+  }
+
+  function certCoversDomains(cert, domains) {
+    const patterns = Array.isArray(cert && cert.domains) ? cert.domains : [];
+    return domains.every((domain) =>
+      patterns.some((pattern) => domainPatternMatches(pattern, domain))
+    );
+  }
+
+  function certsOverlapDomains(cert, domains) {
+    const patterns = Array.isArray(cert && cert.domains) ? cert.domains : [];
+    return domains.some((domain) =>
+      patterns.some(
+        (pattern) =>
+          domainPatternMatches(pattern, domain) || domainPatternMatches(domain, pattern)
+      )
+    );
+  }
+
+  function certOptionText(cert) {
+    const domains = Array.isArray(cert.domains) ? cert.domains.join(", ") : "";
+    return `${domains || cert.id} — ${cert.source || "custom"} · ${cert.status || "unknown"}`;
+  }
+
   function openHostModal(host, onSaved) {
     const isEdit = Boolean(host);
     const certs = state.certs || [];
+    const initialCert =
+      isEdit && host.certificate_id
+        ? certs.find((cert) => cert.id === host.certificate_id) || null
+        : null;
 
     const domainsInput = el("textarea", {
       id: "host-domains",
@@ -1086,26 +1130,105 @@
     });
     if (isEdit) portInput.value = String(host.upstream_port != null ? host.upstream_port : "");
 
-    const certSelect = el("select", { id: "host-certificate" });
-    certSelect.appendChild(el("option", { value: "", text: "None (no TLS certificate)" }));
-    for (const cert of certs) {
-      const certDomains = Array.isArray(cert.domains) ? cert.domains.join(", ") : "";
-      certSelect.appendChild(
+    const sslCheckbox = el("input", { id: "host-ssl-enabled", type: "checkbox" });
+    sslCheckbox.checked = Boolean(isEdit && host.certificate_id);
+
+    const certSourceSelect = el(
+      "select",
+      { id: "host-cert-source" },
+      el("option", { value: "letsencrypt", text: "Let's Encrypt (ACME)" }),
+      el("option", { value: "manual", text: "Manual SSL certificate" })
+    );
+    certSourceSelect.value =
+      isEdit && host.certificate_id && (!initialCert || initialCert.source !== "acme")
+        ? "manual"
+        : "letsencrypt";
+
+    const manualCerts = certs.filter((cert) => cert.source !== "acme");
+    const manualCertSelect = el("select", { id: "host-manual-cert" });
+    for (const cert of manualCerts) {
+      manualCertSelect.appendChild(
+        el("option", { value: cert.id, text: certOptionText(cert) })
+      );
+    }
+    if (isEdit && host.certificate_id && !initialCert) {
+      manualCertSelect.appendChild(
         el("option", {
-          value: cert.id,
-          text: `${certDomains || cert.id} — ${cert.source || "custom"} · ${cert.status || "unknown"}`,
+          value: host.certificate_id,
+          text: `${host.certificate_id} (not found)`,
         })
       );
     }
-    if (isEdit && host.certificate_id) {
-      const exists = certs.some((cert) => cert.id === host.certificate_id);
-      if (!exists) {
-        certSelect.appendChild(
-          el("option", { value: host.certificate_id, text: `${host.certificate_id} (not found)` })
-        );
-      }
-      certSelect.value = host.certificate_id;
+    manualCertSelect.appendChild(
+      el("option", { value: "__new__", text: "Upload new manual certificate…" })
+    );
+    if (isEdit && host.certificate_id && !initialCert) {
+      manualCertSelect.value = host.certificate_id;
+    } else if (isEdit && host.certificate_id && initialCert && initialCert.source !== "acme") {
+      manualCertSelect.value = host.certificate_id;
+    } else if (manualCerts.length) {
+      manualCertSelect.value = manualCerts[0].id;
+    } else {
+      manualCertSelect.value = "__new__";
     }
+
+    const manualCertInput = el("textarea", {
+      id: "host-manual-cert-pem",
+      rows: "4",
+      spellcheck: false,
+      autocomplete: "off",
+      class: "mono",
+      placeholder: "-----BEGIN CERTIFICATE-----",
+    });
+    const manualKeyInput = el("textarea", {
+      id: "host-manual-key-pem",
+      rows: "4",
+      spellcheck: false,
+      autocomplete: "off",
+      class: "mono",
+      placeholder: "-----BEGIN PRIVATE KEY-----",
+    });
+
+    const letsencryptNote = el(
+      "div",
+      { class: "alert alert-info", role: "note" },
+      el("p", {
+        text: "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires acme.email in config.json and port 80 reachable from the internet. An existing matching ACME certificate is reused.",
+      })
+    );
+
+    const manualCertField = field(
+      "Manual certificate",
+      manualCertSelect,
+      "Select an uploaded manual certificate or upload a new one."
+    );
+    const manualFields = el(
+      "div",
+      { class: "manual-cert-fields" },
+      field(
+        "Manual certificate PEM",
+        manualCertInput,
+        "PEM certificate chain covering the domains above."
+      ),
+      field(
+        "Manual private key PEM",
+        manualKeyInput,
+        "Key material is stored in state and never returned by the API."
+      )
+    );
+
+    const sslDetails = el(
+      "div",
+      { class: "ssl-details" },
+      field(
+        "Certificate source",
+        certSourceSelect,
+        "Choose automatic Let's Encrypt (ACME) issuance or a manual PEM certificate."
+      ),
+      letsencryptNote,
+      manualCertField,
+      manualFields
+    );
 
     const wafCheckbox = el("input", { id: "host-waf", type: "checkbox" });
     wafCheckbox.checked = isEdit ? Boolean(host.waf_enabled) : true;
@@ -1121,12 +1244,36 @@
         { class: "form-grid" },
         field("Upstream scheme", schemeSelect, "Protocol used to contact the upstream service."),
         field("Upstream host", hostInput, "Hostname or IP address of the backend."),
-        field("Upstream port", portInput, "1–65535."),
-        field("TLS certificate", certSelect, "Certificate presented for these domains.")
+        field("Upstream port", portInput, "1–65535.")
       ),
-      checkboxField("WAF protection enabled", wafCheckbox, "Apply WAF inspection and rate limiting to requests for this host."),
+      checkboxField(
+        "Enable SSL certificate",
+        sslCheckbox,
+        "Serve HTTPS for these domains using a certificate."
+      ),
+      sslDetails,
+      checkboxField(
+        "WAF protection enabled",
+        wafCheckbox,
+        "Apply WAF inspection and rate limiting to requests for this host."
+      ),
       errorNode
     );
+
+    function syncSslControls() {
+      const enabled = sslCheckbox.checked;
+      const source = certSourceSelect.value;
+      sslDetails.hidden = !enabled;
+      letsencryptNote.hidden = !enabled || source !== "letsencrypt";
+      manualCertField.hidden = !enabled || source !== "manual";
+      const needsUpload =
+        enabled && source === "manual" && manualCertSelect.value === "__new__";
+      manualFields.hidden = !needsUpload;
+    }
+    sslCheckbox.addEventListener("change", syncSslControls);
+    certSourceSelect.addEventListener("change", syncSslControls);
+    manualCertSelect.addEventListener("change", syncSslControls);
+    syncSslControls();
 
     let closed = false;
     const modal = openModal({
@@ -1172,32 +1319,140 @@
         portInput.focus();
         return;
       }
-      const payload = {
+      const sslEnabled = sslCheckbox.checked;
+      const source = certSourceSelect.value;
+      if (sslEnabled && source === "manual") {
+        if (!manualCertSelect.value) {
+          setFieldError(errorNode, "Select a manual certificate or upload a new one.");
+          manualCertSelect.focus();
+          return;
+        }
+        if (manualCertSelect.value === "__new__") {
+          if (!manualCertInput.value.trim()) {
+            setFieldError(errorNode, "Paste the manual certificate PEM.");
+            manualCertInput.focus();
+            return;
+          }
+          if (!manualKeyInput.value.trim()) {
+            setFieldError(errorNode, "Paste the manual private key PEM.");
+            manualKeyInput.focus();
+            return;
+          }
+        }
+      }
+
+      const basePayload = (certificateId) => ({
         domains: domains,
         scheme: schemeSelect.value === "https" ? "https" : "http",
         upstream_host: upstreamHost,
         upstream_port: port,
-        certificate_id: certSelect.value || null,
+        certificate_id: certificateId || null,
         waf_enabled: wafCheckbox.checked,
+      });
+      const saveHost = async (certificateId) => {
+        const payload = basePayload(certificateId);
+        if (isEdit) {
+          await api(`/api/hosts/${encodeURIComponent(host.id)}`, { method: "PUT", body: payload });
+        } else {
+          await api("/api/hosts", { method: "POST", body: payload });
+        }
       };
+
+      const oldCert =
+        isEdit && host.certificate_id
+          ? certs.find((cert) => cert.id === host.certificate_id) || null
+          : null;
+      const detachOldCertificate = async (cert) => {
+        const shared = state.hosts.some(
+          (item) => item.id !== host.id && item.certificate_id === cert.id
+        );
+        if (shared) {
+          throw new Error(
+            `Existing certificate (${certOptionText(cert)}) is also used by another host. Change that host first or manage it on SSL Certificates.`
+          );
+        }
+        await saveHost(null);
+        await api(`/api/certificates/${encodeURIComponent(cert.id)}`, { method: "DELETE" });
+      };
+
+      let certificateId = null;
+      let createdCertId = null;
       const idleLabel = isEdit ? "Save host" : "Create host";
       setPending(saveButton, true, "Saving…", idleLabel);
       try {
-        if (isEdit) {
-          await api(`/api/hosts/${encodeURIComponent(host.id)}`, { method: "PUT", body: payload });
-          toast("Proxy host updated.", "ok");
-        } else {
-          await api("/api/hosts", { method: "POST", body: payload });
-          toast("Proxy host created.", "ok");
+        if (sslEnabled) {
+          if (source === "manual") {
+            const selected = manualCertSelect.value;
+            if (selected === "__new__") {
+              if (oldCert && certsOverlapDomains(oldCert, domains)) {
+                await detachOldCertificate(oldCert);
+              }
+              const created = await api("/api/certificates/upload", {
+                method: "POST",
+                body: {
+                  domains: domains,
+                  cert_pem: manualCertInput.value,
+                  key_pem: manualKeyInput.value,
+                },
+              });
+              createdCertId = created.id;
+              certificateId = created.id;
+            } else {
+              certificateId = selected;
+            }
+          } else {
+            const reusable = certs.find(
+              (cert) =>
+                cert.source === "acme" &&
+                (cert.status === "active" || cert.status === "pending") &&
+                certCoversDomains(cert, domains)
+            );
+            if (reusable) {
+              certificateId = reusable.id;
+            } else {
+              const conflict = certs.find(
+                (cert) =>
+                  (cert.status === "active" || cert.status === "pending") &&
+                  certsOverlapDomains(cert, domains) &&
+                  !(oldCert && cert.id === oldCert.id)
+              );
+              if (conflict) {
+                throw new Error(
+                  `A certificate already covers one of these domains (${certOptionText(conflict)}). Delete it on SSL Certificates or choose Manual SSL certificate.`
+                );
+              }
+              const created = await api("/api/certificates/acme", {
+                method: "POST",
+                body: { domains: domains },
+              });
+              createdCertId = created.id;
+              if (oldCert && certsOverlapDomains(oldCert, domains)) {
+                await detachOldCertificate(oldCert);
+              }
+              certificateId = created.id;
+            }
+          }
         }
+        await saveHost(certificateId);
         closed = true;
         modal.close();
         if (typeof onSaved === "function") {
           void Promise.resolve(onSaved()).catch(() => {});
         }
       } catch (err) {
-        if (err.status === 401) return;
-        if (!closed) setFieldError(errorNode, err.message || "Failed to save proxy host.");
+        if (err && err.status === 401) return;
+        if (createdCertId) {
+          try {
+            await api(`/api/certificates/${encodeURIComponent(createdCertId)}`, {
+              method: "DELETE",
+            });
+          } catch (cleanupErr) {
+            /* best-effort cleanup */
+          }
+        }
+        if (!closed) {
+          setFieldError(errorNode, err && err.message ? err.message : "Failed to save proxy host.");
+        }
       } finally {
         if (!closed) setPending(saveButton, false, "Saving…", idleLabel);
       }
