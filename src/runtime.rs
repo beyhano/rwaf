@@ -156,7 +156,7 @@ impl Runtime {
         let state = store.load()?.unwrap_or_default();
         state.validate()?;
 
-        let routes = RouteTable::from_state(&state);
+        let routes = RouteTable::try_from_state(&state)?;
         let certs = CertStore::from_state(&state)?;
         let waf = WafEngine::from_settings(&state.settings)?;
         let guard = build_guard(&state.settings)?;
@@ -225,7 +225,7 @@ impl Runtime {
             new_state.challenge_secret = Some(self.js_challenge.secret_hex().to_string());
         }
 
-        let routes = RouteTable::from_state(&new_state);
+        let routes = RouteTable::try_from_state(&new_state)?;
         let certs = CertStore::from_state(&new_state)?;
         // Compile the rule set up front so invalid regex rules fail before the
         // state is persisted; the live engine is updated after persistence.
@@ -349,6 +349,7 @@ mod tests {
                 certificate_id: None,
                 waf_enabled: true,
                 challenge_enabled: false,
+                waf_policy: None,
                 enabled: true,
                 max_request_body_bytes: None,
             }],
@@ -378,6 +379,9 @@ mod tests {
                 security_headers: SecurityHeadersSettings::default(),
                 geoip: crate::state::GeoIpSettings::default(),
                 challenge: crate::state::ChallengeSettings::default(),
+                rule_mode: crate::state::RuleMode::Auto,
+                disabled_builtin_categories: Vec::new(),
+                body_inspection: crate::state::BodyInspectionSettings::default(),
             },
             acme_account: None,
             challenge_secret: None,
@@ -511,6 +515,7 @@ mod tests {
             certificate_id: None,
             waf_enabled: true,
             challenge_enabled: false,
+            waf_policy: None,
             enabled: true,
             max_request_body_bytes: None,
         });
@@ -578,6 +583,7 @@ mod tests {
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: true,
                 challenge_enabled: false,
+                waf_policy: None,
                 enabled: true,
                 max_request_body_bytes: None,
             }],
@@ -677,6 +683,7 @@ mod tests {
                     certificate_id: None,
                     waf_enabled: true,
                     challenge_enabled: false,
+                    waf_policy: None,
                     enabled: true,
                     max_request_body_bytes: None,
                 };

@@ -1623,3 +1623,31 @@ input[type="checkbox"] {
     flex: 1 1 100%;
   }
 }
+
+/* Builtin category checkboxes & per-domain WAF panel */
+.cat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.cat-grid .field-check {
+  gap: 0;
+}
+
+.host-waf-details {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent-line);
+  border-radius: var(--radius);
+}
+
+.waf-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

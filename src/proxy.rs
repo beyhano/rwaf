@@ -9,7 +9,7 @@ use crate::ratelimit::{DynamicGuard, TrafficVerdict};
 use crate::response::{apply_security_headers, build_block_response, negotiate_format};
 use crate::routes::{HostRoute, RouteTable};
 use crate::state::UpstreamScheme;
-use crate::waf::{MatchedRule, WafEngine, is_inspectable_content_type};
+use crate::waf::{MatchedRule, WafEngine};
 use arc_swap::ArcSwap;
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -109,6 +109,7 @@ pub struct RequestCtx {
     pub body_bytes_received: u64,
     pub max_request_body_bytes: Option<u64>,
     pub waf_active: bool,
+    pub waf_engine: Option<Arc<WafEngine>>,
     pub body_inspect_limit: Option<usize>,
     pub body_is_form_urlencoded: bool,
     pub body_inspect_buf: Vec<u8>,
@@ -225,6 +226,10 @@ impl RwafProxy {
             web_upstream,
             next_request_id: AtomicU64::new(1),
         }
+    }
+
+    fn active_waf<'a>(&'a self, ctx: &'a RequestCtx) -> &'a WafEngine {
+        ctx.waf_engine.as_deref().unwrap_or(&self.engine)
     }
 }
 
@@ -492,6 +497,7 @@ impl ProxyHttp for RwafProxy {
             body_bytes_received: 0,
             max_request_body_bytes: None,
             waf_active: false,
+            waf_engine: None,
             body_inspect_limit: None,
             body_is_form_urlencoded: false,
             body_inspect_buf: Vec::new(),
@@ -726,22 +732,32 @@ impl ProxyHttp for RwafProxy {
             .map(|route| route.waf_enabled)
             .unwrap_or(true);
         ctx.waf_active = waf_enabled && !allowlisted;
+        ctx.waf_engine = ctx
+            .host_route
+            .as_ref()
+            .and_then(|route| route.waf_engine.clone());
         if ctx.waf_active {
             let content_type = session
                 .req_header()
                 .headers
                 .get("content-type")
                 .and_then(|value| value.to_str().ok());
-            let (should_inspect, is_form) = is_inspectable_content_type(content_type);
+            let (should_inspect, is_form, inspect_limit, verdict) = {
+                let waf = self.active_waf(ctx);
+                let (should_inspect, is_form) = waf.should_inspect_body(&req_path, content_type);
+                let inspect_limit = should_inspect
+                    .then(|| {
+                        waf.body_inspection_limit_bytes()
+                            .and_then(|n| usize::try_from(n).ok())
+                    })
+                    .flatten();
+                let verdict = waf.inspect(session.req_header());
+                (should_inspect, is_form, inspect_limit, verdict)
+            };
             if should_inspect {
-                ctx.body_inspect_limit = self
-                    .engine
-                    .body_inspection_limit_bytes()
-                    .and_then(|n| usize::try_from(n).ok());
+                ctx.body_inspect_limit = inspect_limit;
                 ctx.body_is_form_urlencoded = is_form;
             }
-
-            let verdict = self.engine.inspect(session.req_header());
             ctx.risk_score = verdict.score;
             ctx.matched_rules = verdict.matched;
             if verdict.blocked {
@@ -826,7 +842,7 @@ impl ProxyHttp for RwafProxy {
                     ctx.body_inspected = true;
                     if !pre_buf.is_empty() {
                         let scan_len = pre_buf.len().min(inspect_limit);
-                        let body_verdict = self.engine.inspect_body(
+                        let body_verdict = self.active_waf(ctx).inspect_body(
                             &pre_buf[..scan_len],
                             ctx.body_is_form_urlencoded,
                             ctx.risk_score,
@@ -965,7 +981,7 @@ impl ProxyHttp for RwafProxy {
 
             ctx.body_inspected = true;
             if !ctx.body_inspect_buf.is_empty() {
-                let verdict = self.engine.inspect_body(
+                let verdict = self.active_waf(ctx).inspect_body(
                     &ctx.body_inspect_buf,
                     ctx.body_is_form_urlencoded,
                     ctx.risk_score,
@@ -1427,6 +1443,7 @@ mod tests {
                     certificate_id: None,
                     waf_enabled: true,
                     challenge_enabled: false,
+                    waf_policy: None,
                     enabled: true,
                     max_request_body_bytes: Some(512),
                 },
@@ -1444,6 +1461,7 @@ mod tests {
                     certificate_id: None,
                     waf_enabled: true,
                     challenge_enabled: false,
+                    waf_policy: None,
                     enabled: true,
                     max_request_body_bytes: None,
                 },

@@ -397,7 +397,34 @@
       "No log entries match the current filters.": "Geçerli filtrelerle eşleşen log kaydı yok.",
       "Loading logs…": "Loglar yükleniyor…",
       "Failed to load logs.": "Loglar yüklenemedi.",
-      "Failed to clear logs.": "Loglar temizlenemedi."
+      "Failed to clear logs.": "Loglar temizlenemedi.",
+      "Rule mode": "Kural modu",
+      "Auto (built-in protections + custom rules)": "Otomatik (yerleşik korumalar + özel kurallar)",
+      "Custom list only (ignore built-in rules)": "Sadece özel liste (yerleşik kuralları yoksay)",
+      "Keep all built-in protections on and add your own rules, or switch to a custom-only list.": "Tüm yerleşik korumaları açık tutup kendi kurallarını ekle veya sadece kendi özel listeni kullan.",
+      "Built-in protection categories": "Yerleşik koruma kategorileri",
+      "SQL Injection (SQLi)": "Veritabanı saldırıları (SQLi)",
+      "Cross-Site Scripting (XSS)": "Zararlı kod enjeksiyonu (XSS)",
+      "Path Traversal / File Leak (LFI)": "Dosya / dizin sızıntısı (LFI)",
+      "Command Execution (RCE)": "Komut çalıştırma (RCE)",
+      "Scanner Bots": "Otomatik tarayıcı botlar",
+      "Body inspection mode": "Gövde (POST/JSON) tarama modu",
+      "Auto (scan form/JSON/text, skip uploads)": "Otomatik (form/JSON/metin tara, dosya yüklemelerini atla)",
+      "Custom list (selected content types only)": "Özel liste (sadece seçilen içerik türleri)",
+      "Off (do not inspect request bodies)": "Kapalı (istek gövdesini tarama)",
+      "Excluded paths (one prefix per line)": "Taranmayacak adresler (satır başına bir ön ek)",
+      "Paths starting with these prefixes skip body inspection (e.g. /upload).": "Bu ön ekle başlayan adreslerde gövde taraması atlanır (örn. /upload).",
+      "Allowed content types (one per line)": "Taranacak içerik türleri (satır başına bir)",
+      "Used only in Custom list mode (e.g. application/json, text/).": "Sadece Özel liste modunda kullanılır (örn. application/json, text/).",
+      "No custom rules yet. Built-in protections stay active in Auto mode.": "Henüz özel kural yok. Otomatik modda yerleşik korumalar aktif kalır.",
+      "No custom rules configured.": "Özel kural tanımlanmadı.",
+      "Customize WAF for this domain": "Bu domain için WAF ayarlarını özelleştir",
+      "Override global WAF mode, threshold, categories, body inspection, or rules just for this domain.": "Sadece bu domain için global WAF modunu, eşik puanını, kategorileri, gövde taramasını veya kuralları değiştir.",
+      "Inherit global setting": "Global ayarı kullan",
+      "Override built-in categories for this domain": "Bu domain için yerleşik kategorileri özelleştir",
+      "Domain custom rules": "Bu domain'e özel kurallar",
+      "Excluded path '{path}' must start with '/'.": "Hariç tutulan adres '{path}' '/' ile başlamalıdır.",
+      "Content type '{ct}' must not contain spaces.": "İçerik türü '{ct}' boşluk içermemelidir."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -779,7 +806,34 @@
       "No log entries match the current filters.": "Keine Logeinträge entsprechen den aktuellen Filtern.",
       "Loading logs…": "Logs werden geladen…",
       "Failed to load logs.": "Logs konnten nicht geladen werden.",
-      "Failed to clear logs.": "Logs konnten nicht geleert werden."
+      "Failed to clear logs.": "Logs konnten nicht geleert werden.",
+      "Rule mode": "Regelmodus",
+      "Auto (built-in protections + custom rules)": "Automatisch (integrierter Schutz + eigene Regeln)",
+      "Custom list only (ignore built-in rules)": "Nur eigene Liste (integrierte Regeln ignorieren)",
+      "Keep all built-in protections on and add your own rules, or switch to a custom-only list.": "Integrierten Schutz aktiv lassen und eigene Regeln ergänzen oder nur eigene Regeln verwenden.",
+      "Built-in protection categories": "Integrierte Schutzkategorien",
+      "SQL Injection (SQLi)": "Datenbank-Angriffe (SQLi)",
+      "Cross-Site Scripting (XSS)": "Schadcode-Einschleusung (XSS)",
+      "Path Traversal / File Leak (LFI)": "Pfad-/Dateizugriff (LFI)",
+      "Command Execution (RCE)": "Befehlsausführung (RCE)",
+      "Scanner Bots": "Scanner-Bots",
+      "Body inspection mode": "Body-Prüfmodus (POST/JSON)",
+      "Auto (scan form/JSON/text, skip uploads)": "Automatisch (Formular/JSON/Text prüfen, Uploads überspringen)",
+      "Custom list (selected content types only)": "Eigene Liste (nur gewählte Content-Types)",
+      "Off (do not inspect request bodies)": "Aus (Anfragetext nicht prüfen)",
+      "Excluded paths (one prefix per line)": "Ausgenommene Pfade (ein Präfix pro Zeile)",
+      "Paths starting with these prefixes skip body inspection (e.g. /upload).": "Pfade mit diesen Präfixen überspringen die Body-Prüfung (z. B. /upload).",
+      "Allowed content types (one per line)": "Zu prüfende Content-Types (einer pro Zeile)",
+      "Used only in Custom list mode (e.g. application/json, text/).": "Nur im Modus Eigene Liste genutzt (z. B. application/json, text/).",
+      "No custom rules yet. Built-in protections stay active in Auto mode.": "Noch keine eigenen Regeln. Im Automatikmodus bleibt der integrierte Schutz aktiv.",
+      "No custom rules configured.": "Keine eigenen Regeln konfiguriert.",
+      "Customize WAF for this domain": "WAF für diese Domain anpassen",
+      "Override global WAF mode, threshold, categories, body inspection, or rules just for this domain.": "Globalen WAF-Modus, Schwellenwert, Kategorien, Body-Prüfung oder Regeln nur für diese Domain überschreiben.",
+      "Inherit global setting": "Globale Einstellung übernehmen",
+      "Override built-in categories for this domain": "Integrierte Kategorien für diese Domain anpassen",
+      "Domain custom rules": "Eigene Regeln für diese Domain",
+      "Excluded path '{path}' must start with '/'.": "Ausgenommener Pfad '{path}' muss mit '/' beginnen.",
+      "Content type '{ct}' must not contain spaces.": "Content-Type '{ct}' darf keine Leerzeichen enthalten."
     }
   };
 
@@ -1952,7 +2006,16 @@
           el("td", { class: "cell-domains" }, domainsCell(domains)),
           el("td", { class: "cell-upstream", text: upstream }),
           el("td", null, certNode),
-          el("td", null, badge(host.waf_enabled ? "on" : "off", host.waf_enabled ? "ok" : "neutral")),
+          el(
+            "td",
+            null,
+            el(
+              "span",
+              { class: "waf-cell" },
+              badge(host.waf_enabled ? "on" : "off", host.waf_enabled ? "ok" : "neutral"),
+              host.waf_enabled && host.waf_policy ? badge("custom", "info") : null
+            )
+          ),
           el(
             "td",
             null,
@@ -2037,6 +2100,214 @@
     const source = cert.source === "acme" ? t("acme") : t(String(cert.source || "custom"));
     const status = t(String(cert.status || "unknown"));
     return `${domains || cert.id} — ${source} · ${status}`;
+  }
+
+  const BUILTIN_CATEGORIES = [
+    { key: "sqli", label: "SQL Injection (SQLi)" },
+    { key: "xss", label: "Cross-Site Scripting (XSS)" },
+    { key: "lfi", label: "Path Traversal / File Leak (LFI)" },
+    { key: "rce", label: "Command Execution (RCE)" },
+    { key: "scanner", label: "Scanner Bots" },
+  ];
+
+  function createCategoryCheckboxes(disabledList, idPrefix) {
+    const disabledSet = new Set(
+      (Array.isArray(disabledList) ? disabledList : []).map((c) => String(c).toLowerCase())
+    );
+    const inputs = {};
+    const container = el("div", { class: "cat-grid" });
+    for (const cat of BUILTIN_CATEGORIES) {
+      const box = el("input", { id: `${idPrefix}-${cat.key}`, type: "checkbox" });
+      box.checked = !disabledSet.has(cat.key);
+      inputs[cat.key] = box;
+      container.appendChild(checkboxField(cat.label, box));
+    }
+    return {
+      container,
+      getDisabled() {
+        return BUILTIN_CATEGORIES.filter((cat) => !inputs[cat.key].checked).map((cat) => cat.key);
+      },
+    };
+  }
+
+  function createRulesEditor(initialRules, emptyText) {
+    const rulesTbody = el("tbody");
+    const emptyRulesRow = el(
+      "tr",
+      { class: "empty-row" },
+      el(
+        "td",
+        { colspan: "7" },
+        el("span", {
+          class: "muted",
+          text: emptyText || "No custom rules yet. Built-in protections stay active in Auto mode.",
+        })
+      )
+    );
+
+    function refreshEmpty() {
+      const hasRows = rulesTbody.querySelectorAll("tr.rule-row").length > 0;
+      if (hasRows && emptyRulesRow.parentNode) emptyRulesRow.remove();
+      if (!hasRows && !emptyRulesRow.parentNode) rulesTbody.appendChild(emptyRulesRow);
+    }
+
+    function addRuleRow(rule, focusId) {
+      const idInput = el("input", {
+        type: "text",
+        "data-field": "id",
+        "aria-label": "Rule ID",
+        spellcheck: false,
+        autocomplete: "off",
+      });
+      idInput.value = rule && rule.id ? rule.id : "";
+      const categoryInput = el("input", {
+        type: "text",
+        "data-field": "category",
+        "aria-label": "Rule category",
+        spellcheck: false,
+        autocomplete: "off",
+      });
+      categoryInput.value = rule && rule.category ? rule.category : "";
+      const kindSelect = el(
+        "select",
+        { "data-field": "kind", "aria-label": "Rule kind" },
+        el("option", { value: "literal", text: "literal" }),
+        el("option", { value: "regex", text: "regex" })
+      );
+      kindSelect.value = rule && rule.kind === "regex" ? "regex" : "literal";
+      const targetOptions = ["any", "path", "query", "headers", "user_agent", "referer", "cookie", "body"];
+      const targetSelect = el(
+        "select",
+        { "data-field": "target", "aria-label": "Rule target" },
+        targetOptions.map((opt) => el("option", { value: opt, text: opt }))
+      );
+      targetSelect.value =
+        rule && targetOptions.includes(rule.target) ? rule.target : "any";
+      const patternInput = el("input", {
+        type: "text",
+        "data-field": "pattern",
+        "aria-label": "Rule pattern",
+        spellcheck: false,
+        autocomplete: "off",
+      });
+      patternInput.value = rule && rule.pattern ? rule.pattern : "";
+      const scoreInput = el("input", {
+        type: "number",
+        min: "1",
+        step: "1",
+        "data-field": "score",
+        "aria-label": "Rule score",
+      });
+      scoreInput.value = String(rule && rule.score != null ? rule.score : 5);
+      const removeBtn = el("button", {
+        type: "button",
+        class: "btn btn-small btn-danger-ghost",
+        text: "Remove",
+        "aria-label": "Remove rule row",
+        onclick: () => {
+          row.remove();
+          refreshEmpty();
+        },
+      });
+      const row = el(
+        "tr",
+        { class: "rule-row" },
+        el("td", null, idInput),
+        el("td", null, categoryInput),
+        el("td", null, kindSelect),
+        el("td", null, targetSelect),
+        el("td", { class: "cell-pattern" }, patternInput),
+        el("td", null, scoreInput),
+        el("td", { class: "col-actions" }, removeBtn)
+      );
+      rulesTbody.appendChild(row);
+      refreshEmpty();
+      if (focusId) idInput.focus();
+    }
+
+    const addButton = el("button", {
+      type: "button",
+      class: "btn btn-small",
+      text: "Add rule",
+      onclick: () =>
+        addRuleRow({ id: "", category: "custom", kind: "literal", target: "any", pattern: "", score: 5 }, true),
+    });
+
+    const table = el(
+      "table",
+      { class: "data-table rules-table" },
+      el(
+        "thead",
+        null,
+        el(
+          "tr",
+          null,
+          el("th", { scope: "col", text: "ID" }),
+          el("th", { scope: "col", text: "Category" }),
+          el("th", { scope: "col", text: "Kind" }),
+          el("th", { scope: "col", text: "Target" }),
+          el("th", { scope: "col", text: "Pattern" }),
+          el("th", { scope: "col", text: "Score" }),
+          el("th", { scope: "col", class: "col-actions", text: "" })
+        )
+      ),
+      rulesTbody
+    );
+
+    for (const rule of Array.isArray(initialRules) ? initialRules : []) addRuleRow(rule, false);
+    refreshEmpty();
+
+    return {
+      node: el("div", { class: "table-wrap" }, table),
+      addButton,
+      collect() {
+        const rules = [];
+        rulesTbody.querySelectorAll("tr.rule-row").forEach((row, index) => {
+          const id = (row.querySelector('[data-field="id"]').value || "").trim();
+          const category = (row.querySelector('[data-field="category"]').value || "").trim();
+          const kind = row.querySelector('[data-field="kind"]').value === "regex" ? "regex" : "literal";
+          const target = row.querySelector('[data-field="target"]').value || "any";
+          const pattern = row.querySelector('[data-field="pattern"]').value || "";
+          const scoreRaw = (row.querySelector('[data-field="score"]').value || "").trim();
+          const score = Number(scoreRaw);
+          if (!Number.isInteger(score) || score < 1) {
+            throw new Error(tf("Rule row {row}: score must be a positive integer.", { row: index + 1 }));
+          }
+          if (pattern === "") {
+            throw new Error(tf("Rule row {row}: pattern must not be empty.", { row: index + 1 }));
+          }
+          rules.push({ id, category, kind, target, pattern, score });
+        });
+        return rules;
+      },
+    };
+  }
+
+  function splitNonEmptyLines(value) {
+    return String(value || "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
+  function validateBodyInspectionInputs(excludedInput, contentTypesInput, errorNode) {
+    const excludedPaths = splitNonEmptyLines(excludedInput.value);
+    for (const p of excludedPaths) {
+      if (!p.startsWith("/")) {
+        setFieldError(errorNode, tf("Excluded path '{path}' must start with '/'.", { path: p }));
+        excludedInput.focus();
+        return null;
+      }
+    }
+    const contentTypes = splitNonEmptyLines(contentTypesInput.value);
+    for (const ct of contentTypes) {
+      if (/\s/.test(ct)) {
+        setFieldError(errorNode, tf("Content type '{ct}' must not contain spaces.", { ct }));
+        contentTypesInput.focus();
+        return null;
+      }
+    }
+    return { excludedPaths, contentTypes };
   }
 
   function openHostModal(host, onSaved) {
@@ -2263,6 +2534,143 @@
       healthCheckInput.value = String(host.health_check_interval_secs);
     }
 
+    const existingPolicy = isEdit && host.waf_policy ? host.waf_policy : null;
+    const hostWafCustomCheckbox = el("input", { id: "host-waf-custom", type: "checkbox" });
+    hostWafCustomCheckbox.checked = Boolean(existingPolicy);
+
+    const hwModeSelect = el(
+      "select",
+      { id: "hw-mode" },
+      el("option", { value: "", text: "Inherit global setting" }),
+      el("option", { value: "block", text: "Block" }),
+      el("option", { value: "monitor", text: "Monitor (log only)" })
+    );
+    hwModeSelect.value = existingPolicy && existingPolicy.mode ? existingPolicy.mode : "";
+
+    const hwThresholdInput = el("input", {
+      id: "hw-threshold",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "Inherit global",
+    });
+    if (existingPolicy && existingPolicy.threshold != null) {
+      hwThresholdInput.value = String(existingPolicy.threshold);
+    }
+
+    const hwRuleModeSelect = el(
+      "select",
+      { id: "hw-rule-mode" },
+      el("option", { value: "", text: "Inherit global setting" }),
+      el("option", { value: "auto", text: "Auto (built-in protections + custom rules)" }),
+      el("option", { value: "custom_only", text: "Custom list only (ignore built-in rules)" })
+    );
+    hwRuleModeSelect.value =
+      existingPolicy && existingPolicy.rule_mode ? existingPolicy.rule_mode : "";
+
+    const hwOverrideCatsCheckbox = el("input", { id: "hw-override-cats", type: "checkbox" });
+    hwOverrideCatsCheckbox.checked = Boolean(
+      existingPolicy && Array.isArray(existingPolicy.disabled_builtin_categories)
+    );
+    const hwCats = createCategoryCheckboxes(
+      existingPolicy ? existingPolicy.disabled_builtin_categories : [],
+      "hw-cat"
+    );
+
+    const existingBi = existingPolicy && existingPolicy.body_inspection ? existingPolicy.body_inspection : null;
+    const hwBiModeSelect = el(
+      "select",
+      { id: "hw-bi-mode" },
+      el("option", { value: "", text: "Inherit global setting" }),
+      el("option", { value: "auto", text: "Auto (form/JSON/text, skip uploads)" }),
+      el("option", { value: "custom", text: "Custom list (selected content types only)" }),
+      el("option", { value: "off", text: "Off (do not inspect request bodies)" })
+    );
+    hwBiModeSelect.value = existingBi && existingBi.mode ? existingBi.mode : "";
+
+    const hwBiLimitInput = el("input", {
+      id: "hw-bi-limit",
+      type: "number",
+      min: "1",
+      max: "10485760",
+      step: "1",
+      placeholder: "Inherit global",
+    });
+    if (existingPolicy && existingPolicy.body_inspection_limit_bytes != null) {
+      hwBiLimitInput.value = String(existingPolicy.body_inspection_limit_bytes);
+    }
+
+    const hwBiExcludedInput = el("textarea", {
+      id: "hw-bi-excluded",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "/upload\n/media",
+    });
+    hwBiExcludedInput.value = existingBi && Array.isArray(existingBi.excluded_paths)
+      ? existingBi.excluded_paths.join("\n")
+      : "";
+
+    const hwBiTypesInput = el("textarea", {
+      id: "hw-bi-types",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "application/json\ntext/",
+    });
+    hwBiTypesInput.value = existingBi && Array.isArray(existingBi.content_types)
+      ? existingBi.content_types.join("\n")
+      : "";
+
+    const hwBiExcludedField = field(
+      "Excluded paths (one prefix per line)",
+      hwBiExcludedInput,
+      "Paths starting with these prefixes skip body inspection (e.g. /upload)."
+    );
+    const hwBiTypesField = field(
+      "Allowed content types (one per line)",
+      hwBiTypesInput,
+      "Used only in Custom list mode (e.g. application/json, text/)."
+    );
+    const hwRulesEditor = createRulesEditor(
+      existingPolicy ? existingPolicy.custom_rules : [],
+      "No custom rules configured."
+    );
+
+    const hostWafCustomCheckWrap = checkboxField(
+      "Customize WAF for this domain",
+      hostWafCustomCheckbox,
+      "Override global WAF mode, threshold, categories, body inspection, or rules just for this domain."
+    );
+    const hostWafDetails = el(
+      "div",
+      { class: "host-waf-details" },
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field("WAF mode", hwModeSelect),
+        field("Anomaly threshold", hwThresholdInput),
+        field("Rule mode", hwRuleModeSelect)
+      ),
+      checkboxField("Override built-in categories for this domain", hwOverrideCatsCheckbox),
+      hwCats.container,
+      el(
+        "div",
+        { class: "form-grid" },
+        field("Body inspection mode", hwBiModeSelect),
+        field("Body inspection limit (bytes)", hwBiLimitInput)
+      ),
+      hwBiExcludedField,
+      hwBiTypesField,
+      el(
+        "div",
+        { class: "section-head" },
+        el("h3", { text: "Domain custom rules" }),
+        hwRulesEditor.addButton
+      ),
+      hwRulesEditor.node
+    );
+
     const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
 
     const form = el(
@@ -2309,6 +2717,8 @@
         wafCheckbox,
         "Apply WAF inspection and rate limiting to requests for this host."
       ),
+      hostWafCustomCheckWrap,
+      hostWafDetails,
       checkboxField(
         "JS Challenge enabled",
         challengeCheckbox,
@@ -2335,6 +2745,22 @@
     sslCheckbox.addEventListener("change", syncSslControls);
     certSourceSelect.addEventListener("change", syncSslControls);
     manualCertSelect.addEventListener("change", syncSslControls);
+    function syncHostWafControls() {
+      const wafOn = wafCheckbox.checked;
+      hostWafCustomCheckWrap.hidden = !wafOn;
+      const customOn = wafOn && hostWafCustomCheckbox.checked;
+      hostWafDetails.hidden = !customOn;
+      hwCats.container.hidden = !customOn || !hwOverrideCatsCheckbox.checked || hwRuleModeSelect.value === "custom_only";
+      const biMode = hwBiModeSelect.value;
+      hwBiExcludedField.hidden = !biMode || biMode === "off";
+      hwBiTypesField.hidden = biMode !== "custom";
+    }
+    wafCheckbox.addEventListener("change", syncHostWafControls);
+    hostWafCustomCheckbox.addEventListener("change", syncHostWafControls);
+    hwOverrideCatsCheckbox.addEventListener("change", syncHostWafControls);
+    hwRuleModeSelect.addEventListener("change", syncHostWafControls);
+    hwBiModeSelect.addEventListener("change", syncHostWafControls);
+    syncHostWafControls();
     syncSslControls();
 
     let closed = false;
@@ -2462,6 +2888,54 @@
       const healthCheckIntervalSecs = parseOptPositiveInt(healthCheckInput);
       if (healthCheckIntervalSecs === undefined) return;
 
+      let wafPolicy = null;
+      if (wafCheckbox.checked && hostWafCustomCheckbox.checked) {
+        let hwThreshold = null;
+        if (hwThresholdInput.value.trim() !== "") {
+          hwThreshold = Number(hwThresholdInput.value.trim());
+          if (!Number.isInteger(hwThreshold) || hwThreshold < 1) {
+            setFieldError(errorNode, "Anomaly threshold must be a positive integer.");
+            hwThresholdInput.focus();
+            return;
+          }
+        }
+        let hwBiLimit = null;
+        if (hwBiLimitInput.value.trim() !== "") {
+          hwBiLimit = Number(hwBiLimitInput.value.trim());
+          if (!Number.isInteger(hwBiLimit) || hwBiLimit < 1 || hwBiLimit > 10485760) {
+            setFieldError(errorNode, "Body inspection limit must be between 1 and 10485760 bytes or left empty.");
+            hwBiLimitInput.focus();
+            return;
+          }
+        }
+        let hwBodyInspection = null;
+        if (hwBiModeSelect.value !== "") {
+          const parsedBi = validateBodyInspectionInputs(hwBiExcludedInput, hwBiTypesInput, errorNode);
+          if (!parsedBi) return;
+          hwBodyInspection = {
+            mode: hwBiModeSelect.value,
+            content_types: parsedBi.contentTypes,
+            excluded_paths: parsedBi.excludedPaths,
+          };
+        }
+        let hwRules;
+        try {
+          hwRules = hwRulesEditor.collect();
+        } catch (err) {
+          setFieldError(errorNode, err.message);
+          return;
+        }
+        wafPolicy = {
+          mode: hwModeSelect.value || null,
+          threshold: hwThreshold,
+          rule_mode: hwRuleModeSelect.value || null,
+          disabled_builtin_categories: hwOverrideCatsCheckbox.checked ? hwCats.getDisabled() : null,
+          custom_rules: hwRules,
+          body_inspection_limit_bytes: hwBiLimit,
+          body_inspection: hwBodyInspection,
+        };
+      }
+
       const basePayload = (certificateId) => ({
         domains: domains,
         scheme: schemeSelect.value === "https" ? "https" : "http",
@@ -2475,6 +2949,7 @@
         certificate_id: certificateId || null,
         waf_enabled: wafCheckbox.checked,
         challenge_enabled: challengeCheckbox.checked,
+        waf_policy: wafPolicy,
         enabled: enabledCheckbox.checked,
         max_request_body_bytes: maxBodyBytes,
       });
@@ -2700,6 +3175,7 @@
                   certificate_id: host.certificate_id || null,
                   waf_enabled: Boolean(host.waf_enabled),
                   challenge_enabled: Boolean(host.challenge_enabled),
+                  waf_policy: host.waf_policy || null,
                   enabled: nextEnabled,
                   max_request_body_bytes: host.max_request_body_bytes ?? null,
                 },
@@ -3677,129 +4153,83 @@
     );
     body.appendChild(challengeSection);
 
-    const rulesTbody = el("tbody");
-    const emptyRulesRow = el(
-      "tr",
-      { class: "empty-row" },
-      el(
-        "td",
-        { colspan: "7" },
-        el("span", { class: "muted", text: "No custom rules. Builtin rules apply until custom rules are added." })
-      )
+    const ruleModeSelect = el(
+      "select",
+      { id: "set-rule-mode" },
+      el("option", { value: "auto", text: "Auto (built-in protections + custom rules)" }),
+      el("option", { value: "custom_only", text: "Custom list only (ignore built-in rules)" })
+    );
+    ruleModeSelect.value = settings && settings.rule_mode === "custom_only" ? "custom_only" : "auto";
+    const globalCats = createCategoryCheckboxes(
+      settings ? settings.disabled_builtin_categories : [],
+      "set-cat"
     );
 
-    function refreshRulesEmpty() {
-      const hasRows = rulesTbody.querySelectorAll("tr.rule-row").length > 0;
-      if (hasRows && emptyRulesRow.parentNode) emptyRulesRow.remove();
-      if (!hasRows && !emptyRulesRow.parentNode) rulesTbody.appendChild(emptyRulesRow);
-    }
-
-    function addRuleRow(rule, focusId) {
-      const idInput = el("input", {
-        type: "text",
-        "data-field": "id",
-        "aria-label": "Rule ID",
-        spellcheck: false,
-        autocomplete: "off",
-      });
-      idInput.value = rule && rule.id ? rule.id : "";
-      const categoryInput = el("input", {
-        type: "text",
-        "data-field": "category",
-        "aria-label": "Rule category",
-        spellcheck: false,
-        autocomplete: "off",
-      });
-      categoryInput.value = rule && rule.category ? rule.category : "";
-      const kindSelect = el(
-        "select",
-        { "data-field": "kind", "aria-label": "Rule kind" },
-        el("option", { value: "literal", text: "literal" }),
-        el("option", { value: "regex", text: "regex" })
-      );
-      kindSelect.value = rule && rule.kind === "regex" ? "regex" : "literal";
-      const targetOptions = ["any", "path", "query", "headers", "user_agent", "referer", "cookie", "body"];
-      const targetSelect = el(
-        "select",
-        { "data-field": "target", "aria-label": "Rule target" },
-        targetOptions.map((opt) => el("option", { value: opt, text: opt }))
-      );
-      targetSelect.value =
-        rule && targetOptions.includes(rule.target) ? rule.target : "any";
-      const patternInput = el("input", {
-        type: "text",
-        "data-field": "pattern",
-        "aria-label": "Rule pattern",
-        spellcheck: false,
-        autocomplete: "off",
-      });
-      patternInput.value = rule && rule.pattern ? rule.pattern : "";
-      const scoreInput = el("input", {
-        type: "number",
-        min: "1",
-        step: "1",
-        "data-field": "score",
-        "aria-label": "Rule score",
-      });
-      scoreInput.value = String(rule && rule.score != null ? rule.score : 5);
-      const removeBtn = el("button", {
-        type: "button",
-        class: "btn btn-small btn-danger-ghost",
-        text: "Remove",
-        "aria-label": "Remove rule row",
-        onclick: () => {
-          row.remove();
-          refreshRulesEmpty();
-        },
-      });
-
-      const row = el(
-        "tr",
-        { class: "rule-row" },
-        el("td", null, idInput),
-        el("td", null, categoryInput),
-        el("td", null, kindSelect),
-        el("td", null, targetSelect),
-        el("td", { class: "cell-pattern" }, patternInput),
-        el("td", null, scoreInput),
-        el("td", { class: "col-actions" }, removeBtn)
-      );
-      rulesTbody.appendChild(row);
-      refreshRulesEmpty();
-      if (focusId) idInput.focus();
-    }
-
-    const addRuleBtn = el("button", {
-      type: "button",
-      class: "btn btn-small",
-      text: "Add rule",
-      onclick: () => addRuleRow({ id: "", category: "", kind: "literal", target: "any", pattern: "", score: 5 }, true),
+    const biCfg = settings && settings.body_inspection ? settings.body_inspection : {};
+    const biModeSelect = el(
+      "select",
+      { id: "set-bi-mode" },
+      el("option", { value: "auto", text: "Auto (scan form/JSON/text, skip uploads)" }),
+      el("option", { value: "custom", text: "Custom list (selected content types only)" }),
+      el("option", { value: "off", text: "Off (do not inspect request bodies)" })
+    );
+    biModeSelect.value = ["auto", "custom", "off"].includes(biCfg.mode) ? biCfg.mode : "auto";
+    const biExcludedInput = el("textarea", {
+      id: "set-bi-excluded",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "/upload\n/media",
     });
-
-    const rulesTable = el(
-      "table",
-      { class: "data-table rules-table" },
-      el(
-        "thead",
-        null,
-        el(
-          "tr",
-          null,
-          el("th", { scope: "col", text: "ID" }),
-          el("th", { scope: "col", text: "Category" }),
-          el("th", { scope: "col", text: "Kind" }),
-          el("th", { scope: "col", text: "Target" }),
-          el("th", { scope: "col", text: "Pattern" }),
-          el("th", { scope: "col", text: "Score" }),
-          el("th", { scope: "col", class: "col-actions", text: "" })
-        )
-      ),
-      rulesTbody
+    biExcludedInput.value = Array.isArray(biCfg.excluded_paths) ? biCfg.excluded_paths.join("\n") : "";
+    const biTypesInput = el("textarea", {
+      id: "set-bi-types",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "application/json\ntext/",
+    });
+    biTypesInput.value = Array.isArray(biCfg.content_types) ? biCfg.content_types.join("\n") : "";
+    const biExcludedField = field(
+      "Excluded paths (one prefix per line)",
+      biExcludedInput,
+      "Paths starting with these prefixes skip body inspection (e.g. /upload)."
+    );
+    const biTypesField = field(
+      "Allowed content types (one per line)",
+      biTypesInput,
+      "Used only in Custom list mode (e.g. application/json, text/)."
+    );
+    const catsWrap = el(
+      "div",
+      { class: "field" },
+      el("label", { text: "Built-in protection categories" }),
+      globalCats.container
     );
 
-    const initialRules = Array.isArray(settings && settings.rules) ? settings.rules : [];
-    for (const rule of initialRules) addRuleRow(rule, false);
-    refreshRulesEmpty();
+    function syncGlobalWafModes() {
+      catsWrap.hidden = ruleModeSelect.value === "custom_only";
+      biExcludedField.hidden = biModeSelect.value === "off";
+      biTypesField.hidden = biModeSelect.value !== "custom";
+    }
+    ruleModeSelect.addEventListener("change", syncGlobalWafModes);
+    biModeSelect.addEventListener("change", syncGlobalWafModes);
+    syncGlobalWafModes();
+
+    const bodyModeSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-body-mode-title" },
+      el("h3", { id: "set-body-mode-title", text: "Body inspection mode" }),
+      field("Body inspection mode", biModeSelect),
+      biExcludedField,
+      biTypesField
+    );
+    body.appendChild(bodyModeSection);
+
+    const rulesEditor = createRulesEditor(
+      Array.isArray(settings && settings.rules) ? settings.rules : [],
+      "No custom rules yet. Built-in protections stay active in Auto mode."
+    );
 
     const rulesSection = el(
       "section",
@@ -3808,9 +4238,15 @@
         "div",
         { class: "section-head" },
         el("h3", { id: "set-rules-title", text: "Custom WAF rules" }),
-        addRuleBtn
+        rulesEditor.addButton
       ),
-      el("div", { class: "table-wrap" }, rulesTable)
+      field(
+        "Rule mode",
+        ruleModeSelect,
+        "Keep all built-in protections on and add your own rules, or switch to a custom-only list."
+      ),
+      catsWrap,
+      rulesEditor.node
     );
     body.appendChild(rulesSection);
 
@@ -3834,25 +4270,7 @@
     });
 
     function collectRules() {
-      const rules = [];
-      const rows = rulesTbody.querySelectorAll("tr.rule-row");
-      rows.forEach((row, index) => {
-        const id = (row.querySelector('[data-field="id"]').value || "").trim();
-        const category = (row.querySelector('[data-field="category"]').value || "").trim();
-        const kind = row.querySelector('[data-field="kind"]').value === "regex" ? "regex" : "literal";
-        const target = row.querySelector('[data-field="target"]').value || "any";
-        const pattern = row.querySelector('[data-field="pattern"]').value || "";
-        const scoreRaw = (row.querySelector('[data-field="score"]').value || "").trim();
-        const score = Number(scoreRaw);
-        if (!Number.isInteger(score) || score < 1) {
-          throw new Error(tf("Rule row {row}: score must be a positive integer.", { row: index + 1 }));
-        }
-        if (pattern === "") {
-          throw new Error(tf("Rule row {row}: pattern must not be empty.", { row: index + 1 }));
-        }
-        rules.push({ id: id, category: category, kind: kind, target: target, pattern: pattern, score: score });
-      });
-      return rules;
+      return rulesEditor.collect();
     }
 
     form.addEventListener("submit", async (event) => {
@@ -3983,6 +4401,8 @@
           return;
         }
       }
+      const parsedGlobalBi = validateBodyInspectionInputs(biExcludedInput, biTypesInput, errorNode);
+      if (!parsedGlobalBi) return;
       let rules;
       try {
         rules = collectRules();
@@ -4029,6 +4449,13 @@
           difficulty_bits: chalDiff,
           cookie_ttl_secs: chalTtl,
           score_threshold: chalScore,
+        },
+        rule_mode: ruleModeSelect.value === "custom_only" ? "custom_only" : "auto",
+        disabled_builtin_categories: globalCats.getDisabled(),
+        body_inspection: {
+          mode: biModeSelect.value,
+          content_types: parsedGlobalBi.contentTypes,
+          excluded_paths: parsedGlobalBi.excludedPaths,
         },
       };
 

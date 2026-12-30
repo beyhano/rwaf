@@ -1,8 +1,9 @@
 use crate::config::{RuleConfig, RuleKind as ConfigRuleKind, RuleTarget};
 use crate::normalize;
 use crate::state::{
-    DEFAULT_BODY_INSPECTION_LIMIT_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES, SecurityHeadersSettings,
-    WafMode, WafSettings,
+    BodyInspectionMode, BodyInspectionSettings, DEFAULT_BODY_INSPECTION_LIMIT_BYTES,
+    DEFAULT_MAX_REQUEST_BODY_BYTES, HostWafPolicy, RuleMode, SecurityHeadersSettings, WafMode,
+    WafSettings,
 };
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use arc_swap::ArcSwap;
@@ -182,6 +183,7 @@ struct RuleSet {
     mode: WafMode,
     max_request_body_bytes: Option<u64>,
     body_inspection_limit_bytes: Option<u64>,
+    body_inspection: Arc<BodyInspectionSettings>,
     security_headers: Arc<SecurityHeadersSettings>,
     prefilter: AhoCorasick,
     prefilter_rules: Vec<RuleSpec>,
@@ -196,6 +198,7 @@ impl RuleSet {
         mode: WafMode,
         max_request_body_bytes: Option<u64>,
         body_inspection_limit_bytes: Option<u64>,
+        body_inspection: Arc<BodyInspectionSettings>,
         security_headers: Arc<SecurityHeadersSettings>,
     ) -> Result<Self, WafError> {
         if threshold == 0 {
@@ -246,6 +249,7 @@ impl RuleSet {
             mode,
             max_request_body_bytes,
             body_inspection_limit_bytes,
+            body_inspection,
             security_headers,
             prefilter,
             prefilter_rules,
@@ -287,11 +291,75 @@ impl RuleSet {
     }
 }
 
+/// Merges a per-domain [`HostWafPolicy`] override onto the global [`WafSettings`].
+pub fn effective_host_settings(global: &WafSettings, policy: &HostWafPolicy) -> WafSettings {
+    let rule_mode = policy.rule_mode.unwrap_or(global.rule_mode);
+    let rules = match rule_mode {
+        RuleMode::CustomOnly => {
+            if policy.custom_rules.is_empty() {
+                global.rules.clone()
+            } else {
+                policy.custom_rules.clone()
+            }
+        }
+        RuleMode::Auto => {
+            let mut merged: Vec<RuleConfig> = global
+                .rules
+                .iter()
+                .filter(|rule| !policy.custom_rules.iter().any(|h| h.id == rule.id))
+                .cloned()
+                .collect();
+            merged.extend(policy.custom_rules.iter().cloned());
+            merged
+        }
+    };
+    WafSettings {
+        rate_limit: global.rate_limit.clone(),
+        blacklist_ips: global.blacklist_ips.clone(),
+        allowlist_ips: global.allowlist_ips.clone(),
+        trusted_proxies: global.trusted_proxies.clone(),
+        threshold: policy.threshold.unwrap_or(global.threshold),
+        rules,
+        mode: policy.mode.unwrap_or(global.mode),
+        max_request_body_bytes: global.max_request_body_bytes,
+        body_inspection_limit_bytes: policy
+            .body_inspection_limit_bytes
+            .or(global.body_inspection_limit_bytes),
+        security_headers: global.security_headers.clone(),
+        geoip: global.geoip.clone(),
+        challenge: global.challenge.clone(),
+        rule_mode,
+        disabled_builtin_categories: policy
+            .disabled_builtin_categories
+            .clone()
+            .unwrap_or_else(|| global.disabled_builtin_categories.clone()),
+        body_inspection: policy
+            .body_inspection
+            .clone()
+            .unwrap_or_else(|| global.body_inspection.clone()),
+    }
+}
+
 fn build_rule_set(settings: &WafSettings) -> Result<RuleSet, WafError> {
-    let rules = if settings.rules.is_empty() {
-        builtin_rules()
-    } else {
-        settings.rules.iter().map(RuleSpec::from).collect()
+    let rules = match settings.rule_mode {
+        RuleMode::CustomOnly => settings.rules.iter().map(RuleSpec::from).collect(),
+        RuleMode::Auto => {
+            let disabled: Vec<String> = settings
+                .disabled_builtin_categories
+                .iter()
+                .map(|c| c.trim().to_ascii_lowercase())
+                .collect();
+            let mut combined: Vec<RuleSpec> = builtin_rules()
+                .into_iter()
+                .filter(|rule| {
+                    let cat_disabled = disabled.iter().any(|c| c == rule.category.as_ref());
+                    let overridden = settings.rules.iter().any(|r| r.id == rule.id.as_ref());
+                    !cat_disabled && !overridden
+                })
+                .collect();
+            combined.extend(settings.rules.iter().map(RuleSpec::from));
+            combined
+        }
     };
     RuleSet::build(
         settings.threshold,
@@ -299,12 +367,25 @@ fn build_rule_set(settings: &WafSettings) -> Result<RuleSet, WafError> {
         settings.mode,
         settings.max_request_body_bytes,
         settings.body_inspection_limit_bytes,
+        Arc::new(settings.body_inspection.clone()),
         Arc::new(settings.security_headers.clone()),
     )
 }
 
 pub struct WafEngine {
     rules: ArcSwap<RuleSet>,
+}
+
+impl fmt::Debug for WafEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let set = self.rules.load();
+        f.debug_struct("WafEngine")
+            .field("threshold", &set.threshold)
+            .field("mode", &set.mode)
+            .field("prefilter_rules", &set.prefilter_rules.len())
+            .field("deep_rules", &set.deep_rules.len())
+            .finish()
+    }
 }
 
 impl WafEngine {
@@ -315,6 +396,7 @@ impl WafEngine {
             WafMode::Block,
             Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
             Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
+            Arc::new(BodyInspectionSettings::default()),
             Arc::new(SecurityHeadersSettings::default()),
         )?;
         Ok(Self {
@@ -349,8 +431,51 @@ impl WafEngine {
         Arc::clone(&self.rules.load().security_headers)
     }
 
+    /// Evaluates whether a request body should be inspected under the active
+    /// `BodyInspectionSettings`. Returns `(should_inspect, is_form_urlencoded)`.
+    pub fn should_inspect_body(&self, path: &str, content_type: Option<&str>) -> (bool, bool) {
+        let set = self.rules.load();
+        if set.body_inspection_limit_bytes.is_none() {
+            return (false, false);
+        }
+        let cfg = &set.body_inspection;
+        if cfg.mode == BodyInspectionMode::Off {
+            return (false, false);
+        }
+        if cfg
+            .excluded_paths
+            .iter()
+            .any(|prefix| !prefix.trim().is_empty() && path.starts_with(prefix.trim()))
+        {
+            return (false, false);
+        }
+        match cfg.mode {
+            BodyInspectionMode::Off => (false, false),
+            BodyInspectionMode::Auto => is_inspectable_content_type(content_type),
+            BodyInspectionMode::Custom => {
+                let media_type = content_type
+                    .and_then(|raw| raw.split(';').next())
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_default();
+                let matched = cfg.content_types.iter().any(|pattern| {
+                    let p = pattern.trim().to_ascii_lowercase();
+                    if p.ends_with('/') {
+                        media_type.starts_with(&p)
+                    } else {
+                        media_type == p
+                    }
+                });
+                if matched {
+                    (true, media_type == "application/x-www-form-urlencoded")
+                } else {
+                    (false, false)
+                }
+            }
+        }
+    }
+
     /// Lock-free rule swap: builds the new set first, then atomically stores it.
-    /// Preserves the currently active WAF mode, body limits, and security headers.
+    /// Preserves the currently active WAF mode, body limits, body inspection, and security headers.
     pub fn reload(&self, threshold: u32, rules: Vec<RuleSpec>) -> Result<(), WafError> {
         let current = self.rules.load();
         let set = RuleSet::build(
@@ -359,6 +484,7 @@ impl WafEngine {
             current.mode,
             current.max_request_body_bytes,
             current.body_inspection_limit_bytes,
+            Arc::clone(&current.body_inspection),
             Arc::clone(&current.security_headers),
         )?;
         self.rules.store(Arc::new(set));
@@ -550,6 +676,9 @@ mod tests {
             security_headers: SecurityHeadersSettings::default(),
             geoip: crate::state::GeoIpSettings::default(),
             challenge: crate::state::ChallengeSettings::default(),
+            rule_mode: RuleMode::Auto,
+            disabled_builtin_categories: Vec::new(),
+            body_inspection: BodyInspectionSettings::default(),
         }
     }
 
@@ -1021,6 +1150,7 @@ mod tests {
                 },
             ],
         );
+        cfg.rule_mode = RuleMode::CustomOnly;
         let waf = WafEngine::from_settings(&cfg).unwrap();
 
         let mut req = get_request(b"/api");
@@ -1087,5 +1217,154 @@ mod tests {
             is_inspectable_content_type(Some("image/png")),
             (false, false)
         );
+    }
+
+    #[test]
+    fn auto_mode_keeps_builtins_with_custom_rules_and_allows_category_disable() {
+        let mut cfg = settings(
+            5,
+            vec![RuleConfig {
+                id: "custom-secret".to_string(),
+                category: "custom".to_string(),
+                kind: ConfigRuleKind::Literal,
+                target: RuleTarget::Any,
+                pattern: "top-secret".to_string(),
+                score: 9,
+            }],
+        );
+        let waf = WafEngine::from_settings(&cfg).unwrap();
+
+        let mut custom_req = get_request(b"/");
+        custom_req.insert_header("X-Probe", "top-secret").unwrap();
+        assert!(waf.inspect(&custom_req).blocked);
+
+        let mut scanner_req = get_request(b"/");
+        scanner_req
+            .insert_header("User-Agent", "sqlmap/1.7")
+            .unwrap();
+        assert!(waf.inspect(&scanner_req).blocked);
+
+        // Disable scanner category only; XSS builtin and custom rule stay active.
+        cfg.disabled_builtin_categories = vec!["scanner".to_string()];
+        waf.apply_settings(&cfg).unwrap();
+        assert!(!waf.inspect(&scanner_req).blocked);
+        assert!(waf.inspect(&custom_req).blocked);
+        assert!(waf.inspect(&get_request(b"/?q=%3Cscript")).blocked);
+
+        // CustomOnly ignores builtins completely.
+        cfg.rule_mode = RuleMode::CustomOnly;
+        cfg.disabled_builtin_categories.clear();
+        waf.apply_settings(&cfg).unwrap();
+        assert!(waf.inspect(&custom_req).blocked);
+        assert!(!waf.inspect(&scanner_req).blocked);
+        assert!(!waf.inspect(&get_request(b"/?q=%3Cscript")).blocked);
+    }
+
+    #[test]
+    fn should_inspect_body_honors_auto_custom_off_and_excluded_paths() {
+        let mut cfg = settings(5, Vec::new());
+        cfg.body_inspection = BodyInspectionSettings {
+            mode: BodyInspectionMode::Auto,
+            content_types: Vec::new(),
+            excluded_paths: vec!["/upload".to_string()],
+        };
+        let waf = WafEngine::from_settings(&cfg).unwrap();
+        assert_eq!(
+            waf.should_inspect_body("/api/login", Some("application/json")),
+            (true, false)
+        );
+        assert_eq!(
+            waf.should_inspect_body("/upload/file", Some("application/json")),
+            (false, false)
+        );
+
+        cfg.body_inspection = BodyInspectionSettings {
+            mode: BodyInspectionMode::Custom,
+            content_types: vec![
+                "application/json".to_string(),
+                "text/".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            ],
+            excluded_paths: Vec::new(),
+        };
+        waf.apply_settings(&cfg).unwrap();
+        assert_eq!(
+            waf.should_inspect_body("/a", Some("application/json; charset=utf-8")),
+            (true, false)
+        );
+        assert_eq!(
+            waf.should_inspect_body("/a", Some("text/csv")),
+            (true, false)
+        );
+        assert_eq!(
+            waf.should_inspect_body("/a", Some("application/x-www-form-urlencoded")),
+            (true, true)
+        );
+        assert_eq!(
+            waf.should_inspect_body("/a", Some("application/xml")),
+            (false, false)
+        );
+
+        cfg.body_inspection.mode = BodyInspectionMode::Off;
+        waf.apply_settings(&cfg).unwrap();
+        assert_eq!(
+            waf.should_inspect_body("/a", Some("application/json")),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn effective_host_settings_merges_overrides_without_clobbering_global() {
+        let mut global = settings(
+            5,
+            vec![RuleConfig {
+                id: "global-rule".to_string(),
+                category: "custom".to_string(),
+                kind: ConfigRuleKind::Literal,
+                target: RuleTarget::Any,
+                pattern: "g-bad".to_string(),
+                score: 5,
+            }],
+        );
+        let policy = HostWafPolicy {
+            mode: Some(WafMode::Monitor),
+            threshold: Some(9),
+            rule_mode: Some(RuleMode::Auto),
+            disabled_builtin_categories: Some(vec!["xss".to_string()]),
+            custom_rules: vec![RuleConfig {
+                id: "host-rule".to_string(),
+                category: "custom".to_string(),
+                kind: ConfigRuleKind::Literal,
+                target: RuleTarget::Any,
+                pattern: "h-bad".to_string(),
+                score: 9,
+            }],
+            body_inspection_limit_bytes: Some(1024),
+            body_inspection: Some(BodyInspectionSettings {
+                mode: BodyInspectionMode::Off,
+                content_types: Vec::new(),
+                excluded_paths: Vec::new(),
+            }),
+        };
+        let merged = effective_host_settings(&global, &policy);
+        assert_eq!(merged.mode, WafMode::Monitor);
+        assert_eq!(merged.threshold, 9);
+        assert_eq!(merged.rules.len(), 2);
+        assert_eq!(merged.body_inspection.mode, BodyInspectionMode::Off);
+        assert_eq!(merged.body_inspection_limit_bytes, Some(1024));
+        assert_eq!(global.mode, WafMode::Block);
+        assert_eq!(global.threshold, 5);
+
+        global.rule_mode = RuleMode::CustomOnly;
+        let custom_merged = effective_host_settings(
+            &global,
+            &HostWafPolicy {
+                rule_mode: Some(RuleMode::CustomOnly),
+                custom_rules: policy.custom_rules,
+                ..Default::default()
+            },
+        );
+        assert_eq!(custom_merged.rules.len(), 1);
+        assert_eq!(custom_merged.rules[0].id, "host-rule");
     }
 }

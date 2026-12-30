@@ -4,8 +4,8 @@ use crate::certs::{
 use crate::logs::{LogAction, LogQuery};
 use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
-    AdminAccount, CertSource, CertStatus, CertificateRecord, ProxyHost, UpstreamScheme,
-    UpstreamTarget, WafSettings, normalize_domain,
+    AdminAccount, CertSource, CertStatus, CertificateRecord, HostWafPolicy, ProxyHost,
+    UpstreamScheme, UpstreamTarget, WafSettings, normalize_domain,
 };
 use crate::update::{UpdateError, UpdateResult, UpdateStatus};
 use argon2::{
@@ -469,6 +469,8 @@ struct HostInput {
     waf_enabled: bool,
     #[serde(default)]
     challenge_enabled: bool,
+    #[serde(default)]
+    waf_policy: Option<HostWafPolicy>,
     #[serde(default = "default_waf_enabled")]
     enabled: bool,
     #[serde(default)]
@@ -491,6 +493,7 @@ impl HostInput {
             certificate_id: self.certificate_id,
             waf_enabled: self.waf_enabled,
             challenge_enabled: self.challenge_enabled,
+            waf_policy: self.waf_policy,
             enabled: self.enabled,
             max_request_body_bytes: self.max_request_body_bytes,
         }
@@ -2045,6 +2048,26 @@ mod tests {
             "certificate_id": null,
             "waf_enabled": false,
             "challenge_enabled": true,
+            "waf_policy": {
+                "mode": "monitor",
+                "threshold": 8,
+                "rule_mode": "auto",
+                "disabled_builtin_categories": ["xss"],
+                "custom_rules": [{
+                    "id": "host-r1",
+                    "category": "custom",
+                    "kind": "literal",
+                    "target": "body",
+                    "pattern": "forbidden",
+                    "score": 8,
+                }],
+                "body_inspection_limit_bytes": 16384,
+                "body_inspection": {
+                    "mode": "custom",
+                    "content_types": ["application/json"],
+                    "excluded_paths": ["/upload"],
+                },
+            },
             "max_request_body_bytes": 4096,
         });
 
@@ -2084,7 +2107,36 @@ mod tests {
         assert_eq!(body["health_check_interval_secs"], 15);
         assert_eq!(body["waf_enabled"], Value::Bool(false));
         assert_eq!(body["challenge_enabled"], Value::Bool(true));
+        assert_eq!(body["waf_policy"]["mode"], "monitor");
+        assert_eq!(body["waf_policy"]["threshold"], 8);
+        assert_eq!(body["waf_policy"]["custom_rules"][0]["id"], "host-r1");
         assert_eq!(body["max_request_body_bytes"], 4096);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            &uri,
+            Some(json!({
+                "domains": ["app.test", "www.app.test"],
+                "scheme": "https",
+                "upstream_host": "backend.internal",
+                "upstream_port": 8443,
+                "waf_enabled": true,
+                "waf_policy": {
+                    "custom_rules": [{
+                        "id": "bad-re",
+                        "category": "sqli",
+                        "kind": "regex",
+                        "pattern": "(",
+                        "score": 5,
+                    }],
+                },
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
 
         let (status, _, _) = send(
             &app.app,
@@ -2714,6 +2766,16 @@ mod tests {
                 "score_threshold": null,
             })
         );
+        assert_eq!(body["rule_mode"], "auto");
+        assert_eq!(body["disabled_builtin_categories"], json!([]));
+        assert_eq!(
+            body["body_inspection"],
+            json!({
+                "mode": "auto",
+                "content_types": [],
+                "excluded_paths": [],
+            })
+        );
 
         let updated_settings = json!({
             "rate_limit": {
@@ -2756,6 +2818,13 @@ mod tests {
                 "difficulty_bits": 12,
                 "cookie_ttl_secs": 600,
                 "score_threshold": 4,
+            },
+            "rule_mode": "auto",
+            "disabled_builtin_categories": ["scanner"],
+            "body_inspection": {
+                "mode": "custom",
+                "content_types": ["application/json"],
+                "excluded_paths": ["/upload"],
             },
         });
 
@@ -2974,6 +3043,23 @@ mod tests {
                     "difficulty_bits": 12,
                     "cookie_ttl_secs": 600,
                     "score_threshold": 0,
+                },
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+                "disabled_builtin_categories": ["invalid-category"],
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+                "body_inspection": {
+                    "mode": "auto",
+                    "excluded_paths": ["no-leading-slash"],
                 },
             }),
             json!({

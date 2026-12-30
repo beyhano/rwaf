@@ -4,6 +4,44 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.6.0] - 2026-12-30
+
+### Added
+
+- **Auto & Custom List WAF rule modes (`src/state.rs`, `src/waf.rs`):** added
+  `RuleMode::{Auto, CustomOnly}` and `disabled_builtin_categories` supporting
+  the 5 builtin categories (`sqli`, `xss`, `lfi`, `rce`, `scanner`). Shared
+  validation helpers (`validate_builtin_categories`, `validate_body_inspection`,
+  `validate_rules`) enforce clean rules and categories before applying.
+- **Auto & Custom List body inspection (`src/state.rs`, `src/waf.rs`,
+  `src/proxy.rs`):** added `BodyInspectionMode::{Auto, Custom, Off}` and
+  `BodyInspectionSettings { mode, content_types, excluded_paths }`, checked via
+  `WafEngine::should_inspect_body(path, content_type)` for both pre-upstream
+  retry-buffered and streaming body inspection.
+- **Per-domain WAF policies (`src/state.rs`, `src/routes.rs`, `src/runtime.rs`,
+  `src/proxy.rs`, `src/admin.rs`):** added optional `ProxyHost.waf_policy`
+  (`HostWafPolicy`) with `effective_host_settings(global, policy)`. Each host's
+  `WafEngine` is compiled once in `RouteTable::try_from_state` so invalid host
+  regexes fail before persistence, and selected per request via
+  `RwafProxy::active_waf`. Security headers remain global.
+- **Admin UI controls & reusable editors (`admin-ui/app.js`,
+  `admin-ui/styles.css`):** extracted `createRulesEditor` and
+  `createCategoryCheckboxes`, added plain-language EN/TR/DE labels for the 5
+  builtin categories, global Auto/Custom rule and body inspection controls, a
+  `custom` badge in the host table WAF column, and a **Customize WAF for this
+  domain** panel in the host modal.
+
+### Fixed
+
+- Adding a custom rule in the default `Auto` rule mode no longer disables the
+  28 builtin WAF rules; builtins remain active (minus disabled categories and
+  same-ID overrides) alongside custom rules.
+
+### Changed
+
+- Version bumped to `0.6.0` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  and `install.sh`.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added

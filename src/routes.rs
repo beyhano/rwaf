@@ -1,4 +1,5 @@
 use crate::state::{AppState, UpstreamScheme, normalize_domain};
+use crate::waf::{WafEngine, WafError, effective_host_settings};
 use arc_swap::ArcSwap;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -52,6 +53,7 @@ pub struct HostRoute {
     pub health_check_interval: Option<Duration>,
     pub certificate_id: Option<String>,
     pub waf_enabled: bool,
+    pub waf_engine: Option<Arc<WafEngine>>,
     pub challenge_enabled: bool,
     pub max_request_body_bytes: Option<u64>,
 }
@@ -117,11 +119,32 @@ impl RouteTable {
     /// domain appears more than once, the first host wins; state validation
     /// normally rejects duplicate domains before this point.
     pub fn from_state(state: &AppState) -> Self {
+        Self::build_table(state, false).unwrap_or_default()
+    }
+
+    /// Builds the route table and compiles per-host WAF engines, returning an
+    /// error if any host custom WAF rule fails to compile.
+    pub fn try_from_state(state: &AppState) -> Result<Self, WafError> {
+        Self::build_table(state, true)
+    }
+
+    fn build_table(state: &AppState, strict: bool) -> Result<Self, WafError> {
         let mut by_domain = HashMap::new();
         for host in &state.hosts {
             if !host.enabled {
                 continue;
             }
+            let waf_engine = match (&host.waf_policy, strict) {
+                (Some(policy), true) => {
+                    let effective = effective_host_settings(&state.settings, policy);
+                    Some(Arc::new(WafEngine::from_settings(&effective)?))
+                }
+                (Some(policy), false) => {
+                    let effective = effective_host_settings(&state.settings, policy);
+                    WafEngine::from_settings(&effective).ok().map(Arc::new)
+                }
+                (None, _) => None,
+            };
             let mut upstreams = Vec::with_capacity(1 + host.extra_upstreams.len());
             upstreams.push(UpstreamEndpoint::new(
                 host.upstream_host.clone(),
@@ -159,6 +182,7 @@ impl RouteTable {
                 health_check_interval,
                 certificate_id: host.certificate_id.clone(),
                 waf_enabled: host.waf_enabled,
+                waf_engine,
                 challenge_enabled: host.challenge_enabled,
                 max_request_body_bytes: host.max_request_body_bytes,
             });
@@ -172,7 +196,7 @@ impl RouteTable {
                     .or_insert_with(|| Arc::clone(&route));
             }
         }
-        Self { by_domain }
+        Ok(Self { by_domain })
     }
 
     /// Exact, case-insensitive lookup after normalizing the input domain.
@@ -289,6 +313,7 @@ mod tests {
             certificate_id: Some("cert-1".to_string()),
             waf_enabled,
             challenge_enabled: false,
+            waf_policy: None,
             enabled: true,
             max_request_body_bytes: None,
         }
@@ -497,5 +522,65 @@ mod tests {
 
         route.mark_healthy(0);
         assert!(route.upstreams[0].is_healthy());
+    }
+
+    #[test]
+    fn try_from_state_compiles_per_host_waf_engine_and_rejects_bad_regex() {
+        let mut custom = host(
+            "host-custom",
+            &["custom.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8080,
+            true,
+        );
+        custom.waf_policy = Some(crate::state::HostWafPolicy {
+            mode: Some(crate::state::WafMode::Monitor),
+            ..Default::default()
+        });
+        let plain = host(
+            "host-plain",
+            &["plain.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8080,
+            true,
+        );
+        let table = RouteTable::try_from_state(&state_with(vec![custom, plain])).unwrap();
+        assert!(
+            table
+                .lookup("custom.example.com")
+                .unwrap()
+                .waf_engine
+                .is_some()
+        );
+        assert!(
+            table
+                .lookup("plain.example.com")
+                .unwrap()
+                .waf_engine
+                .is_none()
+        );
+
+        let mut bad = host(
+            "host-bad",
+            &["bad.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8080,
+            true,
+        );
+        bad.waf_policy = Some(crate::state::HostWafPolicy {
+            custom_rules: vec![crate::config::RuleConfig {
+                id: "bad-re".to_string(),
+                category: "sqli".to_string(),
+                kind: crate::config::RuleKind::Regex,
+                target: crate::config::RuleTarget::Any,
+                pattern: "(".to_string(),
+                score: 5,
+            }],
+            ..Default::default()
+        });
+        assert!(RouteTable::try_from_state(&state_with(vec![bad])).is_err());
     }
 }

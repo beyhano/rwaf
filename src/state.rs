@@ -119,6 +119,52 @@ pub struct AdminAccount {
 pub const DEFAULT_MAX_REQUEST_BODY_BYTES: u64 = 10 * 1024 * 1024;
 pub const DEFAULT_BODY_INSPECTION_LIMIT_BYTES: u64 = 64 * 1024;
 pub const MAX_BODY_INSPECTION_LIMIT_BYTES: u64 = 10 * 1024 * 1024;
+pub const BUILTIN_WAF_CATEGORIES: [&str; 5] = ["scanner", "xss", "lfi", "rce", "sqli"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleMode {
+    #[default]
+    Auto,
+    CustomOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyInspectionMode {
+    #[default]
+    Auto,
+    Custom,
+    Off,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyInspectionSettings {
+    #[serde(default)]
+    pub mode: BodyInspectionMode,
+    #[serde(default)]
+    pub content_types: Vec<String>,
+    #[serde(default)]
+    pub excluded_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostWafPolicy {
+    #[serde(default)]
+    pub mode: Option<WafMode>,
+    #[serde(default)]
+    pub threshold: Option<u32>,
+    #[serde(default)]
+    pub rule_mode: Option<RuleMode>,
+    #[serde(default)]
+    pub disabled_builtin_categories: Option<Vec<String>>,
+    #[serde(default)]
+    pub custom_rules: Vec<RuleConfig>,
+    #[serde(default)]
+    pub body_inspection_limit_bytes: Option<u64>,
+    #[serde(default)]
+    pub body_inspection: Option<BodyInspectionSettings>,
+}
 pub const DEFAULT_CHALLENGE_DIFFICULTY_BITS: u8 = 16;
 pub const MIN_CHALLENGE_DIFFICULTY_BITS: u8 = 8;
 pub const MAX_CHALLENGE_DIFFICULTY_BITS: u8 = 24;
@@ -252,6 +298,8 @@ pub struct ProxyHost {
     pub waf_enabled: bool,
     #[serde(default)]
     pub challenge_enabled: bool,
+    #[serde(default)]
+    pub waf_policy: Option<HostWafPolicy>,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
@@ -339,6 +387,12 @@ pub struct WafSettings {
     pub geoip: GeoIpSettings,
     #[serde(default)]
     pub challenge: ChallengeSettings,
+    #[serde(default)]
+    pub rule_mode: RuleMode,
+    #[serde(default)]
+    pub disabled_builtin_categories: Vec<String>,
+    #[serde(default)]
+    pub body_inspection: BodyInspectionSettings,
 }
 
 impl Default for WafSettings {
@@ -356,6 +410,9 @@ impl Default for WafSettings {
             security_headers: SecurityHeadersSettings::default(),
             geoip: GeoIpSettings::default(),
             challenge: ChallengeSettings::default(),
+            rule_mode: RuleMode::Auto,
+            disabled_builtin_categories: Vec::new(),
+            body_inspection: BodyInspectionSettings::default(),
         }
     }
 }
@@ -446,6 +503,80 @@ fn validate_domain(domain: &str, context: &str) -> Result<String, StateError> {
         }
     }
     Ok(normalized)
+}
+
+fn validate_builtin_categories(categories: &[String], context: &str) -> Result<(), StateError> {
+    for category in categories {
+        let normalized = category.trim().to_ascii_lowercase();
+        if !BUILTIN_WAF_CATEGORIES.contains(&normalized.as_str()) {
+            return Err(StateError::Invalid(format!(
+                "{context} contains unknown builtin WAF category '{category}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_body_inspection(
+    settings: &BodyInspectionSettings,
+    context: &str,
+) -> Result<(), StateError> {
+    for content_type in &settings.content_types {
+        let trimmed = content_type.trim();
+        if trimmed.is_empty()
+            || !trimmed.is_ascii()
+            || trimmed.bytes().any(|b| b.is_ascii_whitespace())
+        {
+            return Err(StateError::Invalid(format!(
+                "{context}.content_types contains invalid media type '{content_type}'"
+            )));
+        }
+    }
+    for path in &settings.excluded_paths {
+        let trimmed = path.trim();
+        if !trimmed.starts_with('/') || trimmed.contains('\r') || trimmed.contains('\n') {
+            return Err(StateError::Invalid(format!(
+                "{context}.excluded_paths entry '{path}' must start with '/'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_rules(rules: &[RuleConfig], context: &str) -> Result<(), StateError> {
+    let mut rule_ids = HashSet::new();
+    for rule in rules {
+        if rule.id.trim().is_empty() {
+            return Err(StateError::Invalid(format!(
+                "{context} rule id must not be empty"
+            )));
+        }
+        if rule.category.trim().is_empty() {
+            return Err(StateError::Invalid(format!(
+                "{context} rule '{}' category must not be empty",
+                rule.id
+            )));
+        }
+        if rule.pattern.trim().is_empty() {
+            return Err(StateError::Invalid(format!(
+                "{context} rule '{}' pattern must not be empty",
+                rule.id
+            )));
+        }
+        if rule.score == 0 {
+            return Err(StateError::Invalid(format!(
+                "{context} rule '{}' score must be greater than 0",
+                rule.id
+            )));
+        }
+        if !rule_ids.insert(rule.id.clone()) {
+            return Err(StateError::Invalid(format!(
+                "{context} duplicate rule id '{}'",
+                rule.id
+            )));
+        }
+    }
+    Ok(())
 }
 
 impl AppState {
@@ -588,6 +719,37 @@ impl AppState {
                     host.id
                 )));
             }
+            if let Some(policy) = &host.waf_policy {
+                let ctx = format!("host '{}' waf_policy", host.id);
+                if policy.threshold == Some(0) {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx}.threshold must be greater than 0 when set"
+                    )));
+                }
+                if policy.body_inspection_limit_bytes == Some(0) {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx}.body_inspection_limit_bytes must be greater than 0 when set"
+                    )));
+                }
+                if policy
+                    .body_inspection_limit_bytes
+                    .is_some_and(|n| n > MAX_BODY_INSPECTION_LIMIT_BYTES)
+                {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx}.body_inspection_limit_bytes must not exceed 10485760 bytes"
+                    )));
+                }
+                if let Some(categories) = &policy.disabled_builtin_categories {
+                    validate_builtin_categories(
+                        categories,
+                        &format!("{ctx}.disabled_builtin_categories"),
+                    )?;
+                }
+                if let Some(body_inspection) = &policy.body_inspection {
+                    validate_body_inspection(body_inspection, &format!("{ctx}.body_inspection"))?;
+                }
+                validate_rules(&policy.custom_rules, &ctx)?;
+            }
             if let Some(certificate_id) = &host.certificate_id {
                 let Some(certificate) = certificates_by_id.get(certificate_id.as_str()) else {
                     return Err(StateError::Invalid(format!(
@@ -721,36 +883,12 @@ impl AppState {
                 "challenge.score_threshold must be greater than 0 when set".to_string(),
             ));
         }
-        let mut rule_ids = HashSet::new();
-        for rule in &settings.rules {
-            if rule.id.trim().is_empty() {
-                return Err(StateError::Invalid("rule id must not be empty".to_string()));
-            }
-            if rule.category.trim().is_empty() {
-                return Err(StateError::Invalid(format!(
-                    "rule '{}' category must not be empty",
-                    rule.id
-                )));
-            }
-            if rule.pattern.trim().is_empty() {
-                return Err(StateError::Invalid(format!(
-                    "rule '{}' pattern must not be empty",
-                    rule.id
-                )));
-            }
-            if rule.score == 0 {
-                return Err(StateError::Invalid(format!(
-                    "rule '{}' score must be greater than 0",
-                    rule.id
-                )));
-            }
-            if !rule_ids.insert(rule.id.clone()) {
-                return Err(StateError::Invalid(format!(
-                    "duplicate rule id '{}'",
-                    rule.id
-                )));
-            }
-        }
+        validate_builtin_categories(
+            &settings.disabled_builtin_categories,
+            "disabled_builtin_categories",
+        )?;
+        validate_body_inspection(&settings.body_inspection, "body_inspection")?;
+        validate_rules(&settings.rules, "settings")?;
 
         Ok(())
     }
@@ -792,6 +930,7 @@ mod tests {
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: true,
                 challenge_enabled: false,
+                waf_policy: None,
                 enabled: true,
                 max_request_body_bytes: None,
             }],
@@ -825,6 +964,9 @@ mod tests {
                 security_headers: SecurityHeadersSettings::default(),
                 geoip: GeoIpSettings::default(),
                 challenge: ChallengeSettings::default(),
+                rule_mode: RuleMode::Auto,
+                disabled_builtin_categories: Vec::new(),
+                body_inspection: BodyInspectionSettings::default(),
             },
             acme_account: None,
             challenge_secret: None,
@@ -948,6 +1090,7 @@ mod tests {
             certificate_id: None,
             waf_enabled: true,
             challenge_enabled: false,
+            waf_policy: None,
             enabled: true,
             max_request_body_bytes: None,
         });
@@ -1362,5 +1505,86 @@ mod tests {
         let mut bad_score = valid_state();
         bad_score.settings.challenge.score_threshold = Some(0);
         assert!(matches!(bad_score.validate(), Err(StateError::Invalid(_))));
+    }
+
+    #[test]
+    fn validates_rule_mode_body_inspection_and_host_waf_policy() {
+        let mut ok = valid_state();
+        ok.settings.rule_mode = RuleMode::CustomOnly;
+        ok.settings.disabled_builtin_categories = vec!["xss".to_string(), "SQLI".to_string()];
+        ok.settings.body_inspection = BodyInspectionSettings {
+            mode: BodyInspectionMode::Custom,
+            content_types: vec!["application/json".to_string(), "text/".to_string()],
+            excluded_paths: vec!["/upload".to_string()],
+        };
+        ok.hosts[0].waf_policy = Some(HostWafPolicy {
+            mode: Some(WafMode::Monitor),
+            threshold: Some(8),
+            rule_mode: Some(RuleMode::Auto),
+            disabled_builtin_categories: Some(vec!["scanner".to_string()]),
+            custom_rules: vec![valid_rule("host-r1")],
+            body_inspection_limit_bytes: Some(32 * 1024),
+            body_inspection: Some(BodyInspectionSettings {
+                mode: BodyInspectionMode::Auto,
+                content_types: Vec::new(),
+                excluded_paths: vec!["/media".to_string()],
+            }),
+        });
+        assert!(ok.validate().is_ok());
+
+        let mut bad_cat = valid_state();
+        bad_cat.settings.disabled_builtin_categories = vec!["unknown".to_string()];
+        assert!(matches!(bad_cat.validate(), Err(StateError::Invalid(_))));
+
+        let mut bad_ct = valid_state();
+        bad_ct.settings.body_inspection.content_types = vec!["application json".to_string()];
+        assert!(matches!(bad_ct.validate(), Err(StateError::Invalid(_))));
+
+        let mut bad_path = valid_state();
+        bad_path.settings.body_inspection.excluded_paths = vec!["upload".to_string()];
+        assert!(matches!(bad_path.validate(), Err(StateError::Invalid(_))));
+
+        let mut bad_host_threshold = valid_state();
+        bad_host_threshold.hosts[0].waf_policy = Some(HostWafPolicy {
+            threshold: Some(0),
+            ..Default::default()
+        });
+        assert!(matches!(
+            bad_host_threshold.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        let mut bad_host_cat = valid_state();
+        bad_host_cat.hosts[0].waf_policy = Some(HostWafPolicy {
+            disabled_builtin_categories: Some(vec!["bogus".to_string()]),
+            ..Default::default()
+        });
+        assert!(matches!(
+            bad_host_cat.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        let mut bad_host_dup = valid_state();
+        bad_host_dup.hosts[0].waf_policy = Some(HostWafPolicy {
+            custom_rules: vec![valid_rule("dup"), valid_rule("dup")],
+            ..Default::default()
+        });
+        assert!(matches!(
+            bad_host_dup.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        let legacy: WafSettings = serde_json::from_str(
+            r#"{
+                "rate_limit": { "requests_per_second": 50, "burst_size": 100 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": []
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.rule_mode, RuleMode::Auto);
+        assert!(legacy.disabled_builtin_categories.is_empty());
+        assert_eq!(legacy.body_inspection.mode, BodyInspectionMode::Auto);
     }
 }
