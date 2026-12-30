@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.3.1] - 2026-12-30
+
+### Fixed
+
+- Dashboard **Software update** card now always renders the **Update** button
+  alongside **Check for updates** with a live status badge (`Checking…`,
+  `Up to date`, `Update available`, `Check failed`); the button stays disabled
+  while checking, when already up to date, or after a check error, and enables
+  when a newer release is available.
+- Installed certificates table (`certTable`) now appends its `tbody`, fixing
+  the permanently empty table body on the SSL Certificates page.
+- Fixed language selector (`.lang-select`) sizing, missing dropdown chevron,
+  and `<option>` contrast in the masthead and auth screen.
+- Fixed table-cell alignment and borders on `.cell-domains` via an inner
+  `.domain-list` wrapper, and added gap/alignment for certificate status badges
+  in the Proxy Hosts table.
+- Added vertical spacing for auth forms (`#setup-form`, `#login-form`) and host
+  modal SSL sections (`.ssl-details`, `.manual-cert-fields`), and bottom spacing
+  for `#auth-error` and `.view-alert`.
+- Switched 3-field form grids to balanced 3-column layouts (`.form-grid-3`,
+  `.form-grid-upstream`), improved narrow-screen masthead wrapping, and
+  sharpened input hover borders.
+- Added missing Turkish and German translations (`none` and update status
+  labels) and synced `document.documentElement.lang` on language switch.
+
 ## [0.3.0] - 2026-12-30
 
 ### Changed

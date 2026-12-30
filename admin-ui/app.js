@@ -275,7 +275,13 @@
       "Failed to delete proxy host.": "Proxy host silinemedi.",
       "Restarting rwaf service automatically…": "rwaf servisi otomatik olarak yeniden başlatılıyor…",
       "Update installed — rwaf is restarting.": "Güncelleme kuruldu — rwaf yeniden başlatılıyor.",
-      "Download and replace the running rwaf binary with {target}? Managed Linux services restart automatically; other setups need a manual restart.": "{target} ile çalışan rwaf binary'si indirilip değiştirilsin mi? Yönetilen Linux servisleri otomatik yeniden başlar; diğer kurulumlarda elle restart gerekir."
+      "Download and replace the running rwaf binary with {target}? Managed Linux services restart automatically; other setups need a manual restart.": "{target} ile çalışan rwaf binary'si indirilip değiştirilsin mi? Yönetilen Linux servisleri otomatik yeniden başlar; diğer kurulumlarda elle restart gerekir.",
+      "none": "yok",
+      "Up to date": "Güncel",
+      "Update available": "Güncelleme mevcut",
+      "Check failed": "Kontrol başarısız",
+      "Checking for updates…": "Güncellemeler kontrol ediliyor…",
+      "No newer release available.": "Daha yeni bir sürüm yok."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -535,7 +541,13 @@
       "Failed to delete proxy host.": "Proxy-Host konnte nicht gelöscht werden.",
       "Restarting rwaf service automatically…": "rwaf-Dienst wird automatisch neu gestartet…",
       "Update installed — rwaf is restarting.": "Update installiert — rwaf wird neu gestartet.",
-      "Download and replace the running rwaf binary with {target}? Managed Linux services restart automatically; other setups need a manual restart.": "Die laufende rwaf-Binary durch {target} herunterladen und ersetzen? Verwaltete Linux-Dienste starten automatisch neu; andere Setups müssen manuell neu gestartet werden."
+      "Download and replace the running rwaf binary with {target}? Managed Linux services restart automatically; other setups need a manual restart.": "Die laufende rwaf-Binary durch {target} herunterladen und ersetzen? Verwaltete Linux-Dienste starten automatisch neu; andere Setups müssen manuell neu gestartet werden.",
+      "none": "keines",
+      "Up to date": "Aktuell",
+      "Update available": "Update verfügbar",
+      "Check failed": "Prüfung fehlgeschlagen",
+      "Checking for updates…": "Suche nach Updates…",
+      "No newer release available.": "Keine neuere Version verfügbar."
     }
   };
 
@@ -602,6 +614,7 @@
   }
 
   function applyStaticI18n() {
+    document.documentElement.lang = state.lang;
     document.title = t("rwaf — Admin Console");
     document.querySelectorAll("[data-i18n]").forEach((node) => {
       const key = node.getAttribute("data-i18n");
@@ -1243,7 +1256,11 @@
   function domainsCell(domains) {
     const list = Array.isArray(domains) ? domains : [];
     if (!list.length) return el("span", { class: "dash", text: "—" });
-    return list.map((domain) => el("span", { class: "domain-chip", text: String(domain) }));
+    return el(
+      "div",
+      { class: "domain-list" },
+      list.map((domain) => el("span", { class: "domain-chip", text: String(domain) }))
+    );
   }
 
   function certTable(certs, onDelete) {
@@ -1306,6 +1323,7 @@
         )
       );
     }
+    table.appendChild(tbody);
     return el("div", { class: "table-wrap" }, table);
   }
 
@@ -1313,6 +1331,7 @@
 
   function updatePanel(currentVersion) {
     const panel = el("section", { class: "panel", "aria-labelledby": "update-title" });
+    const statusBadge = badge("Checking…", "neutral");
     panel.appendChild(
       el(
         "div",
@@ -1322,7 +1341,8 @@
           null,
           el("p", { class: "eyebrow", text: "Maintenance" }),
           el("h2", { id: "update-title", text: "Software update" })
-        )
+        ),
+        statusBadge
       )
     );
 
@@ -1336,29 +1356,35 @@
       el("span", { class: "muted", text: "Current version: " }),
       currentValue
     );
+    const resultText = el("p", { class: "update-text", text: "Checking for updates…" });
+    const summaryRow = el("div", { class: "update-summary" }, currentLine, resultText);
     const feedback = el("div", {
       class: "alert",
       role: "status",
       "aria-live": "polite",
       hidden: true,
     });
-    const resultArea = el("div", { class: "update-result", hidden: true });
-    const resultText = el("p", { class: "update-text" });
     const updateBtn = el("button", {
       type: "button",
       class: "btn btn-primary",
       text: "Update",
-      hidden: true,
+      disabled: true,
+      title: "Checking for updates…",
     });
-    resultArea.appendChild(el("div", { class: "update-result-row" }, resultText, updateBtn));
     const checkBtn = el("button", { type: "button", class: "btn", text: "Check for updates" });
-    const actions = el("div", { class: "form-actions update-actions" }, checkBtn);
+    const actions = el("div", { class: "form-actions update-actions" }, updateBtn, checkBtn);
     panel.appendChild(
-      el("div", { class: "form-body update-body" }, currentLine, actions, feedback, resultArea)
+      el("div", { class: "form-body update-body" }, summaryRow, actions, feedback)
     );
 
+    let updateAvailable = false;
     let updateIdleLabel = "Update";
     let updateTargetLabel = "latest";
+
+    function setStatusBadge(label, tone) {
+      statusBadge.className = `badge badge-${tone || "neutral"}`;
+      statusBadge.textContent = t(label);
+    }
 
     function showFeedback(message, tone) {
       if (!message) {
@@ -1376,35 +1402,54 @@
     async function checkForUpdates() {
       if (checkingUpdates) return;
       checkingUpdates = true;
+      updateAvailable = false;
       showFeedback("", "info");
-      resultArea.hidden = true;
-      resultText.textContent = "";
-      updateBtn.hidden = true;
+      setStatusBadge("Checking…", "neutral");
+      resultText.textContent = t("Checking for updates…");
+      updateBtn.textContent = t("Update");
+      updateBtn.disabled = true;
+      updateBtn.setAttribute("title", t("Checking for updates…"));
       setPending(checkBtn, true, "Checking…", "Check for updates");
       try {
         const info = await api("/api/update/status");
+        if (!panel.isConnected) return;
         if (info && typeof info.current_version === "string" && info.current_version) {
           setVersion(info.current_version);
           currentValue.textContent = `v${info.current_version}`;
         }
         if (info && info.error) {
+          setStatusBadge("Check failed", "danger");
+          resultText.textContent = "";
+          updateBtn.textContent = t("Update");
+          updateBtn.disabled = true;
+          updateBtn.setAttribute("title", t("No newer release available."));
           showFeedback(tf("Could not check for updates: {error}", { error: info.error }), "warn");
           return;
         }
         if (info && info.update_available) {
           const latest = info.latest_version ? `v${info.latest_version}` : t("a newer release");
-          updateTargetLabel = info.latest_version ? `v${info.latest_version}` : t("a newer release");
+          updateAvailable = true;
+          updateTargetLabel = latest;
           updateIdleLabel = tf("Update to {version}", { version: info.latest_version || "latest" });
+          setStatusBadge("Update available", "warn");
           resultText.textContent = tf("Latest version: {latest}", { latest: latest });
           updateBtn.textContent = updateIdleLabel;
-          updateBtn.hidden = false;
-          resultArea.hidden = false;
+          updateBtn.disabled = false;
+          updateBtn.removeAttribute("title");
         } else {
+          setStatusBadge("Up to date", "ok");
           resultText.textContent = t("You are on the latest version.");
-          resultArea.hidden = false;
+          updateBtn.textContent = t("Update");
+          updateBtn.disabled = true;
+          updateBtn.setAttribute("title", t("No newer release available."));
         }
       } catch (err) {
-        if (err.status === 401) return;
+        if (err.status === 401 || !panel.isConnected) return;
+        setStatusBadge("Check failed", "danger");
+        resultText.textContent = "";
+        updateBtn.textContent = t("Update");
+        updateBtn.disabled = true;
+        updateBtn.setAttribute("title", t("No newer release available."));
         showFeedback(
           tf("Could not check for updates: {error}", { error: err.message || t("request failed") }),
           "warn"
@@ -1420,6 +1465,7 @@
     });
 
     updateBtn.addEventListener("click", async () => {
+      if (!updateAvailable) return;
       const targetLabel = updateTargetLabel;
       const confirmed = await confirmDialog({
         title: "Install update",
@@ -1444,6 +1490,9 @@
             const detail = String(result.message).trim();
             message += detail.endsWith(".") ? ` ${detail}` : ` ${detail}.`;
           }
+          updateAvailable = false;
+          setStatusBadge("Up to date", "ok");
+          updateBtn.setAttribute("title", t("No newer release available."));
           if (result.restarting) {
             message += " " + t("Restarting rwaf service automatically…");
             showFeedback(message, "ok");
@@ -1469,16 +1518,19 @@
             toast("Update installed — restart rwaf to apply.", "ok");
           }
         } else {
+          updateAvailable = false;
+          setStatusBadge("Up to date", "ok");
+          updateBtn.setAttribute("title", t("No newer release available."));
           showFeedback(result.message || "Already up to date.", "info");
           toast("Already up to date.", "ok");
         }
-        updateBtn.hidden = true;
       } catch (err) {
         if (err.status === 401) return;
         showFeedback(tf("Update failed: {error}", { error: err.message || t("request failed") }), "error");
       } finally {
         checkBtn.disabled = false;
-        setPending(updateBtn, false, "Updating…", updateIdleLabel);
+        setPending(updateBtn, false, "Updating…", updateAvailable ? updateIdleLabel : "Update");
+        updateBtn.disabled = !updateAvailable;
       }
     });
 
@@ -1651,9 +1703,8 @@
         const certDomains = Array.isArray(cert.domains) ? cert.domains.join(", ") : "";
         certNode = el(
           "span",
-          { class: "mono", title: tf("Certificate ID: {id}", { id: cert.id }) },
+          { class: "mono cert-cell", title: tf("Certificate ID: {id}", { id: cert.id }) },
           el("span", { text: certDomains || cert.id }),
-          " ",
           badge(String(cert.status || "unknown"), expiryTone(cert.status))
         );
       } else {
@@ -1915,7 +1966,7 @@
       field("Domains", domainsInput, "Comma or newline separated hostnames routed to this upstream."),
       el(
         "div",
-        { class: "form-grid" },
+        { class: "form-grid form-grid-upstream" },
         field("Upstream scheme", schemeSelect, "Protocol used to contact the upstream service."),
         field("Upstream host", hostInput, "Hostname or IP address of the backend."),
         field("Upstream port", portInput, "1–65535.")
@@ -2621,7 +2672,7 @@
       el("h3", { id: "set-traffic-title", text: "Traffic controls" }),
       el(
         "div",
-        { class: "form-grid" },
+        { class: "form-grid form-grid-3" },
         field("Requests per second", rpsInput, "Sustained rate limit per client IP."),
         field("Burst size", burstInput, "Optional. Leave empty for automatic default."),
         field("Anomaly threshold", thresholdInput, "Requests reaching or exceeding this score are blocked.")
