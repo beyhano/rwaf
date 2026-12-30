@@ -548,6 +548,8 @@ mod tests {
             max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
             body_inspection_limit_bytes: Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
             security_headers: SecurityHeadersSettings::default(),
+            geoip: crate::state::GeoIpSettings::default(),
+            challenge: crate::state::ChallengeSettings::default(),
         }
     }
 

@@ -1,4 +1,10 @@
 use crate::challenges::AcmeChallenges;
+use crate::geoip::{DynamicGeoIp, GeoIpAction};
+use crate::js_challenge::{
+    CHALLENGE_VERIFY_PATH, JsChallengeEngine, MAX_CHALLENGE_SUBMIT_BYTES, parse_submission_body,
+    render_challenge_html, sanitize_redirect,
+};
+use crate::logs::{LogAction, LogEntry, LogStore};
 use crate::ratelimit::{DynamicGuard, TrafficVerdict};
 use crate::response::{apply_security_headers, build_block_response, negotiate_format};
 use crate::routes::{HostRoute, RouteTable};
@@ -83,9 +89,13 @@ fn acme_token_from_path(path: &str) -> Option<&str> {
 
 pub struct RequestCtx {
     pub request_id: u64,
+    pub started_at: std::time::Instant,
+    pub method: String,
+    pub req_path: String,
     pub peer_ip: Option<IpAddr>,
     pub peer_trusted: bool,
     pub client_ip: Option<IpAddr>,
+    pub country: Option<String>,
     pub original_host: Option<String>,
     pub is_https: bool,
     pub selected_upstream: Option<usize>,
@@ -93,6 +103,8 @@ pub struct RequestCtx {
     pub risk_score: u32,
     pub matched_rules: Vec<MatchedRule>,
     pub blocked: bool,
+    pub log_action: LogAction,
+    pub log_reason: &'static str,
     pub host_route: Option<Arc<HostRoute>>,
     pub body_bytes_received: u64,
     pub max_request_body_bytes: Option<u64>,
@@ -183,16 +195,23 @@ pub struct RwafProxy {
     guard: Arc<DynamicGuard>,
     routes: Arc<ArcSwap<RouteTable>>,
     challenges: Arc<AcmeChallenges>,
+    geoip: Arc<DynamicGeoIp>,
+    js_challenge: Arc<JsChallengeEngine>,
+    logs: Arc<LogStore>,
     web_upstream: SocketAddr,
     next_request_id: AtomicU64,
 }
 
 impl RwafProxy {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         engine: Arc<WafEngine>,
         guard: Arc<DynamicGuard>,
         routes: Arc<ArcSwap<RouteTable>>,
         challenges: Arc<AcmeChallenges>,
+        geoip: Arc<DynamicGeoIp>,
+        js_challenge: Arc<JsChallengeEngine>,
+        logs: Arc<LogStore>,
         web_upstream: SocketAddr,
     ) -> Self {
         Self {
@@ -200,10 +219,20 @@ impl RwafProxy {
             guard,
             routes,
             challenges,
+            geoip,
+            js_challenge,
+            logs,
             web_upstream,
             next_request_id: AtomicU64::new(1),
         }
     }
+}
+
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }
 
 /// Returns the request host from the `Host` header, falling back to the URI
@@ -321,6 +350,120 @@ async fn write_acme_challenge(
     session.write_response_body(Some(body), true).await
 }
 
+async fn write_js_challenge_response(
+    session: &mut Session,
+    token: &str,
+    difficulty_bits: u8,
+    redirect_path: &str,
+    request_id: u64,
+) -> Result<()> {
+    let accept = session
+        .req_header()
+        .headers
+        .get("accept")
+        .and_then(|value| value.to_str().ok());
+    let is_head = session
+        .req_header()
+        .method
+        .as_str()
+        .eq_ignore_ascii_case("HEAD");
+    if negotiate_format(accept) == crate::response::ResponseFormat::Json {
+        return write_block_response(session, 403, "js_challenge", request_id).await;
+    }
+    let body = render_challenge_html(token, difficulty_bits, redirect_path, request_id);
+    let mut header = ResponseHeader::build(403, None)?;
+    header.insert_header("X-Request-Id", request_id.to_string())?;
+    header.insert_header("X-Rwaf-Challenge", "required")?;
+    header.insert_header("Content-Type", "text/html; charset=utf-8")?;
+    header.insert_header("Content-Length", body.len().to_string())?;
+    header.insert_header("Cache-Control", "no-store")?;
+    header.insert_header("X-Content-Type-Options", "nosniff")?;
+    session.set_keepalive(None);
+    if is_head {
+        session.write_response_header(Box::new(header), true).await
+    } else {
+        session
+            .write_response_header(Box::new(header), false)
+            .await?;
+        session
+            .write_response_body(Some(Bytes::from(body)), true)
+            .await
+    }
+}
+
+async fn handle_challenge_submission(
+    session: &mut Session,
+    engine: &JsChallengeEngine,
+    client_ip: Option<IpAddr>,
+    host_key: &str,
+    is_https: bool,
+    request_id: u64,
+) -> Result<(bool, u16, &'static str)> {
+    let Some(ip) = client_ip else {
+        write_block_response(session, 403, "invalid_challenge", request_id).await?;
+        return Ok((false, 403, "invalid_challenge"));
+    };
+    let content_type = session
+        .req_header()
+        .headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let mut buf = Vec::new();
+    while let Some(chunk) = session.read_request_body().await? {
+        if buf.len().saturating_add(chunk.len()) > MAX_CHALLENGE_SUBMIT_BYTES {
+            write_block_response(session, 413, "payload_too_large", request_id).await?;
+            return Ok((false, 413, "payload_too_large"));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    let Some((token, solution, redirect)) = parse_submission_body(&buf, content_type.as_deref())
+    else {
+        write_block_response(session, 403, "invalid_challenge", request_id).await?;
+        return Ok((false, 403, "invalid_challenge"));
+    };
+    let now_unix = unix_now_secs();
+    if !engine.verify_submission(&token, &solution, ip, host_key, now_unix) {
+        log_blocked(request_id, Some(ip), "invalid_challenge", 0, &[]);
+        write_block_response(session, 403, "invalid_challenge", request_id).await?;
+        return Ok((false, 403, "invalid_challenge"));
+    }
+    let cookie = engine.issue_pass_cookie(ip, host_key, now_unix, is_https);
+    let accept = session
+        .req_header()
+        .headers
+        .get("accept")
+        .and_then(|v| v.to_str().ok());
+    if negotiate_format(accept) == crate::response::ResponseFormat::Json {
+        let body = Bytes::from_static(br#"{"ok":true}"#);
+        let mut header = ResponseHeader::build(200, None)?;
+        header.insert_header("X-Request-Id", request_id.to_string())?;
+        header.insert_header("Set-Cookie", cookie)?;
+        header.insert_header("Content-Type", "application/json; charset=utf-8")?;
+        header.insert_header("Content-Length", body.len().to_string())?;
+        header.insert_header("Cache-Control", "no-store")?;
+        session.set_keepalive(None);
+        session
+            .write_response_header(Box::new(header), false)
+            .await?;
+        session.write_response_body(Some(body), true).await?;
+        Ok((true, 200, "js_challenge_verify"))
+    } else {
+        let location = sanitize_redirect(&redirect);
+        let mut header = ResponseHeader::build(303, None)?;
+        header.insert_header("X-Request-Id", request_id.to_string())?;
+        header.insert_header("Set-Cookie", cookie)?;
+        header.insert_header("Location", location)?;
+        header.insert_header("Content-Length", "0")?;
+        header.insert_header("Cache-Control", "no-store")?;
+        session.set_keepalive(None);
+        session
+            .write_response_header(Box::new(header), true)
+            .await?;
+        Ok((true, 303, "js_challenge_verify"))
+    }
+}
+
 #[async_trait]
 impl ProxyHttp for RwafProxy {
     type CTX = RequestCtx;
@@ -329,9 +472,13 @@ impl ProxyHttp for RwafProxy {
         let request_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
         RequestCtx {
             request_id,
+            started_at: std::time::Instant::now(),
+            method: String::new(),
+            req_path: String::new(),
             peer_ip: None,
             peer_trusted: false,
             client_ip: None,
+            country: None,
             original_host: None,
             is_https: false,
             selected_upstream: None,
@@ -339,6 +486,8 @@ impl ProxyHttp for RwafProxy {
             risk_score: 0,
             matched_rules: Vec::new(),
             blocked: false,
+            log_action: LogAction::Allow,
+            log_reason: "allow",
             host_route: None,
             body_bytes_received: 0,
             max_request_body_bytes: None,
@@ -358,14 +507,19 @@ impl ProxyHttp for RwafProxy {
         Self::CTX: Send + Sync,
     {
         let req_path = session.req_header().uri.path().to_owned();
+        ctx.method = session.req_header().method.as_str().to_owned();
+        ctx.req_path = req_path.clone();
         if req_path.starts_with(ACME_CHALLENGE_PREFIX) {
+            ctx.log_reason = "acme_challenge";
             let key_authorization =
                 acme_token_from_path(&req_path).and_then(|token| self.challenges.get(token));
             match key_authorization {
                 Some(key_authorization) => {
+                    ctx.block_status = Some(200);
                     write_acme_challenge(session, ctx.request_id, &key_authorization).await?;
                 }
                 None => {
+                    ctx.block_status = Some(404);
                     write_short_circuit(session, 404, ctx.request_id).await?;
                 }
             }
@@ -413,24 +567,60 @@ impl ProxyHttp for RwafProxy {
                 TrafficDecision::Blacklist => {
                     log_blocked(ctx.request_id, client_ip, "blacklist", 0, &[]);
                     ctx.blocked = true;
+                    ctx.log_action = LogAction::Block;
+                    ctx.log_reason = "blacklist";
+                    ctx.block_status = Some(403);
                     write_block_response(session, 403, "blacklist", ctx.request_id).await?;
                     return Ok(true);
                 }
                 TrafficDecision::RateLimit => {
                     log_blocked(ctx.request_id, client_ip, "rate_limit", 0, &[]);
                     ctx.blocked = true;
+                    ctx.log_action = LogAction::Block;
+                    ctx.log_reason = "rate_limit";
+                    ctx.block_status = Some(429);
                     write_block_response(session, 429, "rate_limit", ctx.request_id).await?;
                     return Ok(true);
                 }
                 TrafficDecision::UriRateLimit => {
                     log_blocked(ctx.request_id, client_ip, "uri_rate_limit", 0, &[]);
                     ctx.blocked = true;
+                    ctx.log_action = LogAction::Block;
+                    ctx.log_reason = "uri_rate_limit";
+                    ctx.block_status = Some(429);
                     write_block_response(session, 429, "uri_rate_limit", ctx.request_id).await?;
                     return Ok(true);
                 }
                 TrafficDecision::Allowlist => true,
                 TrafficDecision::Allow => false,
             };
+
+        if req_path == CHALLENGE_VERIFY_PATH
+            && session
+                .req_header()
+                .method
+                .as_str()
+                .eq_ignore_ascii_case("POST")
+        {
+            ctx.blocked = true;
+            let (ok, status, reason) = handle_challenge_submission(
+                session,
+                &self.js_challenge,
+                client_ip,
+                &host_key,
+                ctx.is_https,
+                ctx.request_id,
+            )
+            .await?;
+            ctx.log_action = if ok {
+                LogAction::Challenge
+            } else {
+                LogAction::Block
+            };
+            ctx.log_reason = reason;
+            ctx.block_status = Some(status);
+            return Ok(true);
+        }
 
         let host_route = raw_host
             .as_deref()
@@ -444,6 +634,9 @@ impl ProxyHttp for RwafProxy {
             Some(Err(())) => {
                 log_blocked(ctx.request_id, client_ip, "invalid_content_length", 0, &[]);
                 ctx.blocked = true;
+                ctx.log_action = LogAction::Block;
+                ctx.log_reason = "invalid_content_length";
+                ctx.block_status = Some(400);
                 write_block_response(session, 400, "invalid_content_length", ctx.request_id)
                     .await?;
                 return Ok(true);
@@ -451,10 +644,80 @@ impl ProxyHttp for RwafProxy {
             Some(Ok(len)) if ctx.max_request_body_bytes.is_some_and(|max| len > max) => {
                 log_blocked(ctx.request_id, client_ip, "payload_too_large", 0, &[]);
                 ctx.blocked = true;
+                ctx.log_action = LogAction::Block;
+                ctx.log_reason = "payload_too_large";
+                ctx.block_status = Some(413);
                 write_block_response(session, 413, "payload_too_large", ctx.request_id).await?;
                 return Ok(true);
             }
             _ => {}
+        }
+
+        let redirect_target = session
+            .req_header()
+            .uri
+            .path_and_query()
+            .map(|pq| pq.as_str().to_owned())
+            .unwrap_or_else(|| req_path.clone());
+        let cookie_header = session
+            .req_header()
+            .headers
+            .get("cookie")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let now_unix = unix_now_secs();
+
+        if !allowlisted && let Some(ip) = client_ip {
+            let (country, geo_action) = self.geoip.evaluate(ip);
+            ctx.country = country.clone();
+            if geo_action == GeoIpAction::Block {
+                let ip_text = client_ip_text(Some(ip));
+                tracing::warn!(
+                    request_id = ctx.request_id,
+                    client_ip = %ip_text,
+                    country = country.as_deref().unwrap_or("unknown"),
+                    reason = "geoip",
+                    "request blocked by geoip policy"
+                );
+                ctx.blocked = true;
+                ctx.log_action = LogAction::Block;
+                ctx.log_reason = "geoip";
+                ctx.block_status = Some(403);
+                write_block_response(session, 403, "geoip", ctx.request_id).await?;
+                return Ok(true);
+            }
+            let pre_waf_challenge = geo_action == GeoIpAction::Challenge
+                || ctx
+                    .host_route
+                    .as_ref()
+                    .is_some_and(|route| route.challenge_enabled);
+            if pre_waf_challenge
+                && self.js_challenge.is_enabled()
+                && !self.js_challenge.has_valid_pass_cookie(
+                    cookie_header.as_deref(),
+                    ip,
+                    &host_key,
+                    now_unix,
+                )
+            {
+                let (token, bits) = self
+                    .js_challenge
+                    .issue_challenge_token(ip, &host_key, now_unix);
+                log_blocked(ctx.request_id, Some(ip), "js_challenge", 0, &[]);
+                ctx.blocked = true;
+                ctx.log_action = LogAction::Challenge;
+                ctx.log_reason = "js_challenge";
+                ctx.block_status = Some(403);
+                write_js_challenge_response(
+                    session,
+                    &token,
+                    bits,
+                    &redirect_target,
+                    ctx.request_id,
+                )
+                .await?;
+                return Ok(true);
+            }
         }
 
         let waf_enabled = ctx
@@ -490,10 +753,15 @@ impl ProxyHttp for RwafProxy {
                     &ctx.matched_rules,
                 );
                 ctx.blocked = true;
+                ctx.log_action = LogAction::Block;
+                ctx.log_reason = "waf";
+                ctx.block_status = Some(403);
                 write_block_response(session, 403, "waf", ctx.request_id).await?;
                 return Ok(true);
             }
             if verdict.would_block {
+                ctx.log_action = LogAction::Monitor;
+                ctx.log_reason = "waf_monitor";
                 let ip = client_ip_text(client_ip);
                 let rules = rule_ids_text(&ctx.matched_rules);
                 tracing::warn!(
@@ -535,6 +803,9 @@ impl ProxyHttp for RwafProxy {
                                         &ctx.matched_rules,
                                     );
                                     ctx.blocked = true;
+                                    ctx.log_action = LogAction::Block;
+                                    ctx.log_reason = "payload_too_large";
+                                    ctx.block_status = Some(413);
                                     write_block_response(
                                         session,
                                         413,
@@ -572,10 +843,15 @@ impl ProxyHttp for RwafProxy {
                                 &ctx.matched_rules,
                             );
                             ctx.blocked = true;
+                            ctx.log_action = LogAction::Block;
+                            ctx.log_reason = "waf_body";
+                            ctx.block_status = Some(403);
                             write_block_response(session, 403, "waf", ctx.request_id).await?;
                             return Ok(true);
                         }
                         if body_verdict.would_block {
+                            ctx.log_action = LogAction::Monitor;
+                            ctx.log_reason = "waf_monitor";
                             let ip = client_ip_text(client_ip);
                             let rules = rule_ids_text(&ctx.matched_rules);
                             tracing::warn!(
@@ -594,6 +870,41 @@ impl ProxyHttp for RwafProxy {
                         ctx.pre_read_replay = Some(pre_buf);
                     }
                 }
+            }
+
+            if !ctx.blocked
+                && self.js_challenge.should_challenge_score(ctx.risk_score)
+                && let Some(ip) = client_ip
+                && !self.js_challenge.has_valid_pass_cookie(
+                    cookie_header.as_deref(),
+                    ip,
+                    &host_key,
+                    now_unix,
+                )
+            {
+                let (token, bits) = self
+                    .js_challenge
+                    .issue_challenge_token(ip, &host_key, now_unix);
+                log_blocked(
+                    ctx.request_id,
+                    Some(ip),
+                    "js_challenge_score",
+                    ctx.risk_score,
+                    &ctx.matched_rules,
+                );
+                ctx.blocked = true;
+                ctx.log_action = LogAction::Challenge;
+                ctx.log_reason = "js_challenge_score";
+                ctx.block_status = Some(403);
+                write_js_challenge_response(
+                    session,
+                    &token,
+                    bits,
+                    &redirect_target,
+                    ctx.request_id,
+                )
+                .await?;
+                return Ok(true);
             }
         }
         Ok(false)
@@ -632,6 +943,8 @@ impl ProxyHttp for RwafProxy {
                 &ctx.matched_rules,
             );
             ctx.blocked = true;
+            ctx.log_action = LogAction::Block;
+            ctx.log_reason = "payload_too_large";
             ctx.block_status = Some(413);
             ctx.block_reason = Some("payload_too_large");
             return Err(Error::new(ErrorType::HTTPStatus(413)));
@@ -671,11 +984,15 @@ impl ProxyHttp for RwafProxy {
                         &ctx.matched_rules,
                     );
                     ctx.blocked = true;
+                    ctx.log_action = LogAction::Block;
+                    ctx.log_reason = "waf_body";
                     ctx.block_status = Some(403);
                     ctx.block_reason = Some("waf");
                     return Err(Error::new(ErrorType::HTTPStatus(403)));
                 }
                 if verdict.would_block {
+                    ctx.log_action = LogAction::Monitor;
+                    ctx.log_reason = "waf_monitor";
                     let ip = client_ip_text(ctx.client_ip);
                     let rules = rule_ids_text(&ctx.matched_rules);
                     tracing::warn!(
@@ -857,14 +1174,37 @@ impl ProxyHttp for RwafProxy {
     where
         Self::CTX: Send + Sync,
     {
-        if ctx.blocked {
-            return;
-        }
         let ip = client_ip_text(ctx.client_ip);
         let status = session
             .response_written()
             .map(|header| header.status.as_u16())
+            .or(ctx.block_status)
             .unwrap_or(0);
+        let latency_ms = u32::try_from(ctx.started_at.elapsed().as_millis()).unwrap_or(u32::MAX);
+        let reason = if error.is_some() && ctx.log_reason == "allow" {
+            "upstream_error"
+        } else {
+            ctx.log_reason
+        };
+        let _ = self.logs.record(LogEntry {
+            id: 0,
+            timestamp_unix: unix_now_secs(),
+            request_id: ctx.request_id,
+            client_ip: ip.clone(),
+            country: ctx.country.clone(),
+            method: ctx.method.clone(),
+            host: ctx.original_host.clone().unwrap_or_default(),
+            path: ctx.req_path.clone(),
+            status,
+            action: ctx.log_action,
+            reason: reason.to_string(),
+            risk_score: ctx.risk_score,
+            matched_rules: ctx.matched_rules.iter().map(|r| r.id.to_string()).collect(),
+            latency_ms,
+        });
+        if ctx.blocked {
+            return;
+        }
         tracing::info!(
             request_id = ctx.request_id,
             client_ip = %ip,
@@ -890,11 +1230,23 @@ mod tests {
         ));
         let routes = Arc::new(ArcSwap::from_pointee(RouteTable::default()));
         let challenges = Arc::new(AcmeChallenges::new());
+        let geoip = Arc::new(DynamicGeoIp::new(
+            crate::geoip::GeoIpDb::empty(),
+            &crate::state::GeoIpSettings::default(),
+        ));
+        let js_challenge = Arc::new(JsChallengeEngine::new(
+            None,
+            &crate::state::ChallengeSettings::default(),
+        ));
+        let logs = LogStore::in_memory(100);
         RwafProxy::new(
             waf,
             guard,
             routes,
             challenges,
+            geoip,
+            js_challenge,
+            logs,
             "127.0.0.1:9001".parse().unwrap(),
         )
     }
@@ -1074,6 +1426,7 @@ mod tests {
                     health_check_interval_secs: None,
                     certificate_id: None,
                     waf_enabled: true,
+                    challenge_enabled: false,
                     enabled: true,
                     max_request_body_bytes: Some(512),
                 },
@@ -1090,6 +1443,7 @@ mod tests {
                     health_check_interval_secs: None,
                     certificate_id: None,
                     waf_enabled: true,
+                    challenge_enabled: false,
                     enabled: true,
                     max_request_body_bytes: None,
                 },

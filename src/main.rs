@@ -9,6 +9,7 @@ use pingora::server::{RunArgs, ShutdownSignal, ShutdownSignalWatch, UnixShutdown
 use rwaf::admin::{self, AdminState};
 use rwaf::certs::DynamicCertResolver;
 use rwaf::config::Config;
+use rwaf::logs::{DEFAULT_MAX_PERSISTED_ENTRIES, DEFAULT_RING_CAPACITY, LogStore};
 use rwaf::proxy::RwafProxy;
 use rwaf::runtime::Runtime;
 use rwaf::store::open_store;
@@ -74,16 +75,48 @@ fn main() -> Result<(), Box<dyn Error>> {
             config.storage.path.display()
         )
     })?;
-    let runtime = Arc::new(Runtime::load(store, config.acme.clone()).map_err(|err| {
-        tracing::error!(error = %err, "runtime init failed");
-        format!("runtime init failed: {err}")
-    })?);
+    let logs_path = config.resolved_logs_path();
+    let logs_max_entries = config
+        .logs
+        .as_ref()
+        .and_then(|logs| logs.max_entries)
+        .unwrap_or(DEFAULT_MAX_PERSISTED_ENTRIES);
+    let logs_ring_capacity = config
+        .logs
+        .as_ref()
+        .and_then(|logs| logs.ring_capacity)
+        .unwrap_or(DEFAULT_RING_CAPACITY);
+    let (log_store, log_writer) = LogStore::open(&logs_path, logs_max_entries, logs_ring_capacity)
+        .map_err(|err| {
+            tracing::error!(
+                logs_path = %logs_path.display(),
+                error = %err,
+                "failed to open log store"
+            );
+            format!("failed to open log store at {}: {err}", logs_path.display())
+        })?;
+
+    let runtime = Arc::new(
+        Runtime::load_with_options(
+            store,
+            config.acme.clone(),
+            config.geoip.clone(),
+            Some(Arc::clone(&log_store)),
+        )
+        .map_err(|err| {
+            tracing::error!(error = %err, "runtime init failed");
+            format!("runtime init failed: {err}")
+        })?,
+    );
 
     let proxy = RwafProxy::new(
         Arc::clone(&runtime.waf),
         Arc::clone(&runtime.guard),
         Arc::clone(&runtime.routes),
         Arc::clone(&runtime.challenges),
+        Arc::clone(&runtime.geoip),
+        Arc::clone(&runtime.js_challenge),
+        Arc::clone(&runtime.logs),
         config.web.listen,
     );
 
@@ -133,6 +166,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let _acme_handle = background_runtime.spawn(rwaf::acme::renewal_loop(Arc::clone(&runtime)));
     let _hc_handle =
         background_runtime.spawn(rwaf::routes::health_check_loop(Arc::clone(&runtime.routes)));
+    let _log_handle = background_runtime.spawn(rwaf::logs::writer_loop(log_writer));
 
     let mut server = Server::new(Some(Opt::parse_args())).map_err(|err| {
         tracing::error!(error = %err, "pingora server init failed");

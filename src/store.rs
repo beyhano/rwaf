@@ -298,6 +298,7 @@ mod tests {
                 health_check_interval_secs: None,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: false,
+                challenge_enabled: false,
                 enabled: true,
                 max_request_body_bytes: Some(2 * 1024 * 1024),
             }],
@@ -336,8 +337,11 @@ mod tests {
                 max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
                 body_inspection_limit_bytes: Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
                 security_headers: SecurityHeadersSettings::default(),
+                geoip: crate::state::GeoIpSettings::default(),
+                challenge: crate::state::ChallengeSettings::default(),
             },
             acme_account: Some("{\"account\":\"secret\"}".to_string()),
+            challenge_secret: None,
         }
     }
 

@@ -1,0 +1,764 @@
+use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::fmt;
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+pub const DEFAULT_RING_CAPACITY: usize = 2_000;
+pub const DEFAULT_MAX_PERSISTED_ENTRIES: usize = 50_000;
+const DEFAULT_QUERY_LIMIT: usize = 100;
+const MAX_QUERY_LIMIT: usize = 500;
+const DISK_CHANNEL_CAPACITY: usize = 4_096;
+const WRITER_BATCH_MAX: usize = 128;
+const WRITER_FLUSH_INTERVAL: Duration = Duration::from_millis(250);
+const LOGS_TABLE: TableDefinition<u64, &[u8]> = TableDefinition::new("logs");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogAction {
+    Allow,
+    Block,
+    Monitor,
+    Challenge,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogEntry {
+    pub id: u64,
+    pub timestamp_unix: i64,
+    pub request_id: u64,
+    pub client_ip: String,
+    #[serde(default)]
+    pub country: Option<String>,
+    pub method: String,
+    pub host: String,
+    pub path: String,
+    pub status: u16,
+    pub action: LogAction,
+    pub reason: String,
+    pub risk_score: u32,
+    #[serde(default)]
+    pub matched_rules: Vec<String>,
+    pub latency_ms: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogStats {
+    pub total_requests: u64,
+    pub blocked_requests: u64,
+    pub monitored_requests: u64,
+    pub challenged_requests: u64,
+    pub dropped_disk_writes: u64,
+    pub buffered_entries: usize,
+    pub persisted_enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct LogQuery {
+    pub limit: usize,
+    pub before_id: Option<u64>,
+    pub action: Option<LogAction>,
+    pub ip: Option<String>,
+    pub host: Option<String>,
+    pub reason: Option<String>,
+    pub search: Option<String>,
+}
+
+impl Default for LogQuery {
+    fn default() -> Self {
+        Self {
+            limit: DEFAULT_QUERY_LIMIT,
+            before_id: None,
+            action: None,
+            ip: None,
+            host: None,
+            reason: None,
+            search: None,
+        }
+    }
+}
+
+impl LogQuery {
+    fn matches(&self, entry: &LogEntry, search_lower: Option<&str>) -> bool {
+        if self.before_id.is_some_and(|before| entry.id >= before) {
+            return false;
+        }
+        if self.action.is_some_and(|action| entry.action != action) {
+            return false;
+        }
+        if let Some(ip) = self.ip.as_deref().filter(|v| !v.is_empty())
+            && !entry.client_ip.eq_ignore_ascii_case(ip)
+        {
+            return false;
+        }
+        if let Some(host) = self.host.as_deref().filter(|v| !v.is_empty())
+            && !entry
+                .host
+                .to_ascii_lowercase()
+                .contains(&host.to_ascii_lowercase())
+        {
+            return false;
+        }
+        if let Some(reason) = self.reason.as_deref().filter(|v| !v.is_empty())
+            && !entry.reason.eq_ignore_ascii_case(reason)
+        {
+            return false;
+        }
+        if let Some(needle) = search_lower {
+            let hit = entry.client_ip.to_ascii_lowercase().contains(needle)
+                || entry.host.to_ascii_lowercase().contains(needle)
+                || entry.path.to_ascii_lowercase().contains(needle)
+                || entry.reason.to_ascii_lowercase().contains(needle)
+                || entry.method.to_ascii_lowercase().contains(needle)
+                || entry
+                    .country
+                    .as_deref()
+                    .is_some_and(|c| c.to_ascii_lowercase().contains(needle))
+                || entry
+                    .matched_rules
+                    .iter()
+                    .any(|rule| rule.to_ascii_lowercase().contains(needle));
+            if !hit {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug)]
+pub enum LogError {
+    Io(std::io::Error),
+    Redb(Box<dyn std::error::Error + Send + Sync>),
+    Serde(serde_json::Error),
+    Invalid(String),
+}
+
+impl fmt::Display for LogError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LogError::Io(err) => write!(f, "log io error: {err}"),
+            LogError::Redb(err) => write!(f, "log redb error: {err}"),
+            LogError::Serde(err) => write!(f, "log serialization error: {err}"),
+            LogError::Invalid(msg) => write!(f, "invalid log config: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for LogError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            LogError::Io(err) => Some(err),
+            LogError::Redb(err) => Some(err.as_ref()),
+            LogError::Serde(err) => Some(err),
+            LogError::Invalid(_) => None,
+        }
+    }
+}
+
+fn redb_error(err: impl std::error::Error + Send + Sync + 'static) -> LogError {
+    LogError::Redb(Box::new(err))
+}
+
+fn create_parent_dir(path: &Path) -> Result<(), LogError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(LogError::Io)?;
+    }
+    Ok(())
+}
+
+fn restrict_permissions(path: &Path) -> Result<(), LogError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(LogError::Io)?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+fn ensure_private_file(path: &Path) -> Result<(), LogError> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path).map_err(LogError::Io)?;
+    drop(file);
+    restrict_permissions(path)
+}
+
+pub struct LogStore {
+    ring: Mutex<VecDeque<LogEntry>>,
+    ring_capacity: usize,
+    next_id: AtomicU64,
+    total_requests: AtomicU64,
+    blocked_requests: AtomicU64,
+    monitored_requests: AtomicU64,
+    challenged_requests: AtomicU64,
+    dropped_disk_writes: AtomicU64,
+    db: Option<Arc<Database>>,
+    tx: Option<mpsc::Sender<LogEntry>>,
+}
+
+pub struct LogWriter {
+    db: Arc<Database>,
+    rx: mpsc::Receiver<LogEntry>,
+    max_entries: usize,
+}
+
+impl LogStore {
+    /// Creates an in-memory-only log store (used by unit tests or when disk
+    /// persistence is not attached).
+    pub fn in_memory(ring_capacity: usize) -> Arc<Self> {
+        let cap = ring_capacity.max(1);
+        Arc::new(Self {
+            ring: Mutex::new(VecDeque::with_capacity(cap.min(256))),
+            ring_capacity: cap,
+            next_id: AtomicU64::new(1),
+            total_requests: AtomicU64::new(0),
+            blocked_requests: AtomicU64::new(0),
+            monitored_requests: AtomicU64::new(0),
+            challenged_requests: AtomicU64::new(0),
+            dropped_disk_writes: AtomicU64::new(0),
+            db: None,
+            tx: None,
+        })
+    }
+
+    /// Opens a separate persistent `logs.redb` database with `0600` permissions,
+    /// pre-warms the in-memory ring buffer with the newest entries, and returns
+    /// the lock-free store alongside its background async writer.
+    pub fn open(
+        path: &Path,
+        max_entries: usize,
+        ring_capacity: usize,
+    ) -> Result<(Arc<Self>, LogWriter), LogError> {
+        if path.as_os_str().is_empty() {
+            return Err(LogError::Invalid("logs.path must not be empty".to_string()));
+        }
+        let max_entries = max_entries.max(1);
+        let ring_capacity = ring_capacity.max(1);
+
+        create_parent_dir(path)?;
+        ensure_private_file(path)?;
+        let db = Database::create(path).map_err(redb_error)?;
+        restrict_permissions(path)?;
+
+        let write_txn = db.begin_write().map_err(redb_error)?;
+        {
+            let _table = write_txn.open_table(LOGS_TABLE).map_err(redb_error)?;
+        }
+        write_txn.commit().map_err(redb_error)?;
+
+        let mut warm = Vec::new();
+        let mut next_id = 1u64;
+        let mut blocked_requests = 0u64;
+        let mut monitored_requests = 0u64;
+        let mut challenged_requests = 0u64;
+
+        let read_txn = db.begin_read().map_err(redb_error)?;
+        let table = read_txn.open_table(LOGS_TABLE).map_err(redb_error)?;
+        if let Some((last_key, _)) = table.last().map_err(redb_error)? {
+            next_id = last_key.value().saturating_add(1);
+        }
+        let total_requests = table.len().map_err(redb_error)?;
+        for item in table.range(..).map_err(redb_error)?.rev() {
+            let Ok((_, value)) = item else {
+                continue;
+            };
+            let Ok(entry) = serde_json::from_slice::<LogEntry>(value.value()) else {
+                continue;
+            };
+            match entry.action {
+                LogAction::Block => blocked_requests = blocked_requests.saturating_add(1),
+                LogAction::Monitor => monitored_requests = monitored_requests.saturating_add(1),
+                LogAction::Challenge => {
+                    challenged_requests = challenged_requests.saturating_add(1);
+                }
+                LogAction::Allow => {}
+            }
+            if warm.len() < ring_capacity {
+                warm.push(entry);
+            }
+        }
+        drop(table);
+        drop(read_txn);
+
+        warm.reverse();
+        let mut ring = VecDeque::with_capacity(warm.len().min(ring_capacity));
+        for entry in warm {
+            ring.push_back(entry);
+        }
+
+        let db = Arc::new(db);
+        let (tx, rx) = mpsc::channel(DISK_CHANNEL_CAPACITY);
+        let store = Arc::new(Self {
+            ring: Mutex::new(ring),
+            ring_capacity,
+            next_id: AtomicU64::new(next_id),
+            total_requests: AtomicU64::new(total_requests),
+            blocked_requests: AtomicU64::new(blocked_requests),
+            monitored_requests: AtomicU64::new(monitored_requests),
+            challenged_requests: AtomicU64::new(challenged_requests),
+            dropped_disk_writes: AtomicU64::new(0),
+            db: Some(Arc::clone(&db)),
+            tx: Some(tx),
+        });
+        let writer = LogWriter {
+            db,
+            rx,
+            max_entries,
+        };
+        Ok((store, writer))
+    }
+
+    /// Records a request/WAF log entry without blocking the request path.
+    /// Pushes into the bounded ring buffer and enqueues an async disk write
+    /// via `try_send`. If the disk queue is full, drops the disk write and
+    /// increments `dropped_disk_writes` instead of stalling traffic.
+    pub fn record(&self, mut entry: LogEntry) -> u64 {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        entry.id = id;
+        self.total_requests.fetch_add(1, Ordering::Relaxed);
+        match entry.action {
+            LogAction::Block => {
+                self.blocked_requests.fetch_add(1, Ordering::Relaxed);
+            }
+            LogAction::Monitor => {
+                self.monitored_requests.fetch_add(1, Ordering::Relaxed);
+            }
+            LogAction::Challenge => {
+                self.challenged_requests.fetch_add(1, Ordering::Relaxed);
+            }
+            LogAction::Allow => {}
+        }
+
+        let for_disk = if self.tx.is_some() {
+            Some(entry.clone())
+        } else {
+            None
+        };
+
+        {
+            let mut ring = self
+                .ring
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if ring.len() >= self.ring_capacity {
+                ring.pop_front();
+            }
+            ring.push_back(entry);
+        }
+
+        if let (Some(tx), Some(disk_entry)) = (&self.tx, for_disk)
+            && tx.try_send(disk_entry).is_err()
+        {
+            self.dropped_disk_writes.fetch_add(1, Ordering::Relaxed);
+        }
+        id
+    }
+
+    /// Queries newest-first log entries matching `filter`. Reads from the
+    /// in-memory ring buffer first, then falls back to `logs.redb` for older
+    /// entries beyond the ring buffer without duplicates.
+    pub fn query(&self, filter: &LogQuery) -> Vec<LogEntry> {
+        let limit = filter.limit.clamp(1, MAX_QUERY_LIMIT);
+        let search_lower = filter
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_ascii_lowercase);
+
+        let mut results = Vec::new();
+        let oldest_ring_id: Option<u64>;
+        {
+            let ring = self
+                .ring
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            oldest_ring_id = ring.front().map(|entry| entry.id);
+            for entry in ring.iter().rev() {
+                if filter.matches(entry, search_lower.as_deref()) {
+                    results.push(entry.clone());
+                    if results.len() >= limit {
+                        return results;
+                    }
+                }
+            }
+        }
+
+        if results.len() < limit
+            && let Some(db) = &self.db
+        {
+            let upper_bound = match (filter.before_id, oldest_ring_id) {
+                (Some(b), Some(oldest)) => b.min(oldest),
+                (Some(b), None) => b,
+                (None, Some(oldest)) => oldest,
+                (None, None) => return results,
+            };
+            if upper_bound == 0 {
+                return results;
+            }
+            let Ok(read_txn) = db.begin_read() else {
+                return results;
+            };
+            let Ok(table) = read_txn.open_table(LOGS_TABLE) else {
+                return results;
+            };
+            let Ok(iter) = table.range(..upper_bound) else {
+                return results;
+            };
+            for item in iter.rev() {
+                let Ok((_, value)) = item else {
+                    continue;
+                };
+                let Ok(entry) = serde_json::from_slice::<LogEntry>(value.value()) else {
+                    continue;
+                };
+                if filter.matches(&entry, search_lower.as_deref()) {
+                    results.push(entry);
+                    if results.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+
+        results
+    }
+
+    pub fn stats(&self) -> LogStats {
+        let buffered_entries = self
+            .ring
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len();
+        LogStats {
+            total_requests: self.total_requests.load(Ordering::Relaxed),
+            blocked_requests: self.blocked_requests.load(Ordering::Relaxed),
+            monitored_requests: self.monitored_requests.load(Ordering::Relaxed),
+            challenged_requests: self.challenged_requests.load(Ordering::Relaxed),
+            dropped_disk_writes: self.dropped_disk_writes.load(Ordering::Relaxed),
+            buffered_entries,
+            persisted_enabled: self.db.is_some(),
+        }
+    }
+
+    pub fn clear(&self) -> Result<(), LogError> {
+        {
+            let mut ring = self
+                .ring
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ring.clear();
+        }
+        self.total_requests.store(0, Ordering::Relaxed);
+        self.blocked_requests.store(0, Ordering::Relaxed);
+        self.monitored_requests.store(0, Ordering::Relaxed);
+        self.challenged_requests.store(0, Ordering::Relaxed);
+        self.dropped_disk_writes.store(0, Ordering::Relaxed);
+
+        if let Some(db) = &self.db {
+            let write_txn = db.begin_write().map_err(redb_error)?;
+            let _ = write_txn.delete_table(LOGS_TABLE).map_err(redb_error)?;
+            {
+                let _table = write_txn.open_table(LOGS_TABLE).map_err(redb_error)?;
+            }
+            write_txn.commit().map_err(redb_error)?;
+        }
+        Ok(())
+    }
+}
+
+/// Persists a batch of log entries to `logs.redb` and prunes the oldest entries
+/// so total stored rows never exceed `max_entries`.
+pub fn write_batch_to_db(
+    db: &Database,
+    batch: &[LogEntry],
+    max_entries: usize,
+) -> Result<(), LogError> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let write_txn = db.begin_write().map_err(redb_error)?;
+    {
+        let mut table = write_txn.open_table(LOGS_TABLE).map_err(redb_error)?;
+        for entry in batch {
+            let bytes = serde_json::to_vec(entry).map_err(LogError::Serde)?;
+            table
+                .insert(entry.id, bytes.as_slice())
+                .map_err(redb_error)?;
+        }
+        let max_len = max_entries.max(1) as u64;
+        while table.len().map_err(redb_error)? > max_len {
+            if table.pop_first().map_err(redb_error)?.is_none() {
+                break;
+            }
+        }
+    }
+    write_txn.commit().map_err(redb_error)?;
+    Ok(())
+}
+
+/// Background Tokio task that coalesces queued log entries and commits them in
+/// batched `redb` write transactions on the blocking thread pool.
+pub async fn writer_loop(mut writer: LogWriter) {
+    let mut batch: Vec<LogEntry> = Vec::with_capacity(WRITER_BATCH_MAX);
+    while let Some(first) = writer.rx.recv().await {
+        batch.clear();
+        batch.push(first);
+        let deadline = tokio::time::Instant::now() + WRITER_FLUSH_INTERVAL;
+        while batch.len() < WRITER_BATCH_MAX {
+            match writer.rx.try_recv() {
+                Ok(entry) => batch.push(entry),
+                Err(mpsc::error::TryRecvError::Empty) => {
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    match tokio::time::timeout(remaining, writer.rx.recv()).await {
+                        Ok(Some(entry)) => batch.push(entry),
+                        Ok(None) | Err(_) => break,
+                    }
+                }
+                Err(mpsc::error::TryRecvError::Disconnected) => break,
+            }
+        }
+
+        let db = Arc::clone(&writer.db);
+        let to_write = std::mem::take(&mut batch);
+        let max_entries = writer.max_entries;
+        match tokio::task::spawn_blocking(move || write_batch_to_db(&db, &to_write, max_entries))
+            .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                tracing::error!(error = %err, "failed to persist log batch");
+            }
+            Err(err) => {
+                tracing::error!(error = %err, "log writer task panicked");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let path = std::env::temp_dir().join(format!(
+                "rwaf-logs-{}-{nanos}-{id}-{label}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+
+        fn join(&self, name: &str) -> PathBuf {
+            self.path.join(name)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn sample_entry(
+        ip: &str,
+        host: &str,
+        path: &str,
+        action: LogAction,
+        reason: &str,
+        rules: Vec<&str>,
+    ) -> LogEntry {
+        LogEntry {
+            id: 0,
+            timestamp_unix: 1_700_000_000,
+            request_id: 1,
+            client_ip: ip.to_string(),
+            country: Some("TR".to_string()),
+            method: "GET".to_string(),
+            host: host.to_string(),
+            path: path.to_string(),
+            status: match action {
+                LogAction::Allow | LogAction::Monitor => 200,
+                LogAction::Block | LogAction::Challenge => 403,
+            },
+            action,
+            reason: reason.to_string(),
+            risk_score: if action == LogAction::Allow { 0 } else { 6 },
+            matched_rules: rules.into_iter().map(str::to_string).collect(),
+            latency_ms: 3,
+        }
+    }
+
+    #[test]
+    fn ring_buffer_evicts_oldest_and_filters() {
+        let store = LogStore::in_memory(3);
+        store.record(sample_entry(
+            "10.0.0.1",
+            "a.test",
+            "/one",
+            LogAction::Allow,
+            "allow",
+            vec![],
+        ));
+        store.record(sample_entry(
+            "10.0.0.2",
+            "b.test",
+            "/two",
+            LogAction::Block,
+            "waf",
+            vec!["sqli-union"],
+        ));
+        store.record(sample_entry(
+            "10.0.0.3",
+            "a.test",
+            "/three",
+            LogAction::Challenge,
+            "js_challenge",
+            vec![],
+        ));
+        store.record(sample_entry(
+            "10.0.0.4",
+            "c.test",
+            "/four",
+            LogAction::Monitor,
+            "waf_monitor",
+            vec!["xss-script"],
+        ));
+
+        let stats = store.stats();
+        assert_eq!(stats.total_requests, 4);
+        assert_eq!(stats.blocked_requests, 1);
+        assert_eq!(stats.challenged_requests, 1);
+        assert_eq!(stats.monitored_requests, 1);
+        assert_eq!(stats.buffered_entries, 3);
+        assert!(!stats.persisted_enabled);
+
+        let all = store.query(&LogQuery::default());
+        assert_eq!(all.len(), 3);
+        assert_eq!(all.iter().map(|e| e.id).collect::<Vec<_>>(), vec![4, 3, 2]);
+
+        let blocked = store.query(&LogQuery {
+            action: Some(LogAction::Block),
+            ..Default::default()
+        });
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(blocked[0].client_ip, "10.0.0.2");
+
+        let by_rule = store.query(&LogQuery {
+            search: Some("XSS-SCRIPT".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(by_rule.len(), 1);
+        assert_eq!(by_rule[0].id, 4);
+
+        let paged = store.query(&LogQuery {
+            before_id: Some(4),
+            limit: 1,
+            ..Default::default()
+        });
+        assert_eq!(paged.len(), 1);
+        assert_eq!(paged[0].id, 3);
+    }
+
+    #[test]
+    fn redb_persistence_pruning_restart_and_disk_fallback() {
+        let dir = TempDir::new("persist");
+        let path = dir.join("logs.redb");
+
+        let (store, writer) = LogStore::open(&path, 4, 2).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        let mut batch = Vec::new();
+        for i in 1..=6 {
+            let mut e = sample_entry(
+                "192.0.2.1",
+                "app.test",
+                &format!("/p{i}"),
+                if i % 2 == 0 {
+                    LogAction::Block
+                } else {
+                    LogAction::Allow
+                },
+                if i % 2 == 0 { "waf" } else { "allow" },
+                vec![],
+            );
+            e.id = store.record(e.clone());
+            batch.push(e);
+        }
+
+        // Write all 6 with max_entries=4 so IDs 1 and 2 get pruned.
+        write_batch_to_db(&writer.db, &batch, 4).unwrap();
+        drop(writer);
+        drop(store);
+
+        let (reopened, _writer2) = LogStore::open(&path, 4, 2).unwrap();
+        let stats = reopened.stats();
+        assert_eq!(stats.total_requests, 4);
+        assert_eq!(stats.blocked_requests, 2);
+        assert_eq!(stats.buffered_entries, 2);
+        assert!(stats.persisted_enabled);
+
+        // Ring holds [5, 6]; query limit=10 must pull [4, 3] from redb without duplicates.
+        let all = reopened.query(&LogQuery {
+            limit: 10,
+            ..Default::default()
+        });
+        assert_eq!(
+            all.iter().map(|e| e.id).collect::<Vec<_>>(),
+            vec![6, 5, 4, 3]
+        );
+
+        // Next recorded id must continue after 6.
+        let next_id = reopened.record(sample_entry(
+            "192.0.2.2",
+            "app.test",
+            "/p7",
+            LogAction::Allow,
+            "allow",
+            vec![],
+        ));
+        assert_eq!(next_id, 7);
+
+        reopened.clear().unwrap();
+        assert_eq!(reopened.stats().total_requests, 0);
+        assert!(reopened.query(&LogQuery::default()).is_empty());
+    }
+}

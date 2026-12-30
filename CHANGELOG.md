@@ -4,6 +4,44 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.5.0] - 2026-12-30
+
+### Added
+
+- **GeoIP `.mmdb` country filtering (`src/geoip.rs`):** optional
+  `geoip: { db_path }` in `config.json` (pure-Rust `maxminddb 0.35.0`, no
+  `mmap`/`unsafe-str-decode`). Supports `blocked_countries`,
+  `allowed_countries` (allowlist enforcement), and `challenge_countries`
+  (ISO 3166-1 alpha-2). Exposes `geoip_loaded` in `GET /api/status`.
+- **Stateless JS Challenge Proof-of-Work (`src/js_challenge.rs`):** pure-Rust
+  `sha2 0.11.3` + `hmac 0.13.0` HMAC-SHA256 signed PoW tokens and IP+host-bound
+  `rwaf_challenge` cookies. Supports all three triggers: GeoIP country policy,
+  WAF score-threshold (`challenge.score_threshold`), and per-host always-challenge
+  mode (`challenge_enabled`). Serves a dark-theme HTML challenge page using
+  WebCrypto SHA-256 with a compact pure-JS SHA-256 fallback for plain HTTP
+  origins (and JSON `reason: "js_challenge"` when negotiated).
+- **Non-blocking ring buffer & persistent `logs.redb` (`src/logs.rs`):**
+  bounded in-memory `VecDeque` ring buffer (default `2000`) plus separate
+  `0600` `logs.redb` (default sibling next to `storage.path`, configurable via
+  optional `logs: { path?, max_entries?, ring_capacity? }`). Request logging
+  uses non-blocking `mpsc::Sender::try_send` (`dropped_disk_writes` counter)
+  and a batched async `writer_loop` (128 items / 250ms coalesce, auto-pruning
+  oldest entries above `max_entries`). Pre-warms the ring buffer on restart and
+  falls back to `redb` for older historical queries.
+- **Admin Logs API & Live Logs UI (EN/TR/DE):** added `GET /api/logs`
+  (`limit`, `before_id`, `action`, `ip`, `host`, `reason`, `search`), CSRF
+  protected `DELETE /api/logs`, `total_requests`/`blocked_requests` on
+  `GET /api/status`, and the **Logs** tab with stat cards, action filter,
+  debounced search, 3s auto-refresh, `Load older` pagination, and `Clear logs`
+  confirmation. Also added GeoIP and JS Challenge controls to Settings and
+  `JS Challenge enabled` to the host modal.
+
+### Changed
+
+- Synced `config.example.json` with `"geoip": null` and `"logs": null`.
+- Version bumped to `0.5.0` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  and `install.sh`.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

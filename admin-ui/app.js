@@ -345,7 +345,59 @@
       "Health check interval (s)": "Sağlık kontrolü aralığı (sn)",
       "Optional TCP probe interval (defaults to 10s when multiple upstreams are set).": "İsteğe bağlı TCP kontrol aralığı (çoklu üst kaynakta varsayılan 10 sn).",
       "Additional upstream '{line}' must be in host:port format with port 1–65535.": "Ek üst kaynak '{line}' 1–65535 arası port ile host:port biçiminde olmalıdır.",
-      "Timeout and health check values must be positive integers or left empty.": "Zaman aşımı ve sağlık kontrolü değerleri pozitif tam sayı olmalı veya boş bırakılmalıdır."
+      "Timeout and health check values must be positive integers or left empty.": "Zaman aşımı ve sağlık kontrolü değerleri pozitif tam sayı olmalı veya boş bırakılmalıdır.",
+      "GeoIP country filtering": "GeoIP ülke filtreleme",
+      "Blocked countries (ISO-2)": "Engellenen ülkeler (ISO-2)",
+      "Comma or newline separated 2-letter country codes to block with 403 (requires geoip.db_path in config.json).": "403 ile engellenecek 2 harfli ülke kodları (config.json içinde geoip.db_path gerektirir).",
+      "Allowed countries (ISO-2)": "İzin verilen ülkeler (ISO-2)",
+      "If set, ONLY these 2-letter country codes are allowed.": "Ayarlanırsa YALNIZCA bu 2 harfli ülke kodlarına izin verilir.",
+      "Challenge countries (ISO-2)": "Doğrulama uygulanacak ülkeler (ISO-2)",
+      "Serve JS Proof-of-Work challenge to these countries when JS Challenge is enabled.": "JS Challenge etkinse bu ülkelerden gelenlere tarayıcı doğrulaması göster.",
+      "JS Challenge (Proof-of-Work)": "JS Challenge (İş Kanıtı)",
+      "Enable stateless JS Challenge": "Stateless JS Challenge etkinleştir",
+      "Require browsers to solve a lightweight SHA-256 Proof-of-Work challenge and receive an HMAC-signed cookie.": "Tarayıcıların hafif bir SHA-256 iş kanıtı çözüp HMAC imzalı çerez almasını ister.",
+      "Difficulty (leading zero bits)": "Zorluk (başlangıç sıfır bit)",
+      "8–24 bits (default 16). Higher values slow down bots more.": "8–24 bit (varsayılan 16). Yüksek değerler botları daha fazla yavaşlatır.",
+      "Pass cookie TTL (seconds)": "Geçiş çerezi süresi (sn)",
+      "60–86400 seconds (default 1800 = 30 min).": "60–86400 saniye (varsayılan 1800 = 30 dk).",
+      "Challenge score threshold": "Doğrulama skor eşiği",
+      "Optional WAF score that triggers JS Challenge before blocking. Leave empty to disable score trigger.": "Engellemeden önce JS Challenge tetikleyen isteğe bağlı WAF skoru. Kapatmak için boş bırakın.",
+      "JS Challenge enabled": "JS Challenge etkin",
+      "Require browser Proof-of-Work verification for all visitors to this host (when global JS Challenge is enabled).": "Bu host'taki tüm ziyaretçilerden tarayıcı iş kanıtı doğrulaması iste (genel JS Challenge etkinse).",
+      "Country code '{code}' must be 2 ASCII letters (e.g. TR, US, DE).": "Ülke kodu '{code}' 2 ASCII harf olmalıdır (örn. TR, US, DE).",
+      "Challenge difficulty must be an integer between 8 and 24.": "Challenge zorluğu 8 ile 24 arasında bir tam sayı olmalıdır.",
+      "Challenge cookie TTL must be an integer between 60 and 86400.": "Challenge çerez süresi 60 ile 86400 arasında bir tam sayı olmalıdır.",
+      "Challenge score threshold must be a positive integer or left empty.": "Challenge skor eşiği pozitif bir tam sayı olmalı veya boş bırakılmalıdır.",
+      "Logs": "Loglar",
+      "Telemetry": "Telemetri",
+      "Traffic & security logs": "Trafik ve güvenlik logları",
+      "Live WAF events, blocks, challenges and access logs.": "Canlı WAF olayları, engellemeler, doğrulamalar ve erişim logları.",
+      "Total requests": "Toplam istek",
+      "Blocked": "Engellenen",
+      "Challenged": "Doğrulama istenen",
+      "Monitored": "İzlenen",
+      "All actions": "Tüm işlemler",
+      "allow": "izin",
+      "block": "engel",
+      "monitor": "izle",
+      "challenge": "doğrulama",
+      "Filter by IP, host, path, rule…": "IP, host, yol veya kurala göre filtrele…",
+      "Auto-refresh": "Otomatik yenile",
+      "Clear logs": "Logları temizle",
+      "Clear all stored traffic logs?": "Kayıtlı tüm trafik logları silinsin mi?",
+      "Logs cleared.": "Loglar temizlendi.",
+      "Load older": "Daha eski kayıtları yükle",
+      "Time": "Zaman",
+      "Action": "İşlem",
+      "Client IP": "İstemci IP",
+      "Host": "Host",
+      "Request": "İstek",
+      "Reason / Rules": "Neden / Kurallar",
+      "Latency": "Gecikme",
+      "No log entries match the current filters.": "Geçerli filtrelerle eşleşen log kaydı yok.",
+      "Loading logs…": "Loglar yükleniyor…",
+      "Failed to load logs.": "Loglar yüklenemedi.",
+      "Failed to clear logs.": "Loglar temizlenemedi."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -675,7 +727,59 @@
       "Health check interval (s)": "Health-Check-Intervall (s)",
       "Optional TCP probe interval (defaults to 10s when multiple upstreams are set).": "Optionales TCP-Prüfintervall (Standard 10 s bei mehreren Upstreams).",
       "Additional upstream '{line}' must be in host:port format with port 1–65535.": "Zusätzlicher Upstream '{line}' muss im Format host:port mit Port 1–65535 sein.",
-      "Timeout and health check values must be positive integers or left empty.": "Timeout- und Health-Check-Werte müssen positive ganze Zahlen sein oder leer bleiben."
+      "Timeout and health check values must be positive integers or left empty.": "Timeout- und Health-Check-Werte müssen positive ganze Zahlen sein oder leer bleiben.",
+      "GeoIP country filtering": "GeoIP-Länderfilter",
+      "Blocked countries (ISO-2)": "Gesperrte Länder (ISO-2)",
+      "Comma or newline separated 2-letter country codes to block with 403 (requires geoip.db_path in config.json).": "Durch Komma oder Zeilenumbruch getrennte 2-stellige Ländercodes zum Blockieren mit 403 (erfordert geoip.db_path in config.json).",
+      "Allowed countries (ISO-2)": "Erlaubte Länder (ISO-2)",
+      "If set, ONLY these 2-letter country codes are allowed.": "Wenn gesetzt, sind NUR diese 2-stelligen Ländercodes erlaubt.",
+      "Challenge countries (ISO-2)": "Challenge-Länder (ISO-2)",
+      "Serve JS Proof-of-Work challenge to these countries when JS Challenge is enabled.": "Zeigt diesen Ländern eine JS-Proof-of-Work-Challenge an, wenn JS Challenge aktiviert ist.",
+      "JS Challenge (Proof-of-Work)": "JS-Challenge (Proof-of-Work)",
+      "Enable stateless JS Challenge": "Stateless JS-Challenge aktivieren",
+      "Require browsers to solve a lightweight SHA-256 Proof-of-Work challenge and receive an HMAC-signed cookie.": "Erfordert das Lösen einer leichten SHA-256-Aufgabe mit anschließendem HMAC-signiertem Cookie.",
+      "Difficulty (leading zero bits)": "Schwierigkeit (führende Null-Bits)",
+      "8–24 bits (default 16). Higher values slow down bots more.": "8–24 Bits (Standard 16). Höhere Werte verlangsamen Bots stärker.",
+      "Pass cookie TTL (seconds)": "Cookie-Gültigkeit (Sekunden)",
+      "60–86400 seconds (default 1800 = 30 min).": "60–86400 Sekunden (Standard 1800 = 30 Min.).",
+      "Challenge score threshold": "Challenge-Score-Schwellenwert",
+      "Optional WAF score that triggers JS Challenge before blocking. Leave empty to disable score trigger.": "Optionaler WAF-Score, der vor dem Blockieren eine JS-Challenge auslöst. Leer lassen zum Deaktivieren.",
+      "JS Challenge enabled": "JS-Challenge aktiviert",
+      "Require browser Proof-of-Work verification for all visitors to this host (when global JS Challenge is enabled).": "Browser-Proof-of-Work-Prüfung für alle Besucher dieses Hosts erzwingen (wenn globale JS-Challenge aktiv ist).",
+      "Country code '{code}' must be 2 ASCII letters (e.g. TR, US, DE).": "Ländercode '{code}' muss aus 2 ASCII-Buchstaben bestehen (z. B. TR, US, DE).",
+      "Challenge difficulty must be an integer between 8 and 24.": "Challenge-Schwierigkeit muss eine ganze Zahl zwischen 8 und 24 sein.",
+      "Challenge cookie TTL must be an integer between 60 and 86400.": "Challenge-Cookie-TTL muss eine ganze Zahl zwischen 60 und 86400 sein.",
+      "Challenge score threshold must be a positive integer or left empty.": "Challenge-Score-Schwellenwert muss eine positive ganze Zahl sein oder leer bleiben.",
+      "Logs": "Logs",
+      "Telemetry": "Telemetrie",
+      "Traffic & security logs": "Datenverkehrs- & Sicherheitslogs",
+      "Live WAF events, blocks, challenges and access logs.": "Live-WAF-Ereignisse, Blockierungen, Challenges und Zugriffslogs.",
+      "Total requests": "Anfragen gesamt",
+      "Blocked": "Blockiert",
+      "Challenged": "Challenge",
+      "Monitored": "Überwacht",
+      "All actions": "Alle Aktionen",
+      "allow": "erlaubt",
+      "block": "blockiert",
+      "monitor": "überwacht",
+      "challenge": "challenge",
+      "Filter by IP, host, path, rule…": "Nach IP, Host, Pfad oder Regel filtern…",
+      "Auto-refresh": "Auto-Aktualisierung",
+      "Clear logs": "Logs leeren",
+      "Clear all stored traffic logs?": "Alle gespeicherten Verkehrslogs löschen?",
+      "Logs cleared.": "Logs geleert.",
+      "Load older": "Ältere laden",
+      "Time": "Zeit",
+      "Action": "Aktion",
+      "Client IP": "Client-IP",
+      "Host": "Host",
+      "Request": "Anfrage",
+      "Reason / Rules": "Grund / Regeln",
+      "Latency": "Latenz",
+      "No log entries match the current filters.": "Keine Logeinträge entsprechen den aktuellen Filtern.",
+      "Loading logs…": "Logs werden geladen…",
+      "Failed to load logs.": "Logs konnten nicht geladen werden.",
+      "Failed to clear logs.": "Logs konnten nicht geleert werden."
     }
   };
 
@@ -1306,7 +1410,7 @@
   }
 
   function navigate(view) {
-    const allowed = ["dashboard", "hosts", "certificates", "settings"];
+    const allowed = ["dashboard", "hosts", "certificates", "logs", "settings"];
     const target = allowed.includes(view) ? view : "dashboard";
     state.view = target;
     updateNav(target);
@@ -1319,6 +1423,7 @@
     if (target === "dashboard") renderDashboard(mount, seq);
     else if (target === "hosts") renderHosts(mount, seq);
     else if (target === "certificates") renderCertificates(mount, seq);
+    else if (target === "logs") renderLogs(mount, seq);
     else renderSettings(mount, seq);
     if (main) main.focus({ preventScroll: true });
   }
@@ -2087,6 +2192,9 @@
     const wafCheckbox = el("input", { id: "host-waf", type: "checkbox" });
     wafCheckbox.checked = isEdit ? Boolean(host.waf_enabled) : true;
 
+    const challengeCheckbox = el("input", { id: "host-challenge", type: "checkbox" });
+    challengeCheckbox.checked = isEdit ? Boolean(host.challenge_enabled) : false;
+
     const maxBodyInput = el("input", {
       id: "host-max-body",
       type: "number",
@@ -2200,6 +2308,11 @@
         "WAF protection enabled",
         wafCheckbox,
         "Apply WAF inspection and rate limiting to requests for this host."
+      ),
+      checkboxField(
+        "JS Challenge enabled",
+        challengeCheckbox,
+        "Require browser Proof-of-Work verification for all visitors to this host (when global JS Challenge is enabled)."
       ),
       field(
         "Max request body (bytes)",
@@ -2361,6 +2474,7 @@
         health_check_interval_secs: healthCheckIntervalSecs,
         certificate_id: certificateId || null,
         waf_enabled: wafCheckbox.checked,
+        challenge_enabled: challengeCheckbox.checked,
         enabled: enabledCheckbox.checked,
         max_request_body_bytes: maxBodyBytes,
       });
@@ -2585,6 +2699,7 @@
                   health_check_interval_secs: host.health_check_interval_secs ?? null,
                   certificate_id: host.certificate_id || null,
                   waf_enabled: Boolean(host.waf_enabled),
+                  challenge_enabled: Boolean(host.challenge_enabled),
                   enabled: nextEnabled,
                   max_request_body_bytes: host.max_request_body_bytes ?? null,
                 },
@@ -2912,6 +3027,268 @@
     await load(true);
   }
 
+  /* ---------- Logs ---------- */
+
+  function logActionTone(action) {
+    if (action === "block") return "danger";
+    if (action === "challenge") return "warn";
+    if (action === "monitor") return "info";
+    return "ok";
+  }
+
+  function formatLogTime(unixSeconds) {
+    if (typeof unixSeconds !== "number" || !Number.isFinite(unixSeconds)) return "—";
+    const iso = new Date(unixSeconds * 1000).toISOString();
+    return `${iso.slice(5, 10)} ${iso.slice(11, 19)}`;
+  }
+
+  async function renderLogs(mount, seq) {
+    const alertSlot = el("div", { class: "view-alert", role: "alert", hidden: true });
+    const statsGrid = el("div", { class: "stat-grid" });
+    const actionSelect = el(
+      "select",
+      { id: "log-action-filter", "aria-label": t("Action") },
+      el("option", { value: "", text: "All actions" }),
+      el("option", { value: "allow", text: "allow" }),
+      el("option", { value: "block", text: "block" }),
+      el("option", { value: "challenge", text: "challenge" }),
+      el("option", { value: "monitor", text: "monitor" })
+    );
+    const searchInput = el("input", {
+      id: "log-search-filter",
+      type: "search",
+      class: "log-filter-input",
+      placeholder: t("Filter by IP, host, path, rule…"),
+      spellcheck: false,
+      autocomplete: "off",
+    });
+    const autoCheckbox = el("input", { id: "log-auto-refresh", type: "checkbox" });
+    autoCheckbox.checked = true;
+    const autoLabel = el(
+      "label",
+      { for: "log-auto-refresh", class: "log-auto-refresh" },
+      autoCheckbox,
+      el("span", { text: "Auto-refresh" })
+    );
+    const refreshBtn = el("button", { type: "button", class: "btn btn-small", text: "Refresh" });
+    const clearBtn = el("button", {
+      type: "button",
+      class: "btn btn-small btn-danger-ghost",
+      text: "Clear logs",
+    });
+
+    const toolbar = el(
+      "div",
+      { class: "log-toolbar" },
+      actionSelect,
+      searchInput,
+      autoLabel,
+      refreshBtn,
+      clearBtn
+    );
+    const listBody = el("div", { class: "panel-body-flush" });
+    const footerSlot = el("div", { class: "log-footer", hidden: true });
+    const loadOlderBtn = el("button", {
+      type: "button",
+      class: "btn btn-small",
+      text: "Load older",
+    });
+    footerSlot.appendChild(loadOlderBtn);
+
+    const panel = el("section", { class: "panel", "aria-labelledby": "logs-title" });
+    panel.appendChild(
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Telemetry" }),
+          el("h2", { id: "logs-title", text: "Traffic & security logs" })
+        )
+      )
+    );
+    panel.appendChild(alertSlot);
+    panel.appendChild(toolbar);
+    panel.appendChild(listBody);
+    panel.appendChild(footerSlot);
+
+    mount.appendChild(
+      pageHeader(
+        "Telemetry",
+        "Logs",
+        "Live WAF events, blocks, challenges and access logs."
+      )
+    );
+    const body = el("div", { class: "view-body" }, statsGrid, panel);
+    mount.appendChild(body);
+
+    let entries = [];
+    let debounceTimer = null;
+    let pollTimer = null;
+    let lastPageCount = 0;
+
+    function buildQuery(beforeId) {
+      const qs = new URLSearchParams();
+      qs.set("limit", "100");
+      if (actionSelect.value) qs.set("action", actionSelect.value);
+      const q = searchInput.value.trim();
+      if (q) qs.set("search", q);
+      if (beforeId != null) qs.set("before_id", String(beforeId));
+      return `/api/logs?${qs.toString()}`;
+    }
+
+    function renderStats(stats) {
+      clear(statsGrid);
+      const s = stats || {};
+      statsGrid.append(
+        statCard("Total requests", String(s.total_requests || 0), s.persisted_enabled ? "redb + memory" : "memory"),
+        statCard("Blocked", String(s.blocked_requests || 0), "403 / 429 / 413", (s.blocked_requests || 0) > 0 ? "danger" : "ok"),
+        statCard("Challenged", String(s.challenged_requests || 0), "JS PoW", (s.challenged_requests || 0) > 0 ? "warn" : "ok"),
+        statCard("Monitored", String(s.monitored_requests || 0), "log only", "info")
+      );
+    }
+
+    function renderRows() {
+      clear(listBody);
+      if (!entries.length) {
+        listBody.appendChild(
+          el(
+            "div",
+            { class: "empty-state" },
+            el("span", { class: "empty-mark", "aria-hidden": "true", text: "00" }),
+            el("p", { text: "No log entries match the current filters." })
+          )
+        );
+        footerSlot.hidden = true;
+        return;
+      }
+      const table = el("table", { class: "data-table log-table" });
+      table.appendChild(
+        el(
+          "thead",
+          null,
+          el(
+            "tr",
+            null,
+            el("th", { scope: "col", text: "Time" }),
+            el("th", { scope: "col", text: "Action" }),
+            el("th", { scope: "col", text: "Status" }),
+            el("th", { scope: "col", text: "Client IP" }),
+            el("th", { scope: "col", text: "Host" }),
+            el("th", { scope: "col", text: "Request" }),
+            el("th", { scope: "col", text: "Reason / Rules" }),
+            el("th", { scope: "col", text: "Latency" })
+          )
+        )
+      );
+      const tbody = el("tbody");
+      for (const entry of entries) {
+        const ipText = entry.country ? `${entry.client_ip} (${entry.country})` : String(entry.client_ip || "—");
+        const rules = Array.isArray(entry.matched_rules) && entry.matched_rules.length
+          ? `${entry.reason} · ${entry.matched_rules.join(", ")}`
+          : String(entry.reason || "—");
+        const reqText = `${entry.method || "GET"} ${entry.path || "/"}`;
+        tbody.appendChild(
+          el(
+            "tr",
+            null,
+            el("td", { class: "mono", text: formatLogTime(entry.timestamp_unix) }),
+            el("td", null, badge(String(entry.action || "allow"), logActionTone(entry.action))),
+            el("td", { class: "mono", text: String(entry.status || 0) }),
+            el("td", { class: "mono", text: ipText }),
+            el("td", { class: "mono", text: String(entry.host || "—") }),
+            el("td", { class: "mono cell-path", title: reqText, text: reqText }),
+            el("td", { class: "mono cell-rules", text: entry.risk_score ? `${rules} (${entry.risk_score})` : rules }),
+            el("td", { class: "mono", text: `${entry.latency_ms != null ? entry.latency_ms : 0} ms` })
+          )
+        );
+      }
+      table.appendChild(tbody);
+      listBody.appendChild(el("div", { class: "table-wrap" }, table));
+      footerSlot.hidden = lastPageCount < 100;
+    }
+
+    async function fetchLogs(opts) {
+      const append = Boolean(opts && opts.append);
+      const initial = Boolean(opts && opts.initial);
+      if (initial) {
+        clear(listBody);
+        listBody.appendChild(loadingBlock("Loading logs…"));
+      }
+      const beforeId = append && entries.length ? entries[entries.length - 1].id : null;
+      try {
+        const data = await api(buildQuery(beforeId));
+        if (seq !== state.renderSeq) return;
+        const page = Array.isArray(data && data.entries) ? data.entries : [];
+        lastPageCount = page.length;
+        entries = append ? entries.concat(page) : page;
+        renderStats(data && data.stats);
+        renderRows();
+        setAlert(alertSlot, "", "error");
+      } catch (err) {
+        if (seq !== state.renderSeq || err.status === 401) return;
+        if (initial) {
+          clear(listBody);
+          listBody.appendChild(errorBlock(err.message || "Failed to load logs.", () => navigate("logs")));
+        } else {
+          setAlert(alertSlot, err.message || "Failed to load logs.", "error");
+        }
+      }
+    }
+
+    function schedulePoll() {
+      if (pollTimer) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (seq !== state.renderSeq || !autoCheckbox.checked || !mount.isConnected) return;
+      pollTimer = window.setTimeout(async () => {
+        if (seq !== state.renderSeq || !mount.isConnected) return;
+        if (autoCheckbox.checked) await fetchLogs({ append: false });
+        schedulePoll();
+      }, 3000);
+    }
+
+    actionSelect.addEventListener("change", () => {
+      void fetchLogs({ append: false });
+    });
+    searchInput.addEventListener("input", () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        void fetchLogs({ append: false });
+      }, 250);
+    });
+    autoCheckbox.addEventListener("change", schedulePoll);
+    refreshBtn.addEventListener("click", () => {
+      void fetchLogs({ append: false });
+    });
+    loadOlderBtn.addEventListener("click", () => {
+      void fetchLogs({ append: true });
+    });
+    clearBtn.addEventListener("click", async () => {
+      const confirmed = await confirmDialog({
+        title: "Clear logs",
+        message: "Clear all stored traffic logs?",
+        confirmLabel: "Clear logs",
+      });
+      if (!confirmed) return;
+      try {
+        await api("/api/logs", { method: "DELETE" });
+        toast("Logs cleared.", "ok");
+        entries = [];
+        lastPageCount = 0;
+        await fetchLogs({ append: false });
+      } catch (err) {
+        if (err.status === 401) return;
+        setAlert(alertSlot, err.message || "Failed to clear logs.", "error");
+      }
+    });
+
+    await fetchLogs({ initial: true });
+    schedulePoll();
+  }
+
   /* ---------- Settings ---------- */
 
   function buildSettingsForm(settings) {
@@ -3181,6 +3558,125 @@
     );
     body.appendChild(securityHeadersSection);
 
+    const geoCfg = settings && settings.geoip ? settings.geoip : {};
+    const geoBlockedInput = el("textarea", {
+      id: "set-geo-blocked",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "KP, IR",
+    });
+    geoBlockedInput.value = Array.isArray(geoCfg.blocked_countries)
+      ? geoCfg.blocked_countries.join(", ")
+      : "";
+    const geoAllowedInput = el("textarea", {
+      id: "set-geo-allowed",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "TR, DE",
+    });
+    geoAllowedInput.value = Array.isArray(geoCfg.allowed_countries)
+      ? geoCfg.allowed_countries.join(", ")
+      : "";
+    const geoChallengeInput = el("textarea", {
+      id: "set-geo-challenge",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "US, CN",
+    });
+    geoChallengeInput.value = Array.isArray(geoCfg.challenge_countries)
+      ? geoCfg.challenge_countries.join(", ")
+      : "";
+
+    const geoipSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-geoip-title" },
+      el("h3", { id: "set-geoip-title", text: "GeoIP country filtering" }),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field(
+          "Blocked countries (ISO-2)",
+          geoBlockedInput,
+          "Comma or newline separated 2-letter country codes to block with 403 (requires geoip.db_path in config.json)."
+        ),
+        field(
+          "Allowed countries (ISO-2)",
+          geoAllowedInput,
+          "If set, ONLY these 2-letter country codes are allowed."
+        ),
+        field(
+          "Challenge countries (ISO-2)",
+          geoChallengeInput,
+          "Serve JS Proof-of-Work challenge to these countries when JS Challenge is enabled."
+        )
+      )
+    );
+    body.appendChild(geoipSection);
+
+    const chalCfg = settings && settings.challenge ? settings.challenge : {};
+    const chalEnabledCheckbox = el("input", { id: "set-chal-enabled", type: "checkbox" });
+    chalEnabledCheckbox.checked = Boolean(chalCfg.enabled);
+    const chalDiffInput = el("input", {
+      id: "set-chal-diff",
+      type: "number",
+      min: "8",
+      max: "24",
+      step: "1",
+    });
+    chalDiffInput.value = String(chalCfg.difficulty_bits != null ? chalCfg.difficulty_bits : 16);
+    const chalTtlInput = el("input", {
+      id: "set-chal-ttl",
+      type: "number",
+      min: "60",
+      max: "86400",
+      step: "1",
+    });
+    chalTtlInput.value = String(chalCfg.cookie_ttl_secs != null ? chalCfg.cookie_ttl_secs : 1800);
+    const chalScoreInput = el("input", {
+      id: "set-chal-score",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "Disabled",
+    });
+    if (chalCfg.score_threshold != null) {
+      chalScoreInput.value = String(chalCfg.score_threshold);
+    }
+
+    const challengeSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-challenge-title" },
+      el("h3", { id: "set-challenge-title", text: "JS Challenge (Proof-of-Work)" }),
+      checkboxField(
+        "Enable stateless JS Challenge",
+        chalEnabledCheckbox,
+        "Require browsers to solve a lightweight SHA-256 Proof-of-Work challenge and receive an HMAC-signed cookie."
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field(
+          "Difficulty (leading zero bits)",
+          chalDiffInput,
+          "8–24 bits (default 16). Higher values slow down bots more."
+        ),
+        field(
+          "Pass cookie TTL (seconds)",
+          chalTtlInput,
+          "60–86400 seconds (default 1800 = 30 min)."
+        ),
+        field(
+          "Challenge score threshold",
+          chalScoreInput,
+          "Optional WAF score that triggers JS Challenge before blocking. Leave empty to disable score trigger."
+        )
+      )
+    );
+    body.appendChild(challengeSection);
+
     const rulesTbody = el("tbody");
     const emptyRulesRow = el(
       "tr",
@@ -3444,6 +3940,49 @@
       if (secHsts === undefined) return;
       const secCsp = parseOptHeader(secCspInput);
       if (secCsp === undefined) return;
+
+      const parseCountryList = (input) => {
+        const items = parseList(input.value).map((code) => code.toUpperCase());
+        for (const code of items) {
+          if (!/^[A-Z]{2}$/.test(code)) {
+            setFieldError(
+              errorNode,
+              tf("Country code '{code}' must be 2 ASCII letters (e.g. TR, US, DE).", { code: code })
+            );
+            input.focus();
+            return null;
+          }
+        }
+        return items;
+      };
+      const blockedCountries = parseCountryList(geoBlockedInput);
+      if (blockedCountries === null) return;
+      const allowedCountries = parseCountryList(geoAllowedInput);
+      if (allowedCountries === null) return;
+      const challengeCountries = parseCountryList(geoChallengeInput);
+      if (challengeCountries === null) return;
+
+      const chalDiff = Number(chalDiffInput.value.trim());
+      if (!chalDiffInput.value.trim() || !Number.isInteger(chalDiff) || chalDiff < 8 || chalDiff > 24) {
+        setFieldError(errorNode, "Challenge difficulty must be an integer between 8 and 24.");
+        chalDiffInput.focus();
+        return;
+      }
+      const chalTtl = Number(chalTtlInput.value.trim());
+      if (!chalTtlInput.value.trim() || !Number.isInteger(chalTtl) || chalTtl < 60 || chalTtl > 86400) {
+        setFieldError(errorNode, "Challenge cookie TTL must be an integer between 60 and 86400.");
+        chalTtlInput.focus();
+        return;
+      }
+      let chalScore = null;
+      if (chalScoreInput.value.trim() !== "") {
+        chalScore = Number(chalScoreInput.value.trim());
+        if (!Number.isInteger(chalScore) || chalScore < 1) {
+          setFieldError(errorNode, "Challenge score threshold must be a positive integer or left empty.");
+          chalScoreInput.focus();
+          return;
+        }
+      }
       let rules;
       try {
         rules = collectRules();
@@ -3479,6 +4018,17 @@
           referrer_policy: secReferrer,
           hsts: secHsts,
           content_security_policy: secCsp,
+        },
+        geoip: {
+          blocked_countries: blockedCountries,
+          allowed_countries: allowedCountries,
+          challenge_countries: challengeCountries,
+        },
+        challenge: {
+          enabled: chalEnabledCheckbox.checked,
+          difficulty_bits: chalDiff,
+          cookie_ttl_secs: chalTtl,
+          score_threshold: chalScore,
         },
       };
 

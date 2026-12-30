@@ -16,6 +16,10 @@ pub struct Config {
     pub storage: StorageConfig,
     #[serde(default)]
     pub acme: Option<AcmeConfig>,
+    #[serde(default)]
+    pub geoip: Option<GeoIpConfig>,
+    #[serde(default)]
+    pub logs: Option<LogsConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -56,6 +60,23 @@ pub struct AcmeConfig {
     pub email: String,
     #[serde(default)]
     pub directory_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeoIpConfig {
+    pub db_path: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogsConfig {
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    #[serde(default)]
+    pub max_entries: Option<usize>,
+    #[serde(default)]
+    pub ring_capacity: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -135,7 +156,47 @@ impl Config {
                 }
             }
         }
+        if let Some(geoip) = &self.geoip
+            && geoip.db_path.as_os_str().is_empty()
+        {
+            return Err(ConfigError::Invalid(
+                "geoip.db_path must not be empty when geoip is configured".to_string(),
+            ));
+        }
+        if let Some(logs) = &self.logs {
+            if logs
+                .path
+                .as_ref()
+                .is_some_and(|path| path.as_os_str().is_empty())
+            {
+                return Err(ConfigError::Invalid(
+                    "logs.path must not be empty when set".to_string(),
+                ));
+            }
+            if logs.max_entries == Some(0) {
+                return Err(ConfigError::Invalid(
+                    "logs.max_entries must be greater than 0 when set".to_string(),
+                ));
+            }
+            if logs.ring_capacity == Some(0) {
+                return Err(ConfigError::Invalid(
+                    "logs.ring_capacity must be greater than 0 when set".to_string(),
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// Returns the path for the separate persistent `logs.redb` database.
+    /// Defaults to a sibling `logs.redb` next to `storage.path`.
+    pub fn resolved_logs_path(&self) -> PathBuf {
+        if let Some(path) = self.logs.as_ref().and_then(|logs| logs.path.as_ref()) {
+            return path.clone();
+        }
+        match self.storage.path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join("logs.redb"),
+            _ => PathBuf::from("logs.redb"),
+        }
     }
 }
 
@@ -365,5 +426,104 @@ mod tests {
     fn config_example_is_valid() {
         let cfg: Config = serde_json::from_str(include_str!("../config.example.json")).unwrap();
         assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn validates_geoip_config() {
+        let valid = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "geoip": { "db_path": "data/GeoLite2-Country.mmdb" }
+        }"#;
+        let cfg: Config = serde_json::from_str(valid).unwrap();
+        assert!(cfg.validate().is_ok());
+        assert_eq!(
+            cfg.geoip.as_ref().map(|g| g.db_path.as_path()),
+            Some(Path::new("data/GeoLite2-Country.mmdb"))
+        );
+
+        let empty = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "geoip": { "db_path": "" }
+        }"#;
+        let cfg: Config = serde_json::from_str(empty).unwrap();
+        assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+
+        let unknown = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "geoip": { "db_path": "data/db.mmdb", "extra": true }
+        }"#;
+        assert!(serde_json::from_str::<Config>(unknown).is_err());
+    }
+
+    #[test]
+    fn validates_logs_config_and_resolves_default_path() {
+        let default_cfg: Config = serde_json::from_str(sample_json()).unwrap();
+        assert_eq!(
+            default_cfg.resolved_logs_path(),
+            PathBuf::from("data/logs.redb")
+        );
+
+        let flat_cfg: Config = serde_json::from_str(
+            r#"{
+                "http_listen": "0.0.0.0:8080",
+                "web": { "listen": "127.0.0.1:9001" },
+                "admin": { "listen": "127.0.0.1:9090" },
+                "storage": { "backend": "json", "path": "state.json" }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(flat_cfg.resolved_logs_path(), PathBuf::from("logs.redb"));
+
+        let custom: Config = serde_json::from_str(
+            r#"{
+                "http_listen": "0.0.0.0:8080",
+                "web": { "listen": "127.0.0.1:9001" },
+                "admin": { "listen": "127.0.0.1:9090" },
+                "storage": { "backend": "json", "path": "data/state.json" },
+                "logs": { "path": "var/custom.redb", "max_entries": 1000, "ring_capacity": 200 }
+            }"#,
+        )
+        .unwrap();
+        assert!(custom.validate().is_ok());
+        assert_eq!(
+            custom.resolved_logs_path(),
+            PathBuf::from("var/custom.redb")
+        );
+
+        for bad in [
+            r#"{"path": ""}"#,
+            r#"{"max_entries": 0}"#,
+            r#"{"ring_capacity": 0}"#,
+        ] {
+            let raw = format!(
+                r#"{{
+                    "http_listen": "0.0.0.0:8080",
+                    "web": {{ "listen": "127.0.0.1:9001" }},
+                    "admin": {{ "listen": "127.0.0.1:9090" }},
+                    "storage": {{ "backend": "json", "path": "data/state.json" }},
+                    "logs": {bad}
+                }}"#
+            );
+            let cfg: Config = serde_json::from_str(&raw).unwrap();
+            assert!(matches!(cfg.validate(), Err(ConfigError::Invalid(_))));
+        }
+
+        let unknown = r#"{
+            "http_listen": "0.0.0.0:8080",
+            "web": { "listen": "127.0.0.1:9001" },
+            "admin": { "listen": "127.0.0.1:9090" },
+            "storage": { "backend": "json", "path": "data/state.json" },
+            "logs": { "extra": true }
+        }"#;
+        assert!(serde_json::from_str::<Config>(unknown).is_err());
     }
 }

@@ -52,6 +52,7 @@ pub struct HostRoute {
     pub health_check_interval: Option<Duration>,
     pub certificate_id: Option<String>,
     pub waf_enabled: bool,
+    pub challenge_enabled: bool,
     pub max_request_body_bytes: Option<u64>,
 }
 
@@ -158,6 +159,7 @@ impl RouteTable {
                 health_check_interval,
                 certificate_id: host.certificate_id.clone(),
                 waf_enabled: host.waf_enabled,
+                challenge_enabled: host.challenge_enabled,
                 max_request_body_bytes: host.max_request_body_bytes,
             });
             for domain in &host.domains {
@@ -286,6 +288,7 @@ mod tests {
             health_check_interval_secs: None,
             certificate_id: Some("cert-1".to_string()),
             waf_enabled,
+            challenge_enabled: false,
             enabled: true,
             max_request_body_bytes: None,
         }
@@ -307,6 +310,7 @@ mod tests {
             }],
             settings: Default::default(),
             acme_account: None,
+            challenge_secret: None,
         }
     }
 

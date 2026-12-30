@@ -106,6 +106,8 @@ pub struct AppState {
     pub settings: WafSettings,
     #[serde(default)]
     pub acme_account: Option<String>,
+    #[serde(default)]
+    pub challenge_secret: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +119,64 @@ pub struct AdminAccount {
 pub const DEFAULT_MAX_REQUEST_BODY_BYTES: u64 = 10 * 1024 * 1024;
 pub const DEFAULT_BODY_INSPECTION_LIMIT_BYTES: u64 = 64 * 1024;
 pub const MAX_BODY_INSPECTION_LIMIT_BYTES: u64 = 10 * 1024 * 1024;
+pub const DEFAULT_CHALLENGE_DIFFICULTY_BITS: u8 = 16;
+pub const MIN_CHALLENGE_DIFFICULTY_BITS: u8 = 8;
+pub const MAX_CHALLENGE_DIFFICULTY_BITS: u8 = 24;
+pub const DEFAULT_CHALLENGE_COOKIE_TTL_SECS: u64 = 1800;
+pub const MIN_CHALLENGE_COOKIE_TTL_SECS: u64 = 60;
+pub const MAX_CHALLENGE_COOKIE_TTL_SECS: u64 = 86_400;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GeoIpSettings {
+    #[serde(default)]
+    pub blocked_countries: Vec<String>,
+    #[serde(default)]
+    pub allowed_countries: Vec<String>,
+    #[serde(default)]
+    pub challenge_countries: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChallengeSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_challenge_difficulty_bits")]
+    pub difficulty_bits: u8,
+    #[serde(default = "default_challenge_cookie_ttl_secs")]
+    pub cookie_ttl_secs: u64,
+    #[serde(default)]
+    pub score_threshold: Option<u32>,
+}
+
+fn default_challenge_difficulty_bits() -> u8 {
+    DEFAULT_CHALLENGE_DIFFICULTY_BITS
+}
+
+fn default_challenge_cookie_ttl_secs() -> u64 {
+    DEFAULT_CHALLENGE_COOKIE_TTL_SECS
+}
+
+impl Default for ChallengeSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            difficulty_bits: DEFAULT_CHALLENGE_DIFFICULTY_BITS,
+            cookie_ttl_secs: DEFAULT_CHALLENGE_COOKIE_TTL_SECS,
+            score_threshold: None,
+        }
+    }
+}
+
+/// Validates and uppercases an ISO 3166-1 alpha-2 country code.
+pub fn normalize_country_code(raw: &str) -> Result<String, StateError> {
+    let trimmed = raw.trim().to_ascii_uppercase();
+    if trimmed.len() != 2 || !trimmed.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return Err(StateError::Invalid(format!(
+            "invalid country code '{raw}': expected 2 ASCII letters (ISO 3166-1 alpha-2)"
+        )));
+    }
+    Ok(trimmed)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpstreamTarget {
@@ -190,6 +250,8 @@ pub struct ProxyHost {
     pub certificate_id: Option<String>,
     #[serde(default = "default_true")]
     pub waf_enabled: bool,
+    #[serde(default)]
+    pub challenge_enabled: bool,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
@@ -273,6 +335,10 @@ pub struct WafSettings {
     pub body_inspection_limit_bytes: Option<u64>,
     #[serde(default)]
     pub security_headers: SecurityHeadersSettings,
+    #[serde(default)]
+    pub geoip: GeoIpSettings,
+    #[serde(default)]
+    pub challenge: ChallengeSettings,
 }
 
 impl Default for WafSettings {
@@ -288,6 +354,8 @@ impl Default for WafSettings {
             max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
             body_inspection_limit_bytes: Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
             security_headers: SecurityHeadersSettings::default(),
+            geoip: GeoIpSettings::default(),
+            challenge: ChallengeSettings::default(),
         }
     }
 }
@@ -621,6 +689,38 @@ impl AppState {
                 )));
             }
         }
+        for (list_name, codes) in [
+            ("blocked_countries", &settings.geoip.blocked_countries),
+            ("allowed_countries", &settings.geoip.allowed_countries),
+            ("challenge_countries", &settings.geoip.challenge_countries),
+        ] {
+            for code in codes {
+                normalize_country_code(code).map_err(|_| {
+                    StateError::Invalid(format!(
+                        "geoip.{list_name} contains invalid country code '{code}'"
+                    ))
+                })?;
+            }
+        }
+        if !(MIN_CHALLENGE_DIFFICULTY_BITS..=MAX_CHALLENGE_DIFFICULTY_BITS)
+            .contains(&settings.challenge.difficulty_bits)
+        {
+            return Err(StateError::Invalid(format!(
+                "challenge.difficulty_bits must be between {MIN_CHALLENGE_DIFFICULTY_BITS} and {MAX_CHALLENGE_DIFFICULTY_BITS}"
+            )));
+        }
+        if !(MIN_CHALLENGE_COOKIE_TTL_SECS..=MAX_CHALLENGE_COOKIE_TTL_SECS)
+            .contains(&settings.challenge.cookie_ttl_secs)
+        {
+            return Err(StateError::Invalid(format!(
+                "challenge.cookie_ttl_secs must be between {MIN_CHALLENGE_COOKIE_TTL_SECS} and {MAX_CHALLENGE_COOKIE_TTL_SECS}"
+            )));
+        }
+        if settings.challenge.score_threshold == Some(0) {
+            return Err(StateError::Invalid(
+                "challenge.score_threshold must be greater than 0 when set".to_string(),
+            ));
+        }
         let mut rule_ids = HashSet::new();
         for rule in &settings.rules {
             if rule.id.trim().is_empty() {
@@ -691,6 +791,7 @@ mod tests {
                 health_check_interval_secs: None,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: true,
+                challenge_enabled: false,
                 enabled: true,
                 max_request_body_bytes: None,
             }],
@@ -722,8 +823,11 @@ mod tests {
                 max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
                 body_inspection_limit_bytes: Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
                 security_headers: SecurityHeadersSettings::default(),
+                geoip: GeoIpSettings::default(),
+                challenge: ChallengeSettings::default(),
             },
             acme_account: None,
+            challenge_secret: None,
         }
     }
 
@@ -843,6 +947,7 @@ mod tests {
             health_check_interval_secs: None,
             certificate_id: None,
             waf_enabled: true,
+            challenge_enabled: false,
             enabled: true,
             max_request_body_bytes: None,
         });
@@ -1200,5 +1305,62 @@ mod tests {
             legacy.security_headers.x_frame_options.as_deref(),
             Some("SAMEORIGIN")
         );
+        assert!(legacy.geoip.blocked_countries.is_empty());
+        assert!(!legacy.challenge.enabled);
+        assert_eq!(
+            legacy.challenge.difficulty_bits,
+            DEFAULT_CHALLENGE_DIFFICULTY_BITS
+        );
+        assert_eq!(
+            legacy.challenge.cookie_ttl_secs,
+            DEFAULT_CHALLENGE_COOKIE_TTL_SECS
+        );
+        assert!(legacy.challenge.score_threshold.is_none());
+    }
+
+    #[test]
+    fn validates_geoip_and_challenge_settings() {
+        assert_eq!(normalize_country_code(" tr ").unwrap(), "TR");
+        assert!(normalize_country_code("TUR").is_err());
+        assert!(normalize_country_code("1A").is_err());
+        assert!(normalize_country_code("").is_err());
+
+        let mut ok = valid_state();
+        ok.settings.geoip.blocked_countries = vec!["KP".to_string()];
+        ok.settings.geoip.allowed_countries = vec!["tr".to_string()];
+        ok.settings.geoip.challenge_countries = vec!["US".to_string()];
+        ok.settings.challenge = ChallengeSettings {
+            enabled: true,
+            difficulty_bits: 12,
+            cookie_ttl_secs: 600,
+            score_threshold: Some(4),
+        };
+        assert!(ok.validate().is_ok());
+
+        for bad_list in 0..3 {
+            let mut s = valid_state();
+            match bad_list {
+                0 => s.settings.geoip.blocked_countries = vec!["USA".to_string()],
+                1 => s.settings.geoip.allowed_countries = vec!["12".to_string()],
+                _ => s.settings.geoip.challenge_countries = vec![" ".to_string()],
+            }
+            assert!(matches!(s.validate(), Err(StateError::Invalid(_))));
+        }
+
+        for bad_diff in [7u8, 25u8] {
+            let mut s = valid_state();
+            s.settings.challenge.difficulty_bits = bad_diff;
+            assert!(matches!(s.validate(), Err(StateError::Invalid(_))));
+        }
+
+        for bad_ttl in [59u64, 86_401u64] {
+            let mut s = valid_state();
+            s.settings.challenge.cookie_ttl_secs = bad_ttl;
+            assert!(matches!(s.validate(), Err(StateError::Invalid(_))));
+        }
+
+        let mut bad_score = valid_state();
+        bad_score.settings.challenge.score_threshold = Some(0);
+        assert!(matches!(bad_score.validate(), Err(StateError::Invalid(_))));
     }
 }

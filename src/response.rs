@@ -45,6 +45,11 @@ fn status_message(status: u16, reason: &str) -> &'static str {
             "The request contains an invalid or conflicting Content-Length header."
         }
         (403, "blacklist") => "Your IP address has been blocked by the server security policy.",
+        (403, "geoip") => "Access from your region is not permitted by the security policy.",
+        (403, "js_challenge") => "Browser verification is required before accessing this resource.",
+        (403, "invalid_challenge") => {
+            "Browser verification failed or expired. Please reload and try again."
+        }
         (403, "waf") => "This request was blocked by the web application firewall.",
         (404, _) => "The requested resource could not be found.",
         (413, _) => "The request body exceeds the maximum allowed size.",

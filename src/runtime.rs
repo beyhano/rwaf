@@ -1,6 +1,9 @@
 use crate::certs::{CertStore, CertsError};
 use crate::challenges::AcmeChallenges;
-use crate::config::AcmeConfig;
+use crate::config::{AcmeConfig, GeoIpConfig};
+use crate::geoip::{DynamicGeoIp, GeoIpDb, GeoIpError};
+use crate::js_challenge::JsChallengeEngine;
+use crate::logs::{DEFAULT_RING_CAPACITY, LogStore};
 use crate::ratelimit::{DynamicGuard, GuardError, TrafficGuard};
 use crate::routes::RouteTable;
 use crate::state::{AppState, StateError, WafSettings};
@@ -36,6 +39,7 @@ pub enum RuntimeError {
     Certs(CertsError),
     Waf(WafError),
     Guard(GuardError),
+    GeoIp(GeoIpError),
     NotFound(String),
     Conflict(String),
 }
@@ -48,6 +52,7 @@ impl fmt::Display for RuntimeError {
             RuntimeError::Certs(err) => write!(f, "{err}"),
             RuntimeError::Waf(err) => write!(f, "{err}"),
             RuntimeError::Guard(err) => write!(f, "{err}"),
+            RuntimeError::GeoIp(err) => write!(f, "{err}"),
             RuntimeError::NotFound(message) => write!(f, "{message}"),
             RuntimeError::Conflict(message) => write!(f, "{message}"),
         }
@@ -62,6 +67,7 @@ impl std::error::Error for RuntimeError {
             RuntimeError::Certs(err) => Some(err),
             RuntimeError::Waf(err) => Some(err),
             RuntimeError::Guard(err) => Some(err),
+            RuntimeError::GeoIp(err) => Some(err),
             RuntimeError::NotFound(_) | RuntimeError::Conflict(_) => None,
         }
     }
@@ -97,6 +103,12 @@ impl From<GuardError> for RuntimeError {
     }
 }
 
+impl From<GeoIpError> for RuntimeError {
+    fn from(err: GeoIpError) -> Self {
+        RuntimeError::GeoIp(err)
+    }
+}
+
 /// Shared runtime snapshot and live configuration holders used by the proxy
 /// and the admin API. Every live component is held behind an `Arc` so it can be
 /// swapped atomically by [`Runtime::apply`].
@@ -106,6 +118,9 @@ pub struct Runtime {
     pub certs: Arc<ArcSwap<CertStore>>,
     pub waf: Arc<WafEngine>,
     pub guard: Arc<DynamicGuard>,
+    pub geoip: Arc<DynamicGeoIp>,
+    pub js_challenge: Arc<JsChallengeEngine>,
+    pub logs: Arc<LogStore>,
     pub challenges: Arc<AcmeChallenges>,
     pub store: Arc<dyn StateStore>,
     pub acme: Option<AcmeConfig>,
@@ -119,6 +134,25 @@ impl Runtime {
         store: Box<dyn StateStore>,
         acme: Option<AcmeConfig>,
     ) -> Result<Self, RuntimeError> {
+        Self::load_with_options(store, acme, None, None)
+    }
+
+    /// Same as [`Runtime::load`] with an optional GeoIP `.mmdb` database config.
+    pub fn load_with_geoip(
+        store: Box<dyn StateStore>,
+        acme: Option<AcmeConfig>,
+        geoip_config: Option<GeoIpConfig>,
+    ) -> Result<Self, RuntimeError> {
+        Self::load_with_options(store, acme, geoip_config, None)
+    }
+
+    /// Loads runtime state with optional GeoIP database and persistent log store.
+    pub fn load_with_options(
+        store: Box<dyn StateStore>,
+        acme: Option<AcmeConfig>,
+        geoip_config: Option<GeoIpConfig>,
+        logs: Option<Arc<LogStore>>,
+    ) -> Result<Self, RuntimeError> {
         let state = store.load()?.unwrap_or_default();
         state.validate()?;
 
@@ -126,6 +160,14 @@ impl Runtime {
         let certs = CertStore::from_state(&state)?;
         let waf = WafEngine::from_settings(&state.settings)?;
         let guard = build_guard(&state.settings)?;
+        let geoip_db = match geoip_config {
+            Some(cfg) => GeoIpDb::open_file(&cfg.db_path)?,
+            None => GeoIpDb::empty(),
+        };
+        let geoip = DynamicGeoIp::new(geoip_db, &state.settings.geoip);
+        let js_challenge =
+            JsChallengeEngine::new(state.challenge_secret.as_deref(), &state.settings.challenge);
+        let logs = logs.unwrap_or_else(|| LogStore::in_memory(DEFAULT_RING_CAPACITY));
         let store: Arc<dyn StateStore> = Arc::from(store);
 
         Ok(Self {
@@ -134,6 +176,9 @@ impl Runtime {
             certs: Arc::new(ArcSwap::from_pointee(certs)),
             waf: Arc::new(waf),
             guard: Arc::new(DynamicGuard::new(guard)),
+            geoip: Arc::new(geoip),
+            js_challenge: Arc::new(js_challenge),
+            logs,
             challenges: Arc::new(AcmeChallenges::new()),
             store,
             acme,
@@ -174,8 +219,11 @@ impl Runtime {
     /// both memory and disk unchanged. The persisted state is then swapped into
     /// the live route table, certificate store, WAF engine, traffic guard, and
     /// state snapshot.
-    fn apply_locked(&self, new_state: AppState) -> Result<(), RuntimeError> {
+    fn apply_locked(&self, mut new_state: AppState) -> Result<(), RuntimeError> {
         new_state.validate()?;
+        if new_state.challenge_secret.is_none() {
+            new_state.challenge_secret = Some(self.js_challenge.secret_hex().to_string());
+        }
 
         let routes = RouteTable::from_state(&new_state);
         let certs = CertStore::from_state(&new_state)?;
@@ -196,6 +244,9 @@ impl Runtime {
             return Err(RuntimeError::Waf(err));
         }
         self.guard.replace(guard);
+        self.geoip.replace_policy(&new_state.settings.geoip);
+        self.js_challenge
+            .apply_settings(&new_state.settings.challenge);
         self.state.store(Arc::new(new_state));
         Ok(())
     }
@@ -297,6 +348,7 @@ mod tests {
                 health_check_interval_secs: None,
                 certificate_id: None,
                 waf_enabled: true,
+                challenge_enabled: false,
                 enabled: true,
                 max_request_body_bytes: None,
             }],
@@ -324,8 +376,11 @@ mod tests {
                 max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
                 body_inspection_limit_bytes: Some(DEFAULT_BODY_INSPECTION_LIMIT_BYTES),
                 security_headers: SecurityHeadersSettings::default(),
+                geoip: crate::state::GeoIpSettings::default(),
+                challenge: crate::state::ChallengeSettings::default(),
             },
             acme_account: None,
+            challenge_secret: None,
         }
     }
 
@@ -371,9 +426,10 @@ mod tests {
         let dir = TempDir::new("apply");
         let path = dir.join("state.json");
         let runtime = load_runtime(&path);
-        let updated = baseline_state();
+        let mut updated = baseline_state();
 
         runtime.apply(updated.clone()).expect("apply state");
+        updated.challenge_secret = Some(runtime.js_challenge.secret_hex().to_string());
 
         let stored = JsonStore::new(&path).load().expect("load stored state");
         assert_eq!(stored, Some(updated.clone()));
@@ -419,8 +475,9 @@ mod tests {
         let dir = TempDir::new("failed-apply");
         let path = dir.join("state.json");
         let runtime = load_runtime(&path);
-        let baseline = baseline_state();
+        let mut baseline = baseline_state();
         runtime.apply(baseline.clone()).expect("apply baseline");
+        baseline.challenge_secret = Some(runtime.js_challenge.secret_hex().to_string());
         let baseline_bytes = fs::read(&path).expect("read baseline file");
 
         let assert_unchanged = || {
@@ -453,6 +510,7 @@ mod tests {
             health_check_interval_secs: None,
             certificate_id: None,
             waf_enabled: true,
+            challenge_enabled: false,
             enabled: true,
             max_request_body_bytes: None,
         });
@@ -519,12 +577,14 @@ mod tests {
                 health_check_interval_secs: None,
                 certificate_id: Some("cert-1".to_string()),
                 waf_enabled: true,
+                challenge_enabled: false,
                 enabled: true,
                 max_request_body_bytes: None,
             }],
             certificates: vec![active_cert("cert-1", &["example.test"])],
             settings: baseline_state().settings,
             acme_account: None,
+            challenge_secret: None,
         };
         JsonStore::new(&path)
             .save(&persisted)
@@ -567,13 +627,14 @@ mod tests {
         assert!(runtime.certs.load().get("old.test").is_some());
         assert!(resolver.resolve_name(Some("old.test")).is_some());
 
-        let second = AppState {
+        let mut second = AppState {
             certificates: vec![active_cert("cert-new", &["new.test"])],
             ..AppState::default()
         };
         runtime
             .apply(second.clone())
             .expect("apply second certificate");
+        second.challenge_secret = Some(runtime.js_challenge.secret_hex().to_string());
         assert!(runtime.certs.load().get("old.test").is_none());
         assert!(runtime.certs.load().get("new.test").is_some());
         assert!(resolver.resolve_name(Some("old.test")).is_none());
@@ -615,6 +676,7 @@ mod tests {
                     health_check_interval_secs: None,
                     certificate_id: None,
                     waf_enabled: true,
+                    challenge_enabled: false,
                     enabled: true,
                     max_request_body_bytes: None,
                 };

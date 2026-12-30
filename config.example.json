@@ -4,5 +4,7 @@
   "web": { "listen": "0.0.0.0:9001" },
   "admin": { "listen": "0.0.0.0:9090" },
   "storage": { "backend": "json", "path": "data/state.json" },
-  "acme": { "email": "admin@example.com", "directory_url": null }
+  "acme": { "email": "admin@example.com", "directory_url": null },
+  "geoip": null,
+  "logs": null
 }

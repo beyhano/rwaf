@@ -1,6 +1,7 @@
 use crate::certs::{
     CertsError, build_certified_key, domain_covered, parse_cert_domains, parse_cert_expiry,
 };
+use crate::logs::{LogAction, LogQuery};
 use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
     AdminAccount, CertSource, CertStatus, CertificateRecord, ProxyHost, UpstreamScheme,
@@ -13,7 +14,7 @@ use argon2::{
 };
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -375,6 +376,7 @@ fn map_runtime_error(err: RuntimeError) -> ApiError {
         RuntimeError::Certs(certs_err) => ApiError::bad_request(certs_err.to_string()),
         RuntimeError::Waf(waf_err) => ApiError::bad_request(waf_err.to_string()),
         RuntimeError::Guard(guard_err) => ApiError::bad_request(guard_err.to_string()),
+        RuntimeError::GeoIp(geoip_err) => ApiError::bad_request(geoip_err.to_string()),
         RuntimeError::NotFound(message) => ApiError::not_found(message),
         RuntimeError::Conflict(message) => ApiError::conflict(message),
         RuntimeError::Store(store_err) => {
@@ -465,6 +467,8 @@ struct HostInput {
     certificate_id: Option<String>,
     #[serde(default = "default_waf_enabled")]
     waf_enabled: bool,
+    #[serde(default)]
+    challenge_enabled: bool,
     #[serde(default = "default_waf_enabled")]
     enabled: bool,
     #[serde(default)]
@@ -486,6 +490,7 @@ impl HostInput {
             health_check_interval_secs: self.health_check_interval_secs,
             certificate_id: self.certificate_id,
             waf_enabled: self.waf_enabled,
+            challenge_enabled: self.challenge_enabled,
             enabled: self.enabled,
             max_request_body_bytes: self.max_request_body_bytes,
         }
@@ -640,10 +645,14 @@ async fn admin_status(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let _ = require_session(&state, &headers)?;
     let snapshot = state.runtime.state.load();
+    let log_stats = state.runtime.logs.stats();
     Ok(Json(json!({
         "hosts": snapshot.hosts.len(),
         "certificates": snapshot.certificates.len(),
         "version": crate::VERSION,
+        "geoip_loaded": state.runtime.geoip.is_loaded(),
+        "total_requests": log_stats.total_requests,
+        "blocked_requests": log_stats.blocked_requests,
     })))
 }
 
@@ -904,6 +913,53 @@ async fn request_acme_certificate(
     Ok((StatusCode::ACCEPTED, Json(CertMeta::from(&record))).into_response())
 }
 
+#[derive(Debug, Deserialize)]
+struct LogsQueryParams {
+    limit: Option<usize>,
+    before_id: Option<u64>,
+    action: Option<LogAction>,
+    ip: Option<String>,
+    host: Option<String>,
+    reason: Option<String>,
+    search: Option<String>,
+}
+
+async fn get_logs(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    Query(params): Query<LogsQueryParams>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&state, &headers)?;
+    let query = LogQuery {
+        limit: params.limit.unwrap_or(100),
+        before_id: params.before_id,
+        action: params.action,
+        ip: params.ip,
+        host: params.host,
+        reason: params.reason,
+        search: params.search,
+    };
+    let entries = state.runtime.logs.query(&query);
+    let stats = state.runtime.logs.stats();
+    Ok(Json(json!({
+        "entries": entries,
+        "stats": stats,
+    })))
+}
+
+async fn clear_logs(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    state
+        .runtime
+        .logs
+        .clear()
+        .map_err(|err| ApiError::internal("failed to clear logs", err))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 async fn get_settings(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
@@ -979,6 +1035,7 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
         .route("/api/certificates/acme", post(request_acme_certificate))
         .route("/api/certificates/{id}", delete(delete_certificate))
         .route("/api/settings", get(get_settings).put(update_settings))
+        .route("/api/logs", get(get_logs).delete(clear_logs))
         .with_state(state)
 }
 
@@ -1418,6 +1475,129 @@ mod tests {
         assert_eq!(body["hosts"], json!(0));
         assert_eq!(body["certificates"], json!(0));
         assert_eq!(body["version"], json!(crate::VERSION));
+    }
+
+    #[tokio::test]
+    async fn logs_api_requires_auth_filters_paginates_and_clears() {
+        let app = TestApp::new("logs-api");
+
+        let (status, _, _) = send(&app.app, Method::GET, "/api/logs", None, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (status, _, _) = send(&app.app, Method::DELETE, "/api/logs", None, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (cookie, csrf) = app.authenticated().await;
+
+        app.runtime.logs.record(crate::logs::LogEntry {
+            id: 0,
+            timestamp_unix: 1_700_000_001,
+            request_id: 1,
+            client_ip: "198.51.100.1".to_string(),
+            country: Some("TR".to_string()),
+            method: "GET".to_string(),
+            host: "app.test".to_string(),
+            path: "/".to_string(),
+            status: 200,
+            action: LogAction::Allow,
+            reason: "allow".to_string(),
+            risk_score: 0,
+            matched_rules: Vec::new(),
+            latency_ms: 2,
+        });
+        app.runtime.logs.record(crate::logs::LogEntry {
+            id: 0,
+            timestamp_unix: 1_700_000_002,
+            request_id: 2,
+            client_ip: "203.0.113.9".to_string(),
+            country: Some("US".to_string()),
+            method: "GET".to_string(),
+            host: "app.test".to_string(),
+            path: "/?q=union+select".to_string(),
+            status: 403,
+            action: LogAction::Block,
+            reason: "waf".to_string(),
+            risk_score: 6,
+            matched_rules: vec!["sqli-union-select".to_string()],
+            latency_ms: 1,
+        });
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/logs",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(body["stats"]["total_requests"], 2);
+        assert_eq!(body["stats"]["blocked_requests"], 1);
+        assert_eq!(body["entries"][0]["action"], "block");
+
+        let (status, _, filtered) = send(
+            &app.app,
+            Method::GET,
+            "/api/logs?action=block&search=sqli-union",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(filtered["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(filtered["entries"][0]["client_ip"], "203.0.113.9");
+
+        let (status, _, paged) = send(
+            &app.app,
+            Method::GET,
+            "/api/logs?before_id=2&limit=10",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(paged["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(paged["entries"][0]["id"], 1);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/logs",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, cleared) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/logs",
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cleared["ok"], Value::Bool(true));
+
+        let (status, _, after) = send(
+            &app.app,
+            Method::GET,
+            "/api/logs",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(after["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(after["stats"]["total_requests"], 0);
     }
 
     #[tokio::test]
@@ -1864,6 +2044,7 @@ mod tests {
             "health_check_interval_secs": 15,
             "certificate_id": null,
             "waf_enabled": false,
+            "challenge_enabled": true,
             "max_request_body_bytes": 4096,
         });
 
@@ -1902,6 +2083,7 @@ mod tests {
         assert_eq!(body["write_timeout_ms"], 12000);
         assert_eq!(body["health_check_interval_secs"], 15);
         assert_eq!(body["waf_enabled"], Value::Bool(false));
+        assert_eq!(body["challenge_enabled"], Value::Bool(true));
         assert_eq!(body["max_request_body_bytes"], 4096);
 
         let (status, _, _) = send(
@@ -2515,6 +2697,23 @@ mod tests {
                 "content_security_policy": null,
             })
         );
+        assert_eq!(
+            body["geoip"],
+            json!({
+                "blocked_countries": [],
+                "allowed_countries": [],
+                "challenge_countries": [],
+            })
+        );
+        assert_eq!(
+            body["challenge"],
+            json!({
+                "enabled": false,
+                "difficulty_bits": 16,
+                "cookie_ttl_secs": 1800,
+                "score_threshold": null,
+            })
+        );
 
         let updated_settings = json!({
             "rate_limit": {
@@ -2546,6 +2745,17 @@ mod tests {
                 "referrer_policy": "no-referrer",
                 "hsts": "max-age=63072000; includeSubDomains",
                 "content_security_policy": "default-src 'self'",
+            },
+            "geoip": {
+                "blocked_countries": ["KP"],
+                "allowed_countries": [],
+                "challenge_countries": ["US"],
+            },
+            "challenge": {
+                "enabled": true,
+                "difficulty_bits": 12,
+                "cookie_ttl_secs": 600,
+                "score_threshold": 4,
             },
         });
 
@@ -2607,6 +2817,9 @@ mod tests {
                 .as_deref(),
             Some("default-src 'self'")
         );
+        assert!(app.runtime.js_challenge.is_enabled());
+        assert!(app.runtime.js_challenge.should_challenge_score(4));
+        assert!(!app.runtime.js_challenge.should_challenge_score(3));
         assert_eq!(
             app.runtime.guard.check(loopback),
             TrafficVerdict::Blacklisted
@@ -2718,6 +2931,49 @@ mod tests {
                 "rules": [],
                 "security_headers": {
                     "x_frame_options": "DENY\r\nX-Injected: 1",
+                },
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+                "geoip": {
+                    "blocked_countries": ["USA"],
+                },
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+                "challenge": {
+                    "enabled": true,
+                    "difficulty_bits": 30,
+                    "cookie_ttl_secs": 1800,
+                },
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+                "challenge": {
+                    "enabled": true,
+                    "difficulty_bits": 12,
+                    "cookie_ttl_secs": 30,
+                },
+            }),
+            json!({
+                "rate_limit": { "requests_per_second": 100, "burst_size": 200 },
+                "blacklist_ips": [],
+                "threshold": 5,
+                "rules": [],
+                "challenge": {
+                    "enabled": true,
+                    "difficulty_bits": 12,
+                    "cookie_ttl_secs": 600,
+                    "score_threshold": 0,
                 },
             }),
             json!({
