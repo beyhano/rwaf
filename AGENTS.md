@@ -173,11 +173,15 @@ Single process, single binary:
    state-file watcher and a Unix `SIGHUP` handler for immediate reload (invalid
    files are logged and ignored). Logs (ring + `logs.redb`) are separate;
    request logs carry UUIDv4 `request_id`.
-6. **ACME HTTP-01 issuance and renewal** — `src/acme.rs` creates/restores the ACME
-   account, runs HTTP-01 orders using the shared challenge map, stores pending/
-   active/error certificate records, and drives a background renewal loop (initial
-   delay 60s, then every 12h; renews active ACME certs within 30 days). `main`
-   spawns the renewal loop on a dedicated Tokio runtime kept alive for the process.
+6. **ACME HTTP-01 issuance and renewal** — ACME account email and directory URL
+   live in persisted `AppState.acme` (Admin → Settings → Let's Encrypt / ACME;
+   legacy `config.json` `acme` seeds state only when state has no ACME block).
+   `Runtime::acme_config` reads the live state. `src/acme.rs` creates/restores
+   the ACME account, runs HTTP-01 orders using the shared challenge map, stores
+   pending/active/error certificate records, and drives a background renewal
+   loop (initial delay 60s, then every 12h; renews active ACME certs within 30
+   days). `main` spawns the renewal loop on a dedicated Tokio runtime kept alive
+   for the process.
 7. **Startup order** — initialize JSON tracing → load config (`RWAF_CONFIG` env or
    `./config.json`) → open state store → `Runtime::load` (state defaults/validate,
    build routes/certs/WAF/guard) → build proxy → start embedded web server → start
@@ -203,9 +207,11 @@ Bootstrap-only schema (`serde(deny_unknown_fields)`):
   `0.0.0.0`; plain HTTP exposure on `0.0.0.0` should be firewall/TLS protected).
 - `storage`: `{ backend: "json" | "redb", path }` — persisted `AppState` location;
   files are created with `0600` permissions and `data/` is gitignored.
-- `acme`: optional `{ email, directory_url? }`; `email` is required when present,
-  `directory_url` defaults to Let's Encrypt production. Enables automatic HTTP-01
-  issuance/renewal; requires `http_listen` reachable on port 80 for validation.
+- `acme`: optional legacy/bootstrap `{ email, directory_url? }`; imported into
+  persisted `AppState.acme` once when the state has no ACME block, then Admin
+  Settings owns ACME (email/directory URL persisted in state, live-applied).
+  `directory_url` defaults to Let's Encrypt production; HTTP-01 requires
+  `http_listen` reachable on port 80.
 - `geoip`: optional `{ db_path }` for `.mmdb` country rules; `logs`: optional
   `{ path?, max_entries?, ring_capacity? }` for `logs.redb`/ring buffer.
 - Validation: at least one of `http_listen`/`https` is required, `storage.path`
@@ -241,13 +247,13 @@ items.
 | `src/lib.rs` | Crate root, `#![forbid(unsafe_code)]`, module declarations |
 | `src/main.rs` | `#![forbid(unsafe_code)]`, tracing JSON init, config load, store/runtime init, web + admin server start, background runtime tasks (ACME renewal, health checks, state-file watcher, SIGHUP reload), Pingora server + HTTP/HTTPS dynamic SNI listeners |
 | `src/config.rs` | Bootstrap JSON config (`serde`, `deny_unknown_fields`), validation, `ConfigError` |
-| `src/state.rs` | Persisted `AppState` model (admin, hosts with enabled/path routes/upstream TLS/HTTP health check, certificates, WAF/request-header/honeypot/GeoIP/challenge/security/response-inspection settings, ACME account), defaults, validation |
+| `src/state.rs` | Persisted `AppState` model (admin, hosts with enabled/path routes/upstream TLS/HTTP health check, certificates, WAF/request-header/honeypot/GeoIP/challenge/security/response-inspection/alerting settings, ACME account settings/credentials), defaults, validation |
 | `src/store.rs` | `StateStore` trait, JSON and redb backends, atomic writes, `0600` permissions, `open_store` |
 | `src/certs.rs` | PEM parsing, expiry parsing, `CertStore`, `DynamicCertResolver`, upstream CA/mTLS client key compilation, rustls client config for HTTPS health probes |
 | `src/challenges.rs` | In-memory ACME HTTP-01 challenge token map |
 | `src/routes.rs` | `RouteTable` from enabled proxy hosts, path-route longest-prefix matching, upstream pools (round-robin/failover), TCP/HTTP(S) health check loop, pool TLS/mTLS |
-| `src/runtime.rs` | `Runtime` snapshot, live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard/alerts), `reload_from_store`, state-file watcher and SIGHUP reload loops |
-| `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, logs/analytics/export API, alert history/test API, embedded SPA assets |
+| `src/runtime.rs` | `Runtime` snapshot, live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard/alerts), `acme_config` live state reader, `reload_from_store`, state-file watcher and SIGHUP reload loops |
+| `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, ACME settings API, logs/analytics/export API, alert history/test API, embedded SPA assets |
 | `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
 | `src/update.rs` | Version constant usage, GitHub release check, platform asset mapping, archive binary extraction, atomic binary replacement (self-update), `restarting` result flag |
 | `src/geoip.rs` | Optional MaxMind `.mmdb` GeoIP country evaluation and live swap |

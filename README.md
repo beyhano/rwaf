@@ -100,7 +100,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.10.0`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.11.0`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -115,7 +115,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.10.0` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.11.0` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -188,7 +188,8 @@ On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
    - **Settings** — rate limit (per-IP and per-URI), anomaly threshold, CIDR
      allowlist/blocklist/trusted proxies, rule mode/builtin categories/body
      inspection, WAF custom rules, request header cleanup, honeypot routing,
-     response protection (5xx hiding + body leak masking/monitoring), GeoIP
+     response protection (5xx hiding + body leak masking/monitoring), ACME
+     account settings (email/directory URL), GeoIP
      country rules, JS challenge policy, and response security headers.
 
 Language: the admin UI supports Türkçe / English / Deutsch via the selector on
@@ -213,7 +214,6 @@ environment variable):
   "web": { "listen": "0.0.0.0:9001" },
   "admin": { "listen": "0.0.0.0:9090" },
   "storage": { "backend": "json", "path": "data/state.json" },
-  "acme": { "email": "admin@example.com", "directory_url": null },
   "geoip": null,
   "logs": null
 }
@@ -228,9 +228,13 @@ environment variable):
   with a firewall and put a TLS proxy/SSH tunnel in front for remote access.
 - `storage.backend` — `json` or `redb`; `storage.path` — persisted `AppState`.
   Switching backends does **not** migrate state; each backend starts from its own file.
-- `acme` — optional; `email` required when present, `directory_url` defaults to
-  Let's Encrypt production and must be an `http(s)://` URL. ACME HTTP-01 requires
-  `http_listen` on port 80 reachable from the internet.
+- **ACME settings are managed in Admin → Settings → Let's Encrypt / ACME**
+  (`email` + optional `directory_url` persisted in state, live-applied; empty
+  email disables ACME). A legacy `acme: { email, directory_url? }` block in
+  `config.json` is still accepted for backward compatibility and is imported
+  into persisted state only when the state has no ACME block yet; after that,
+  Settings owns it. ACME HTTP-01 requires `http_listen` on port 80 reachable
+  from the internet.
 - WAF/rate-limit settings live in persisted state and are edited in the admin
   Settings screen; defaults on first run: `100 rps`, burst `200`, threshold `5`,
   empty blocklist/rules (builtin rules).
@@ -240,6 +244,12 @@ sync with any config schema change (see `AGENTS.md`).
 
 ## Certificates and HTTPS
 
+- **ACME account settings:** configure the ACME account email and optional
+  directory URL in **Settings → Let's Encrypt / ACME**. Email is required for
+  HTTP-01 issuance/renewal; leaving it empty disables ACME. Directory URL
+  defaults to Let's Encrypt production when empty (set the staging directory
+  URL for testing). Changes are persisted in state and applied live without
+  restart; renewal loop and issuance read the current state configuration.
 - **Custom PEM upload:** certificate chain + private key are validated (PEM parse,
   certificate/key match via `keys_match`, expiry in the future, submitted domains
   covered by DNS SANs), then stored in state (file mode `0600` on Unix, restricted
@@ -432,7 +442,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.10.0    # pin a release
+sh ./install.sh --version v0.11.0    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -459,7 +469,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.10.0
+.\install.ps1 -Version v0.11.0
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -498,7 +508,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.10.0 && git push origin v0.10.0`.
+- Create a release: `git tag v0.11.0 && git push origin v0.11.0`.
 
 ## Troubleshooting
 
@@ -513,8 +523,9 @@ Firewall (Windows, elevated):
 - **HTTPS handshake fails** — the SNI name has no active certificate covering it,
   or the certificate/domain mismatch was rejected; upload/issue a matching cert
   first. Unknown tokens on `/.well-known/acme-challenge/` return 404 locally.
-- **ACME request 400** — `acme.email` is missing, `http_listen` is not configured
-  (HTTP-01 needs port 80), or domains are invalid/duplicated.
+- **ACME request 400** — ACME email is missing in **Settings → Let's Encrypt /
+  ACME**, `http_listen` is not configured (HTTP-01 needs port 80), or domains
+  are invalid/duplicated.
 - **Rate limit blocks your IP** — change `blacklist_ips`/rate settings in the UI
   (or wait for the GCRA window); admin listener is separate and unaffected.
 - **Graceful shutdown on Ctrl+C/SIGTERM** — Pingora stops accepting new

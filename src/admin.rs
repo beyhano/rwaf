@@ -4,9 +4,9 @@ use crate::certs::{
 use crate::logs::{LogAction, LogQuery, entries_to_csv};
 use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
-    AdminAccount, CertSource, CertStatus, CertificateRecord, HostWafPolicy, HttpHealthCheckConfig,
-    PathRoute, ProxyHost, UpstreamScheme, UpstreamTarget, UpstreamTlsConfig, WafSettings,
-    normalize_domain, normalize_path_prefix,
+    AcmeSettings, AdminAccount, CertSource, CertStatus, CertificateRecord, HostWafPolicy,
+    HttpHealthCheckConfig, PathRoute, ProxyHost, UpstreamScheme, UpstreamTarget, UpstreamTlsConfig,
+    WafSettings, normalize_domain, normalize_path_prefix,
 };
 use crate::update::{UpdateError, UpdateResult, UpdateStatus};
 use argon2::{
@@ -680,6 +680,88 @@ struct UploadCertificateRequest {
     key_pem: String,
 }
 
+async fn get_acme_settings(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&state, &headers)?;
+    let snapshot = state.runtime.state.load();
+    let settings = snapshot.acme.clone().unwrap_or_default();
+    let email = settings
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let directory_url = settings
+        .directory_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    Ok(Json(json!({
+        "email": email,
+        "directory_url": directory_url,
+        "configured": email.is_some(),
+    })))
+}
+
+async fn update_acme_settings(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Result<Json<AcmeSettings>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let AcmeSettings {
+        email,
+        directory_url,
+    } = parse_json(payload)?;
+    let normalized = AcmeSettings {
+        email: email.and_then(|value| {
+            let trimmed = value.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        }),
+        directory_url: directory_url.and_then(|value| {
+            let trimmed = value.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        }),
+    };
+    let saved = state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            next.acme = Some(normalized);
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
+    let settings = saved.acme.unwrap_or_default();
+    let email = settings
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let directory_url = settings
+        .directory_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    Ok(Json(json!({
+        "email": email,
+        "directory_url": directory_url,
+        "configured": email.is_some(),
+    })))
+}
+
 #[derive(Debug, Deserialize)]
 struct AcmeCertificateRequest {
     domains: Vec<String>,
@@ -1066,9 +1148,9 @@ async fn request_acme_certificate(
 ) -> Result<Response, ApiError> {
     require_admin_mutation(&state, &headers)?;
     let AcmeCertificateRequest { domains } = parse_json(payload)?;
-    if state.runtime.acme.is_none() {
+    if state.runtime.acme_config().is_none() {
         return Err(ApiError::bad_request(
-            "acme is not configured (set acme.email in config.json)",
+            "acme is not configured (set ACME email in Admin Settings)",
         ));
     }
     let domains = crate::acme::normalize_and_validate_domains(&domains)
@@ -1287,6 +1369,10 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
         .route("/api/certificates/acme", post(request_acme_certificate))
         .route("/api/certificates/{id}", delete(delete_certificate))
         .route("/api/settings", get(get_settings).put(update_settings))
+        .route(
+            "/api/acme/settings",
+            get(get_acme_settings).put(update_acme_settings),
+        )
         .route("/api/logs", get(get_logs).delete(clear_logs))
         .route("/api/logs/export", get(export_logs))
         .route("/api/alerts/history", get(alert_history))
@@ -3489,6 +3575,117 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn acme_settings_get_put_validation_and_disable() {
+        let app = TestApp::new("acme-settings");
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/acme/settings",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["configured"], Value::Bool(false));
+        assert!(body["email"].is_null());
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            "/api/acme/settings",
+            Some(json!({ "email": "ops@example.com" })),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            "/api/acme/settings",
+            Some(json!({ "email": "not-an-email" })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            "/api/acme/settings",
+            Some(json!({
+                "email": null,
+                "directory_url": "https://acme-staging-v02.api.letsencrypt.org/directory"
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::PUT,
+            "/api/acme/settings",
+            Some(json!({
+                "email": " ops@example.com ",
+                "directory_url": "https://acme-staging-v02.api.letsencrypt.org/directory"
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["configured"], Value::Bool(true));
+        assert_eq!(body["email"], "ops@example.com");
+        assert_eq!(
+            body["directory_url"],
+            "https://acme-staging-v02.api.letsencrypt.org/directory"
+        );
+        let state_cfg = app
+            .runtime
+            .state
+            .load()
+            .acme
+            .clone()
+            .expect("acme settings persisted");
+        assert_eq!(state_cfg.email.as_deref(), Some("ops@example.com"));
+        let acme_cfg = app.runtime.acme_config().expect("acme configured live");
+        assert_eq!(acme_cfg.email, "ops@example.com");
+        assert_eq!(
+            acme_cfg.directory_url.as_deref(),
+            Some("https://acme-staging-v02.api.letsencrypt.org/directory")
+        );
+        assert_eq!(
+            persisted_state(&app.path)
+                .acme
+                .expect("persisted acme")
+                .email
+                .as_deref(),
+            Some("ops@example.com")
+        );
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::PUT,
+            "/api/acme/settings",
+            Some(json!({ "email": null, "directory_url": null })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["configured"], Value::Bool(false));
+        assert!(app.runtime.acme_config().is_none());
+        assert!(persisted_state(&app.path).acme.is_some());
+    }
+
+    #[tokio::test]
     async fn acme_request_requires_auth_csrf_and_config() {
         let app = TestApp::new("acme-auth");
         let request_body = json!({ "domains": ["acme.test"] });
@@ -3540,7 +3737,7 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(
             body["error"],
-            "acme is not configured (set acme.email in config.json)"
+            "acme is not configured (set ACME email in Admin Settings)"
         );
         assert!(app.runtime.state.load().certificates.is_empty());
         assert!(persisted_state(&app.path).certificates.is_empty());

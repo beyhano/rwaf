@@ -43,7 +43,10 @@ impl fmt::Display for AcmeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AcmeError::NotConfigured => {
-                write!(f, "acme is not configured (set acme.email in config.json)")
+                write!(
+                    f,
+                    "acme is not configured (set ACME email in Admin Settings)"
+                )
             }
             AcmeError::InvalidDomains(message) => write!(f, "invalid acme domains: {message}"),
             AcmeError::MissingChallenge(domain) => {
@@ -432,7 +435,7 @@ pub fn mark_renewal_failed(
 /// updating the persisted record to Active or Error. Never logs certificate
 /// private keys or account credentials.
 pub async fn run_issuance(runtime: Arc<Runtime>, certificate_id: String) {
-    let Some(acme) = runtime.acme.clone() else {
+    let Some(acme) = runtime.acme_config() else {
         let message = AcmeError::NotConfigured.to_string();
         tracing::error!(
             certificate_id = %certificate_id,
@@ -535,7 +538,7 @@ fn current_unix_time() -> Result<i64, AcmeError> {
 /// failed renewal records `last_error` on the certificate but leaves its
 /// active certificate material intact so traffic continues to be served.
 pub async fn check_and_renew(runtime: &Arc<Runtime>) -> Result<(), AcmeError> {
-    let Some(acme) = runtime.acme.clone() else {
+    let Some(acme) = runtime.acme_config() else {
         return Ok(());
     };
     let now_unix = current_unix_time()?;
@@ -614,7 +617,7 @@ pub async fn renewal_loop(runtime: Arc<Runtime>) {
 mod tests {
     use super::*;
     use crate::runtime::Runtime;
-    use crate::state::{AppState, CertificateRecord};
+    use crate::state::{AcmeSettings, AppState, CertificateRecord};
     use crate::store::{JsonStore, StateStore};
     use rcgen::{CertificateParams, KeyPair};
     use std::fs;
@@ -704,8 +707,18 @@ mod tests {
     ) -> (TempDir, PathBuf, Arc<Runtime>) {
         let dir = TempDir::new(label);
         let path = dir.join("state.json");
-        let runtime =
-            Arc::new(Runtime::load(Box::new(JsonStore::new(&path)), acme).expect("load runtime"));
+        let runtime = Arc::new(
+            Runtime::load(Box::new(JsonStore::new(&path)), acme.clone()).expect("load runtime"),
+        );
+        let mut state = state;
+        if state.acme.is_none()
+            && let Some(cfg) = acme
+        {
+            state.acme = Some(AcmeSettings {
+                email: Some(cfg.email),
+                directory_url: cfg.directory_url,
+            });
+        }
         runtime.apply(state).expect("apply state");
         (dir, path, runtime)
     }

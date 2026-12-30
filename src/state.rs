@@ -95,6 +95,14 @@ impl<'de> Deserialize<'de> for IpEntry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcmeSettings {
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub directory_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppState {
     #[serde(default)]
     pub admin: Option<AdminAccount>,
@@ -104,6 +112,8 @@ pub struct AppState {
     pub certificates: Vec<CertificateRecord>,
     #[serde(default)]
     pub settings: WafSettings,
+    #[serde(default)]
+    pub acme: Option<AcmeSettings>,
     #[serde(default)]
     pub acme_account: Option<String>,
     #[serde(default)]
@@ -733,6 +743,48 @@ pub fn normalize_domain(input: &str) -> String {
     input.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
+fn validate_acme_settings(settings: &AcmeSettings) -> Result<(), StateError> {
+    let email = settings
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(raw) = settings.email.as_deref() {
+        let trimmed = raw.trim();
+        if raw.bytes().any(|b| b.is_ascii_control())
+            || trimmed.is_empty()
+            || !trimmed.is_ascii()
+            || trimmed.len() > 254
+            || trimmed.bytes().any(|b| b.is_ascii_whitespace())
+            || !trimmed.contains('@')
+        {
+            return Err(StateError::Invalid(
+                "acme.email must be a valid email address".to_string(),
+            ));
+        }
+    }
+    if let Some(raw) = settings.directory_url.as_deref() {
+        let trimmed = raw.trim();
+        if raw.bytes().any(|b| b.is_ascii_control())
+            || trimmed.is_empty()
+            || !trimmed.is_ascii()
+            || trimmed.bytes().any(|b| b.is_ascii_whitespace())
+            || !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        {
+            return Err(StateError::Invalid(
+                "acme.directory_url must be an http:// or https:// URL without whitespace"
+                    .to_string(),
+            ));
+        }
+        if email.is_none() {
+            return Err(StateError::Invalid(
+                "acme.email is required when acme.directory_url is set".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_domain(domain: &str, context: &str) -> Result<String, StateError> {
     let trimmed = domain.trim();
     if trimmed.is_empty() {
@@ -861,11 +913,10 @@ fn validate_alerting(settings: &AlertingSettings) -> Result<(), StateError> {
         .filter(|value| !value.is_empty());
     if let Some(raw) = settings.webhook_url.as_deref() {
         let trimmed = raw.trim();
-        if trimmed.is_empty()
+        if raw.bytes().any(|b| b.is_ascii_control())
+            || trimmed.is_empty()
             || !trimmed.is_ascii()
-            || trimmed
-                .bytes()
-                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            || trimmed.bytes().any(|b| b.is_ascii_whitespace())
             || !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
         {
             return Err(StateError::Invalid(
@@ -1035,6 +1086,10 @@ impl AppState {
                     "admin password_hash must be an argon2 phc string".to_string(),
                 ));
             }
+        }
+
+        if let Some(acme) = &self.acme {
+            validate_acme_settings(acme)?;
         }
 
         let mut certificates_by_id: HashMap<&str, &CertificateRecord> = HashMap::new();
@@ -1523,6 +1578,7 @@ mod tests {
                 alerting: AlertingSettings::default(),
             },
             acme_account: None,
+            acme: None,
             challenge_secret: None,
         }
     }
@@ -1927,6 +1983,77 @@ mod tests {
         state.settings.rate_limit.uri_requests_per_second = Some(10);
         state.settings.rate_limit.uri_burst_size = Some(20);
         assert!(state.validate().is_ok());
+    }
+
+    #[test]
+    fn validates_acme_settings_and_legacy_defaults() {
+        let mut ok = valid_state();
+        ok.acme = Some(AcmeSettings {
+            email: Some("ops@example.com".to_string()),
+            directory_url: Some(
+                "https://acme-staging-v02.api.letsencrypt.org/directory".to_string(),
+            ),
+        });
+        assert!(ok.validate().is_ok());
+
+        let mut email_only = valid_state();
+        email_only.acme = Some(AcmeSettings {
+            email: Some("admin@example.com".to_string()),
+            directory_url: None,
+        });
+        assert!(email_only.validate().is_ok());
+
+        let mut disabled = valid_state();
+        disabled.acme = Some(AcmeSettings::default());
+        assert!(disabled.validate().is_ok());
+        assert!(AppState::default().acme.is_none());
+
+        for email in [
+            "",
+            "   ",
+            "not-an-email",
+            "bad email@example.com",
+            "a@b\r\n",
+        ] {
+            for with_dir in [None, Some("https://acme.example.test/directory")] {
+                let mut bad = valid_state();
+                bad.acme = Some(AcmeSettings {
+                    email: Some(email.to_string()),
+                    directory_url: with_dir.map(str::to_string),
+                });
+                assert!(
+                    matches!(bad.validate(), Err(StateError::Invalid(_))),
+                    "expected email {email:?} dir {with_dir:?} rejected"
+                );
+            }
+        }
+        for url in [
+            "",
+            "   ",
+            "ftp://acme.example.test/directory",
+            "https://bad url",
+            "https://bad\r\n",
+        ] {
+            let mut bad = valid_state();
+            bad.acme = Some(AcmeSettings {
+                email: Some("admin@example.com".to_string()),
+                directory_url: Some(url.to_string()),
+            });
+            assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
+        }
+        let mut dir_without_email = valid_state();
+        dir_without_email.acme = Some(AcmeSettings {
+            email: None,
+            directory_url: Some("https://acme.example.test/directory".to_string()),
+        });
+        assert!(matches!(
+            dir_without_email.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        let legacy: AppState = serde_json::from_str("{}").unwrap();
+        assert!(legacy.acme.is_none());
+        assert!(legacy.validate().is_ok());
     }
 
     #[test]

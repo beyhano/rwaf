@@ -4,6 +4,36 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.11.0] - 2026-12-30
+
+### Added
+
+- **Admin-managed ACME settings:** ACME account email and optional directory URL
+  now live in persisted `AppState.acme` and are edited in **Settings → Let's
+  Encrypt / ACME** instead of `config.json`. `GET /api/acme/settings` and
+  `PUT /api/acme/settings` (auth + CSRF) validate email/directory URL, persist
+  live, and allow disabling ACME by clearing the email.
+- **Live ACME configuration:** `Runtime::acme_config()` reads the current
+  persisted state for issuance and renewal (no restart needed after changing
+  Settings). Legacy `config.json` `acme` block is imported into state once when
+  state has no ACME block; an explicit disable in Settings is not resurrected
+  by the legacy config on restart.
+- **Settings UI:** Let's Encrypt / ACME section with email, directory URL
+  (default Let's Encrypt production / staging hint), validation, and
+  EN/TR/DE translations; host ACME hint now points to Settings.
+- Unit tests for ACME settings validation/API/disable, legacy config migration
+  and `Runtime::acme_config`; jsdom UI coverage for ACME settings; live E2E
+  suite covering admin ACME configuration, persistence, validation, disable,
+  and legacy config migration/disable persistence across restart.
+
+### Changed
+
+- `config.example.json` no longer contains an ACME email and enables the
+  `0.0.0.0:443` HTTPS listener; installer prompt points ACME setup to the admin
+  panel.
+- Version bumped to `0.11.0` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.10.0] - 2026-12-30
 
 ### Added

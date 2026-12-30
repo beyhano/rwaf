@@ -570,7 +570,17 @@
       "{label} must be an integer between {min} and {max}.": "{label} {min} ile {max} arasında bir tam sayı olmalıdır.",
       "Block alert window": "Blok alarm penceresi",
       "Alert cooldown": "Alarm bekleme süresi",
-      "Invalid reason in watched reasons list.": "İzlenen nedenler listesinde geçersiz neden."
+      "Invalid reason in watched reasons list.": "İzlenen nedenler listesinde geçersiz neden.",
+      "Let's Encrypt / ACME": "Let's Encrypt / ACME",
+      "Configure ACME HTTP-01 certificate issuance and renewal. Leave email empty to disable ACME; port 80 must be reachable from the internet.": "ACME HTTP-01 sertifika talebi ve yenilemesini yapılandır. ACME'yi devre dışı bırakmak için e-postayı boş bırakın; 80 portu internetten erişilebilir olmalıdır.",
+      "ACME account email": "ACME hesap e-postası",
+      "Required for Let's Encrypt issuance and renewal notifications.": "Let's Encrypt sertifika talebi ve yenileme bildirimleri için gereklidir.",
+      "ACME directory URL": "ACME dizin URL'si",
+      "Leave empty for Let's Encrypt production; use the staging directory for testing.": "Let's Encrypt production için boş bırakın; test için staging dizinini kullanın.",
+      "ACME email must be a valid email address.": "ACME e-postası geçerli bir e-posta adresi olmalıdır.",
+      "ACME directory URL must start with http:// or https:// and contain no whitespace.": "ACME dizin URL'si http:// veya https:// ile başlamalı ve boşluk içermemelidir.",
+      "ACME email is required when a directory URL is set.": "Bir dizin URL'si ayarlandığında ACME e-postası gereklidir.",
+      "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires ACME email configured in Settings and port 80 reachable from the internet. An existing matching ACME certificate is reused.": "Host'u kaydeder ve yukarıdaki alan adları için bir Let's Encrypt (ACME HTTP-01) sertifikası ister. Ayarlar bölümünde ACME e-postası yapılandırılmış olmasını ve internetten 80 portuna erişilebilirliği gerektirir. Eşleşen mevcut bir ACME sertifikası yeniden kullanılır."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -1125,7 +1135,17 @@
       "{label} must be an integer between {min} and {max}.": "{label} muss eine ganze Zahl zwischen {min} und {max} sein.",
       "Block alert window": "Blockierungs-Alarmfenster",
       "Alert cooldown": "Alarm-Abklingzeit",
-      "Invalid reason in watched reasons list.": "Ungültiger Grund in der Liste der überwachten Gründe."
+      "Invalid reason in watched reasons list.": "Ungültiger Grund in der Liste der überwachten Gründe.",
+      "Let's Encrypt / ACME": "Let's Encrypt / ACME",
+      "Configure ACME HTTP-01 certificate issuance and renewal. Leave email empty to disable ACME; port 80 must be reachable from the internet.": "ACME-HTTP-01-Zertifikatsausstellung und -Erneuerung konfigurieren. E-Mail leer lassen, um ACME zu deaktivieren; Port 80 muss aus dem Internet erreichbar sein.",
+      "ACME account email": "ACME-Konto-E-Mail",
+      "Required for Let's Encrypt issuance and renewal notifications.": "Erforderlich für Let's-Encrypt-Ausstellung und Benachrichtigungen zur Erneuerung.",
+      "ACME directory URL": "ACME-Verzeichnis-URL",
+      "Leave empty for Let's Encrypt production; use the staging directory for testing.": "Leer lassen für Let's-Encrypt-Produktion; zum Testen das Staging-Verzeichnis verwenden.",
+      "ACME email must be a valid email address.": "Die ACME-E-Mail muss eine gültige E-Mail-Adresse sein.",
+      "ACME directory URL must start with http:// or https:// and contain no whitespace.": "Die ACME-Verzeichnis-URL muss mit http:// oder https:// beginnen und darf keine Leerzeichen enthalten.",
+      "ACME email is required when a directory URL is set.": "Bei gesetzter Verzeichnis-URL ist eine ACME-E-Mail erforderlich.",
+      "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires ACME email configured in Settings and port 80 reachable from the internet. An existing matching ACME certificate is reused.": "Speichert den Host und fordert ein Let's-Encrypt-(ACME-HTTP-01)-Zertifikat für die oben genannten Domains an. Erfordert in den Einstellungen konfigurierte ACME-E-Mail und Port 80 aus dem Internet erreichbar. Ein vorhandenes passendes ACME-Zertifikat wird wiederverwendet."
     }
   };
 
@@ -2818,7 +2838,7 @@
       "div",
       { class: "alert alert-info", role: "note" },
       el("p", {
-        text: "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires acme.email in config.json and port 80 reachable from the internet. An existing matching ACME certificate is reused.",
+        text: "Saves the host and requests a Let's Encrypt (ACME HTTP-01) certificate for the domains above. Requires ACME email configured in Settings and port 80 reachable from the internet. An existing matching ACME certificate is reused.",
       })
     );
 
@@ -4932,7 +4952,7 @@
 
   /* ---------- Settings ---------- */
 
-  function buildSettingsForm(settings) {
+  function buildSettingsForm(settings, acme) {
     const rate = settings && settings.rate_limit ? settings.rate_limit : {};
     const form = el("form", { class: "panel settings-form", novalidate: true });
     form.appendChild(
@@ -5572,6 +5592,51 @@
     );
     body.appendChild(responseProtectionSection);
 
+    const acmeCfg = acme || {};
+    const acmeEmailInput = el("input", {
+      id: "set-acme-email",
+      type: "email",
+      placeholder: "admin@example.com",
+      spellcheck: false,
+      autocomplete: "off",
+    });
+    if (acmeCfg.email) acmeEmailInput.value = String(acmeCfg.email);
+    const acmeDirectoryInput = el("input", {
+      id: "set-acme-directory",
+      type: "url",
+      placeholder: "https://acme-v02.api.letsencrypt.org/directory",
+      spellcheck: false,
+      autocomplete: "off",
+    });
+    if (acmeCfg.directory_url) acmeDirectoryInput.value = String(acmeCfg.directory_url);
+    const acmeSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-acme-title" },
+      el("h3", { id: "set-acme-title", text: "Let's Encrypt / ACME" }),
+      el(
+        "p",
+        {
+          class: "hint",
+          text: "Configure ACME HTTP-01 certificate issuance and renewal. Leave email empty to disable ACME; port 80 must be reachable from the internet.",
+        }
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-upstream" },
+        field(
+          "ACME account email",
+          acmeEmailInput,
+          "Required for Let's Encrypt issuance and renewal notifications."
+        ),
+        field(
+          "ACME directory URL",
+          acmeDirectoryInput,
+          "Leave empty for Let's Encrypt production; use the staging directory for testing."
+        )
+      )
+    );
+    body.appendChild(acmeSection);
+
     const alCfg = settings && settings.alerting ? settings.alerting : {};
     const alEnabledCheckbox = el("input", { id: "set-al-enabled", type: "checkbox" });
     alEnabledCheckbox.checked = Boolean(alCfg.enabled);
@@ -6018,6 +6083,33 @@
           return;
         }
       }
+      const acmeEmail = acmeEmailInput.value.trim();
+      const acmeDirectory = acmeDirectoryInput.value.trim();
+      if (
+        acmeEmail &&
+        (acmeEmail.length > 254 ||
+          !/^[^\s@]+@[^\s@]+$/.test(acmeEmail))
+      ) {
+        setFieldError(errorNode, "ACME email must be a valid email address.");
+        acmeEmailInput.focus();
+        return;
+      }
+      if (
+        acmeDirectory &&
+        (!/^https?:\/\/\S+$/.test(acmeDirectory) || /[\r\n]/.test(acmeDirectory))
+      ) {
+        setFieldError(
+          errorNode,
+          "ACME directory URL must start with http:// or https:// and contain no whitespace."
+        );
+        acmeDirectoryInput.focus();
+        return;
+      }
+      if (acmeDirectory && !acmeEmail) {
+        setFieldError(errorNode, "ACME email is required when a directory URL is set.");
+        acmeEmailInput.focus();
+        return;
+      }
       const alEnabled = alEnabledCheckbox.checked;
       const alWebhook = alWebhookInput.value.trim();
       const alToken = alTgTokenInput.value.trim();
@@ -6148,6 +6240,13 @@
       setPending(saveBtn, true, "Saving…", "Save settings");
       try {
         await api("/api/settings", { method: "PUT", body: payload });
+        await api("/api/acme/settings", {
+          method: "PUT",
+          body: {
+            email: acmeEmail || null,
+            directory_url: acmeDirectory || null,
+          },
+        });
         successNode.textContent = t("Settings saved and applied live.");
         successNode.hidden = false;
         toast("Settings saved and applied.", "ok");
@@ -6170,8 +6269,11 @@
     body.appendChild(loadingBlock("Loading settings…"));
 
     let settings;
+    let acme;
     try {
-      settings = await api("/api/settings");
+      const results = await Promise.all([api("/api/settings"), api("/api/acme/settings")]);
+      settings = results[0];
+      acme = results[1];
     } catch (err) {
       if (seq !== state.renderSeq || err.status === 401) return;
       clear(body);
@@ -6181,7 +6283,7 @@
     if (seq !== state.renderSeq) return;
     state.settings = settings;
     clear(body);
-    body.appendChild(buildSettingsForm(settings));
+    body.appendChild(buildSettingsForm(settings, acme));
   }
 
   /* ---------- Boot ---------- */

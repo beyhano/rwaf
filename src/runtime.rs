@@ -7,7 +7,7 @@ use crate::js_challenge::JsChallengeEngine;
 use crate::logs::{DEFAULT_RING_CAPACITY, LogStore};
 use crate::ratelimit::{DynamicGuard, GuardError, TrafficGuard};
 use crate::routes::{RouteBuildError, RouteTable};
-use crate::state::{AppState, StateError, WafSettings};
+use crate::state::{AcmeSettings, AppState, StateError, WafSettings};
 use crate::store::{StateStore, StoreError};
 use crate::waf::{WafEngine, WafError};
 use arc_swap::ArcSwap;
@@ -139,7 +139,6 @@ pub struct Runtime {
     pub alerts: Arc<AlertManager>,
     pub challenges: Arc<AcmeChallenges>,
     pub store: Arc<dyn StateStore>,
-    pub acme: Option<AcmeConfig>,
     write_lock: Mutex<()>,
 }
 
@@ -169,8 +168,32 @@ impl Runtime {
         geoip_config: Option<GeoIpConfig>,
         logs: Option<Arc<LogStore>>,
     ) -> Result<Self, RuntimeError> {
-        let state = store.load()?.unwrap_or_default();
+        let loaded = store.load()?;
+        let mut state = loaded.unwrap_or_default();
+        let mut seeded_acme = false;
+        // Legacy bootstrap compatibility: an ACME block in config.json is
+        // imported into persisted state only when the state has no ACME block
+        // at all. Once written, Admin Settings owns ACME configuration.
+        if state.acme.is_none()
+            && let Some(cfg) = &acme
+        {
+            let email = cfg.email.trim();
+            let directory_url = cfg
+                .directory_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(str::to_string);
+            state.acme = Some(AcmeSettings {
+                email: (!email.is_empty()).then(|| email.to_string()),
+                directory_url,
+            });
+            seeded_acme = true;
+        }
         state.validate()?;
+        if seeded_acme {
+            store.save(&state)?;
+        }
 
         let routes = RouteTable::try_from_state(&state)?;
         let certs = CertStore::from_state(&state)?;
@@ -199,8 +222,28 @@ impl Runtime {
             alerts,
             challenges: Arc::new(AcmeChallenges::new()),
             store,
-            acme,
             write_lock: Mutex::new(()),
+        })
+    }
+
+    /// Returns the active ACME configuration from persisted state. `None`
+    /// means ACME issuance/renewal is disabled (email empty or ACME block
+    /// absent). Admin Settings manages this live.
+    pub fn acme_config(&self) -> Option<AcmeConfig> {
+        let state = self.state.load();
+        let settings = state.acme.as_ref()?;
+        let email = settings.email.as_deref()?.trim();
+        if email.is_empty() {
+            return None;
+        }
+        Some(AcmeConfig {
+            email: email.to_string(),
+            directory_url: settings
+                .directory_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(str::to_string),
         })
     }
 
@@ -366,10 +409,10 @@ pub async fn sighup_reload_loop(runtime: Arc<Runtime>) {
 mod tests {
     use super::*;
     use crate::certs::{DynamicCertResolver, parse_cert_expiry};
-    use crate::config::{RuleConfig, RuleKind, RuleTarget};
+    use crate::config::{AcmeConfig, RuleConfig, RuleKind, RuleTarget};
     use crate::ratelimit::TrafficVerdict;
     use crate::state::{
-        AdminAccount, CertSource, CertStatus, CertificateRecord,
+        AcmeSettings, AdminAccount, CertSource, CertStatus, CertificateRecord,
         DEFAULT_BODY_INSPECTION_LIMIT_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES, ProxyHost,
         RateLimitSettings, SecurityHeadersSettings, UpstreamScheme, WafMode,
     };
@@ -501,6 +544,7 @@ mod tests {
                 alerting: crate::state::AlertingSettings::default(),
             },
             acme_account: None,
+            acme: None,
             challenge_secret: None,
         }
     }
@@ -713,6 +757,7 @@ mod tests {
             certificates: vec![active_cert("cert-1", &["example.test"])],
             settings: baseline_state().settings,
             acme_account: None,
+            acme: None,
             challenge_secret: None,
         };
         JsonStore::new(&path)
@@ -898,5 +943,78 @@ mod tests {
         assert!(runtime.reload_from_store().is_err());
         assert_eq!(runtime.state.load().settings.threshold, 11);
         assert_eq!(runtime.state.load().hosts.len(), 2);
+    }
+    #[test]
+    fn acme_config_migrates_legacy_config_once_and_tracks_live_state() {
+        let dir = TempDir::new("acme-config");
+        let path = dir.join("state.json");
+        let legacy = AcmeConfig {
+            email: "legacy@example.com".to_string(),
+            directory_url: Some(
+                "https://acme-staging-v02.api.letsencrypt.org/directory".to_string(),
+            ),
+        };
+        let runtime =
+            Runtime::load(Box::new(JsonStore::new(&path)), Some(legacy.clone())).expect("load");
+        let state_cfg = runtime
+            .state
+            .load()
+            .acme
+            .clone()
+            .expect("legacy acme imported");
+        assert_eq!(state_cfg.email.as_deref(), Some("legacy@example.com"));
+        let effective = runtime.acme_config().expect("acme configured");
+        assert_eq!(effective.email, "legacy@example.com");
+        assert_eq!(
+            effective.directory_url.as_deref(),
+            Some("https://acme-staging-v02.api.letsencrypt.org/directory")
+        );
+        let persisted = JsonStore::new(&path)
+            .load()
+            .expect("load")
+            .expect("persisted");
+        assert_eq!(
+            persisted.acme.expect("persisted acme").email.as_deref(),
+            Some("legacy@example.com")
+        );
+
+        let mut disabled = baseline_state();
+        disabled.acme = Some(AcmeSettings {
+            email: None,
+            directory_url: None,
+        });
+        runtime.apply(disabled).expect("disable acme live");
+        assert!(runtime.acme_config().is_none());
+        let persisted = JsonStore::new(&path)
+            .load()
+            .expect("load")
+            .expect("persisted");
+        assert!(persisted.acme.is_some());
+        assert!(
+            runtime
+                .state
+                .load()
+                .acme
+                .as_ref()
+                .expect("explicit block")
+                .email
+                .is_none()
+        );
+        drop(runtime);
+
+        // Restart with the same legacy config must respect the explicit disable.
+        let restarted =
+            Runtime::load(Box::new(JsonStore::new(&path)), Some(legacy)).expect("reload");
+        assert!(restarted.acme_config().is_none());
+        assert!(
+            restarted
+                .state
+                .load()
+                .acme
+                .as_ref()
+                .expect("block")
+                .email
+                .is_none()
+        );
     }
 }

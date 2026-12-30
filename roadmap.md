@@ -1,6 +1,6 @@
 # rwaf Roadmap
 
-Status as of v0.10.0 (2026-12-30).
+Status as of v0.11.0 (2026-12-30).
 
 ## Completed
 
@@ -65,6 +65,16 @@ Status as of v0.10.0 (2026-12-30).
 - [x] **Dashboard traffic summary:** total/blocked/monitored cards and Recent
   attacks panel; `/api/status` exposes all log counters.
 - [x] Unit, jsdom and live E2E tests, docs/changelog/version `0.10.0`.
+
+## Completed in v0.11.0 — Admin-managed ACME settings
+
+- [x] ACME email and optional directory URL persisted in `AppState.acme`,
+  managed from Admin Settings → Let's Encrypt / ACME with live apply; legacy
+  `config.json` `acme` block migrated once and explicit disable preserved.
+- [x] `GET/PUT /api/acme/settings`, validation, disable via empty email,
+  issuance/renewal read live `Runtime::acme_config()` without restart.
+- [x] UI section + EN/TR/DE translations, config example updated, unit/jsdom/
+  live E2E tests, docs/changelog/version `0.11.0`.
 
 ## Deferred / known limitations
 
