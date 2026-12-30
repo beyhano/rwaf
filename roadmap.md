@@ -1,6 +1,6 @@
 # rwaf Roadmap
 
-Status as of v0.11.0 (2026-12-30).
+Status as of v0.11.1 (2026-12-30).
 
 ## Completed
 
@@ -75,6 +75,15 @@ Status as of v0.11.0 (2026-12-30).
   issuance/renewal read live `Runtime::acme_config()` without restart.
 - [x] UI section + EN/TR/DE translations, config example updated, unit/jsdom/
   live E2E tests, docs/changelog/version `0.11.0`.
+
+## Completed in v0.11.1 — Apache-2.0 licensing
+
+- [x] Added official Apache-2.0 `LICENSE`, `NOTICE`, `Cargo.toml` license
+  metadata, README license section/badge, SPDX copyright headers across source
+  files and scripts, and inclusion of license files in release archives and
+  installer documentation copies.
+- [x] Dependency license audit (`cargo metadata --locked`, 364 packages, no
+  missing license, no mandatory copyleft); CI passed; release `v0.11.1`.
 
 ## Deferred / known limitations
 

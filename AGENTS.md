@@ -268,7 +268,7 @@ items.
 | `src/web.rs` | Embedded Axum default router + server lifecycle (bind errors surfaced cleanly) |
 | `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`) with Türkçe/English/Deutsch i18n, compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |
-| `README.md` / `CHANGELOG.md` / `roadmap.md` | User documentation: features, setup, install, release notes, roadmap |
+| `README.md` / `CHANGELOG.md` / `roadmap.md` / `LICENSE` / `NOTICE` | User documentation, release notes, roadmap and Apache-2.0 license files |
 | `install.sh` / `install.ps1` | Linux (systemd or OpenRC service / local) and Windows (Scheduled Task) release installers |
 | `dev.sh` | Linux source-checkout launcher (build + setcap + run) |
 

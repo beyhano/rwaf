@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.11.1] - 2026-12-30
+
+### Changed
+
+- **Apache-2.0 licensing:** added official `LICENSE` file and `NOTICE`
+  (`Copyright 2026 Beyhan Oğur`), `license = "Apache-2.0"` in `Cargo.toml`,
+  README license badge and License section, SPDX copyright headers in source
+  files/scripts, and included `LICENSE`/`NOTICE` in release archives and
+  installer documentation copies.
+- Version bumped to `0.11.1` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.11.0] - 2026-12-30
 
 ### Added
