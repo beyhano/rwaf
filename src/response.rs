@@ -45,6 +45,8 @@ fn status_title(status: u16) -> &'static str {
         404 => "Not Found",
         413 => "Payload Too Large",
         429 => "Too Many Requests",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "Request Blocked",
     }
 }
@@ -57,6 +59,9 @@ fn status_message(status: u16, reason: &str) -> &'static str {
         (403, "blacklist") => "Your IP address has been blocked by the server security policy.",
         (403, "ip_feed") => "Your IP address is blocked by an active IP threat feed.",
         (403, "geoip") => "Access from your region is not permitted by the security policy.",
+        (503, "icap_unavailable") => {
+            "The external content inspection service is currently unavailable."
+        }
         (403, "js_challenge") => "Browser verification is required before accessing this resource.",
         (403, "invalid_challenge") => {
             "Browser verification failed or expired. Please reload and try again."

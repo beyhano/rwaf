@@ -118,7 +118,9 @@ Single process, single binary:
      requests are silently routed to the decoy upstream with
      `X-Rwaf-Honeypot: 1` and logged as `action: "honeypot"`.
    - Upstream selection (`upstream_peer`): selected default/path pool picks a
-     round-robin healthy endpoint, applies per-pool timeouts, and configures
+     round-robin healthy endpoint, applies per-pool timeouts, Pingora connection
+     pool tuning (`settings.connection_pool`: idle timeout and TCP keepalive),
+     and configures
      HTTPS with optional SNI, custom CA, mTLS client cert/key, and explicit
      `insecure_skip_verify` (disables backend cert/hostname verification for
      that host/path pool); connect failures mark the endpoint unhealthy and
@@ -177,7 +179,20 @@ Single process, single binary:
    state-file watcher and a Unix `SIGHUP` handler for immediate reload (invalid
    files are logged and ignored). Logs (ring + `logs.redb`) are separate;
    request logs carry UUIDv4 `request_id`.
-6. **ACME HTTP-01 issuance and renewal** — ACME account email and directory URL
+6. **ICAP client and server** — optional global `settings.icap.client` sends
+   requests through an external ICAP server (`REQMOD`, allow 204 / modified
+   request headers / encapsulated HTTP block response) and response bodies
+   through `RESPMOD` (body replacement; response status/header changes not yet
+   applied; sync blocking call in response body filter for the initial pass).
+   `config.json` `icap.listen` starts the built-in ICAP server (OPTIONS/REQMOD
+   WAF block or allow/RESPMOD response leak masking).
+7. **Logging and optional syslog** — structured JSON tracing logs go to
+   stdout (journald / OpenRC log file), request logs stay in the ring buffer +
+   `logs.redb` with Admin Logs/export/alerts, and an optional live-reloaded
+   syslog sink (`settings.syslog`) forwards application and/or request logs over
+   UDP, TCP, or TLS (RFC5424 or raw JSON). The syslog worker is asynchronous and
+   bounded; failures never block requests and never disable existing logs.
+8. **ACME HTTP-01 issuance and renewal** — ACME account email and directory URL
    live in persisted `AppState.acme` (Admin → Settings → Let's Encrypt / ACME;
    legacy `config.json` `acme` seeds state only when state has no ACME block).
    `Runtime::acme_config` reads the live state. `src/acme.rs` creates/restores
@@ -186,12 +201,12 @@ Single process, single binary:
    loop (initial delay 60s, then every 12h; renews active ACME certs within 30
    days). `main` spawns the renewal loop on a dedicated Tokio runtime kept alive
    for the process.
-7. **Startup order** — initialize JSON tracing → load config (`RWAF_CONFIG` env or
+9. **Startup order** — initialize JSON tracing → load config (`RWAF_CONFIG` env or
    `./config.json`) → open state store → `Runtime::load` (state defaults/validate,
    build routes/certs/WAF/guard) → build proxy → start embedded web server → start
-   admin server → spawn ACME renewal, IP feed refresh, health-check,
-   state-file watcher and `SIGHUP` reload tasks on the background runtime → start
-   Pingora server
+   admin server → spawn ACME renewal, IP feed refresh, optional ICAP server
+   listener, health-check, state-file watcher and `SIGHUP` reload tasks on the
+   background runtime → start Pingora server
    (HTTP/HTTPS listeners) → `run_forever`. Startup failures return/log structured
    errors, not panics. When `RWAF_MANAGED=1` (installer service units) a
    successful admin-UI self-update triggers a graceful Pingora shutdown through
@@ -218,12 +233,15 @@ Bootstrap-only schema (`serde(deny_unknown_fields)`):
   `directory_url` defaults to Let's Encrypt production; HTTP-01 requires
   `http_listen` reachable on port 80.
 - `geoip`: optional `{ db_path }` for `.mmdb` country rules; `logs`: optional
-  `{ path?, max_entries?, ring_capacity? }` for `logs.redb`/ring buffer.
+  `{ path?, max_entries?, ring_capacity? }` for `logs.redb`/ring buffer;
+  `icap`: optional `{ listen }` starts the built-in ICAP server listener.
 - Validation: at least one of `http_listen`/`https` is required, `storage.path`
   non-empty, ACME email/directory URL non-empty when set.
 - **WAF/rate-limit/header/honeypot settings are no longer in config.** Threshold,
   rules, rate limits, CIDR allow/block/trusted proxies, remote IP feeds
-  (`ip_feeds` + cached last-good entries), WAF mode/rule/body
+  (`ip_feeds` + cached last-good entries), syslog forwarding (`syslog`), ICAP
+  client settings (`icap.client`), connection pool tuning (`connection_pool`),
+  WAF mode/rule/body
   inspection, request header cleanup, honeypot, GeoIP country rules, JS challenge
   policy, response security headers, path-routed hosts, and backend TLS/mTLS
   live in persisted `AppState` and are edited via the admin UI/API; defaults
@@ -260,7 +278,9 @@ items.
 | `src/routes.rs` | `RouteTable` from enabled proxy hosts, path-route longest-prefix matching, upstream pools (round-robin/failover), TCP/HTTP(S) health check loop, pool TLS/mTLS |
 | `src/runtime.rs` | `Runtime` snapshot, live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard/alerts), `acme_config` live state reader, `reload_from_store`, state-file watcher and SIGHUP reload loops |
 | `src/feeds.rs` | Remote IP threat feed parsing (`spamhaus_drop`/`plain`), conditional HTTPS fetch, last-good cache status, manual/background refresh loop and live guard updates |
-| `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, ACME settings API, logs/analytics/export API, alert history/test API, embedded SPA assets |
+| `src/syslog.rs` | Optional async syslog sink (UDP/TCP/TLS, RFC5424/JSON), settings apply, tracing tee writer, structured request log forwarding |
+| `src/icap.rs` | ICAP REQMOD/RESPMOD protocol parser/builder, async/sync client exchange, live client settings service, built-in ICAP server loop with WAF/response-leak handling |
+| `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, routing status API, ACME settings API, logs/analytics/export API, alert history/test API, embedded SPA assets |
 | `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
 | `src/update.rs` | Version constant usage, GitHub release check, platform asset mapping, archive binary extraction, atomic binary replacement (self-update), `restarting` result flag |
 | `src/geoip.rs` | Optional MaxMind `.mmdb` GeoIP country evaluation and live swap |

@@ -337,7 +337,7 @@
       "Content-Security-Policy": "Content-Security-Policy",
       "Optional CSP header value. Leave empty to omit.": "İsteğe bağlı CSP başlık değeri. Göndermemek için boş bırakın.",
       "Header value must not contain CR or LF characters.": "Başlık değeri CR veya LF karakteri içermemelidir.",
-      "Additional upstreams (host:port)": "Ek üst kaynaklar (host:port)",
+      "Additional upstreams (host:port)": "Ek upstream'ler (host:port)",
       "Optional backup/load-balanced targets, one host:port per line (round-robin with failover).": "İsteğe bağlı yedek/yük dengeleme hedefleri, satır başına bir host:port (round-robin + failover).",
       "Connect timeout (ms)": "Bağlantı zaman aşımı (ms)",
       "Default 5000 ms.": "Varsayılan 5000 ms.",
@@ -610,7 +610,143 @@
       "Not active yet": "Henüz etkin değil",
       "IP feed name is required.": "IP akışı adı zorunludur.",
       "IP feed URL must start with http:// or https:// and contain no whitespace.": "IP akışı URL'si http:// veya https:// ile başlamalı ve boşluk içermemelidir.",
-      "IP feed refresh hours must be an integer between 1 and 168.": "IP akışı yenileme saati 1 ile 168 arasında bir tam sayı olmalıdır."
+      "IP feed refresh hours must be an integer between 1 and 168.": "IP akışı yenileme saati 1 ile 168 arasında bir tam sayı olmalıdır.",
+      "Syslog": "Syslog",
+      "Forward application and request logs to an external syslog server in addition to existing stdout/file logs, admin logs, and exports.": "Uygulama ve istek loglarını mevcut stdout/dosya logları, yönetici logları ve dışa aktarmalara ek olarak harici bir syslog sunucusuna ilet.",
+      "Enable syslog": "Syslog'u etkinleştir",
+      "Syslog is optional; existing logging remains active.": "Syslog isteğe bağlıdır; mevcut loglama etkin kalır.",
+      "Syslog host": "Syslog sunucusu",
+      "Hostname or IP of the syslog server.": "Syslog sunucusunun hostname veya IP adresi.",
+      "Syslog port": "Syslog portu",
+      "UDP/TCP port (514 is standard).": "UDP/TCP portu (514 standarttır).",
+      "Syslog protocol": "Syslog protokolü",
+      "UDP datagrams, TCP lines, or TLS over TCP.": "UDP datagramları, TCP satırları veya TCP üzerinden TLS.",
+      "Syslog format": "Syslog biçimi",
+      "RFC5424 header with JSON message, or raw JSON line.": "JSON mesajlı RFC5424 başlığı veya ham JSON satırı.",
+      "RFC5424 (JSON message)": "RFC5424 (JSON mesaj)",
+      "Raw JSON line": "Ham JSON satırı",
+      "Syslog facility": "Syslog facility",
+      "Syslog facility used in the PRI value.": "PRI değerinde kullanılan syslog facility.",
+      "Syslog app name": "Syslog uygulama adı",
+      "APP-NAME value in the syslog header.": "Syslog başlığındaki APP-NAME değeri.",
+      "Send application logs": "Uygulama loglarını gönder",
+      "Mirror structured tracing logs to syslog.": "Yapılandırılmış tracing loglarını syslog'a yansıt.",
+      "Send request logs": "İstek loglarını gönder",
+      "Send structured access/request log entries to syslog.": "Yapılandırılmış erişim/istek log kayıtlarını syslog'a gönder.",
+      "Skip TLS certificate verification (insecure)": "TLS sertifika doğrulamasını atla (güvensiz)",
+      "Only for self-signed syslog TLS endpoints. Prefer a trusted certificate.": "Yalnızca self-signed syslog TLS uç noktaları için. Güvenilir bir sertifika tercih edin.",
+      "Syslog host must be a non-empty hostname or IP without whitespace.": "Syslog sunucusu boşluk içermeyen boş olmayan bir hostname veya IP olmalıdır.",
+      "Syslog port must be an integer between 1 and 65535.": "Syslog portu 1 ile 65535 arasında bir tam sayı olmalıdır.",
+      "Syslog app name must be 1-48 ASCII letters, digits, '.', '_' or '-'.": "Syslog uygulama adı 1-48 ASCII harf, rakam, '.', '_' veya '-' olmalıdır.",
+      "ICAP": "ICAP",
+      "Send requests/responses to an external ICAP server (REQMOD/RESPMOD) for content inspection. The built-in ICAP server listener is enabled with the bootstrap config.json icap.listen option.": "İçerik incelemesi için istekleri/yanıtları harici bir ICAP sunucusuna (REQMOD/RESPMOD) gönder. Yerleşik ICAP sunucu dinleyicisi bootstrap config.json icap.listen seçeneğiyle etkinleştirilir.",
+      "Enable ICAP client": "ICAP istemcisini etkinleştir",
+      "Optional; existing local WAF and response inspection stay active.": "İsteğe bağlıdır; mevcut yerel WAF ve yanıt incelemesi etkin kalır.",
+      "ICAP server host": "ICAP sunucusu",
+      "Hostname or IP of the ICAP server.": "ICAP sunucusunun hostname veya IP adresi.",
+      "ICAP server port": "ICAP sunucu portu",
+      "ICAP TCP port (1344 is standard).": "ICAP TCP portu (1344 standarttır).",
+      "ICAP timeout (ms)": "ICAP zaman aşımı (ms)",
+      "Request timeout in milliseconds (100–60000).": "Milisaniye cinsinden istek zaman aşımı (100–60000).",
+      "REQMOD service path": "REQMOD servis yolu",
+      "ICAP URI path used for request modification.": "İstek değiştirme için kullanılan ICAP URI yolu.",
+      "RESPMOD service path": "RESPMOD servis yolu",
+      "ICAP URI path used for response modification.": "Yanıt değiştirme için kullanılan ICAP URI yolu.",
+      "Max ICAP body (bytes)": "Maks. ICAP gövdesi (bayt)",
+      "Bodies larger than this are not sent to ICAP (1024–67108864).": "Bu değerden büyük gövdeler ICAP'a gönderilmez (1024–67108864).",
+      "REQMOD (request inspection)": "REQMOD (istek incelemesi)",
+      "Inspect requests through the ICAP server before forwarding.": "İstekleri iletmeden önce ICAP sunucusu üzerinden incele.",
+      "RESPMOD (response inspection)": "RESPMOD (yanıt incelemesi)",
+      "Inspect response bodies through the ICAP server.": "Yanıt gövdelerini ICAP sunucusu üzerinden incele.",
+      "Fail open on ICAP errors": "ICAP hatalarında devam et (fail-open)",
+      "If ICAP is unreachable/errors, continue normally instead of returning 503.": "ICAP erişilemezse veya hata verirse 503 döndürmek yerine normal devam et.",
+      "ICAP host must be a non-empty hostname or IP without whitespace.": "ICAP sunucusu boşluk içermeyen boş olmayan bir hostname veya IP olmalıdır.",
+      "ICAP port must be an integer between 1 and 65535.": "ICAP portu 1 ile 65535 arasında bir tam sayı olmalıdır.",
+      "ICAP timeout must be an integer between 100 and 60000 ms.": "ICAP zaman aşımı 100 ile 60000 ms arasında bir tam sayı olmalıdır.",
+      "ICAP max body must be between 1024 and 67108864 bytes.": "ICAP maks. gövde 1024 ile 67108864 bayt arasında olmalıdır.",
+      "REQMOD service path must start with '/' and contain no whitespace.": "REQMOD servis yolu '/' ile başlamalı ve boşluk içermemelidir.",
+      "RESPMOD service path must start with '/' and contain no whitespace.": "RESPMOD servis yolu '/' ile başlamalı ve boşluk içermemelidir.",
+      "Load Balancing": "Yük Dengeleme",
+      "Health Checks": "Sağlık Kontrolleri",
+      "Connection Pooling": "Bağlantı Havuzu",
+      "Rate Limiting": "Hız Sınırlama",
+      "Traffic": "Trafik",
+      "Inspect upstream pools and edit round-robin/failover targets and pool timeouts per host.": "Upstream havuzlarını inceleyin; host başına round-robin/failover hedeflerini ve havuz zaman aşımlarını düzenleyin.",
+      "Loading load balancing…": "Yük dengeleme yükleniyor…",
+      "Failed to load load balancing.": "Yük dengeleme yüklenemedi.",
+      "Upstream pools": "Upstream havuzları",
+      "Add a proxy host first, then configure its upstream pool here.": "Önce bir proxy host ekleyin, ardından upstream havuzunu buradan yapılandırın.",
+      "Pool": "Havuz",
+      "Algorithm": "Algoritma",
+      "Upstreams / health": "Upstream'ler / sağlık",
+      "default": "varsayılan",
+      "round-robin + failover": "round-robin + failover",
+      "Edit pool": "Havuzu düzenle",
+      "↳ path route": "↳ path kuralı",
+      "Edit in Proxy Hosts": "Proxy Hosts içinde düzenle",
+      "Edit upstream pool": "Upstream havuzunu düzenle",
+      "Requests use round-robin over healthy upstreams with failover to the next untried endpoint.": "İstekler sağlıklı upstream'ler üzerinde round-robin ile dağıtılır ve denenmemiş sonraki uç noktaya failover yapılır.",
+      "Primary upstream": "Birincil upstream",
+      "One target per line; leave empty to use only the primary upstream.": "Satır başına bir hedef; yalnızca birincil upstream için boş bırakın.",
+      "Load balancing settings saved.": "Yük dengeleme ayarları kaydedildi.",
+      "Failed to save load balancing settings.": "Yük dengeleme ayarları kaydedilemedi.",
+      "Save pool": "Havuzu kaydet",
+      "View live upstream health and configure TCP/HTTP health probes per host.": "Canlı upstream sağlığını görün ve host başına TCP/HTTP sağlık kontrollerini yapılandırın.",
+      "Loading health checks…": "Sağlık kontrolleri yükleniyor…",
+      "Failed to load health checks.": "Sağlık kontrolleri yüklenemedi.",
+      "Health checks": "Sağlık kontrolleri",
+      "Interval": "Aralık",
+      "Probe": "Kontrol",
+      "Endpoint health": "Uç nokta sağlığı",
+      "TCP connect": "TCP bağlantısı",
+      "Edit checks": "Kontrolleri düzenle",
+      "Edit health checks": "Sağlık kontrollerini düzenle",
+      "Positive integer seconds, or empty to disable.": "Pozitif tam sayı saniye veya kapatmak için boş.",
+      "Leave interval empty to disable active probing (multi-upstream hosts default to 10s). Leave HTTP path empty for TCP connect probes.": "Aktif kontrolü kapatmak için aralığı boş bırakın (çoklu upstream host'larında varsayılan 10 sn). TCP bağlantı kontrolü için HTTP yolunu boş bırakın.",
+      "HTTP GET path, e.g. /healthz.": "HTTP GET yolu, örn. /healthz.",
+      "Expected status": "Beklenen durum kodu",
+      "Optional single HTTP status code (100–599).": "İsteğe bağlı tek HTTP durum kodu (100–599).",
+      "Host header": "Host başlığı",
+      "Optional Host override for the probe.": "Kontrol için isteğe bağlı Host başlığı.",
+      "Health check interval must be a positive integer or left empty.": "Sağlık kontrolü aralığı pozitif bir tam sayı olmalı veya boş bırakılmalıdır.",
+      "Expected status must be between 100 and 599 or left empty.": "Beklenen durum kodu 100 ile 599 arasında olmalı veya boş bırakılmalıdır.",
+      "Host header must not contain whitespace.": "Host başlığı boşluk içermemelidir.",
+      "Health check settings saved.": "Sağlık kontrolü ayarları kaydedildi.",
+      "Failed to save health check settings.": "Sağlık kontrolü ayarları kaydedilemedi.",
+      "Save health checks": "Sağlık kontrollerini kaydet",
+      "Tune Pingora's built-in upstream connection reuse and TCP keepalive settings.": "Pingora'nın yerleşik upstream bağlantı yeniden kullanımı ve TCP keepalive ayarlarını düzenleyin.",
+      "Loading connection pool settings…": "Bağlantı havuzu ayarları yükleniyor…",
+      "Failed to load connection pool settings.": "Bağlantı havuzu ayarları yüklenemedi.",
+      "Upstream connection pool": "Upstream bağlantı havuzu",
+      "Pingora automatically pools and reuses upstream HTTP connections. Empty fields keep Pingora defaults; these values apply globally to upstream peers.": "Pingora upstream HTTP bağlantılarını otomatik olarak havuzlar ve yeniden kullanır. Boş alanlar Pingora varsayılanlarını korur; bu değerler tüm upstream bağlantılarına uygulanır.",
+      "Pool idle timeout (s)": "Havuz boşta kalma zaman aşımı (sn)",
+      "Seconds an idle upstream connection stays in the reuse pool before closing (empty = Pingora default).": "Boşta kalan upstream bağlantısının kapanmadan önce yeniden kullanım havuzunda kalacağı saniye (boş = Pingora varsayılanı).",
+      "TCP keepalive idle (s)": "TCP keepalive boşta (sn)",
+      "Enable TCP keepalive after this idle time (empty disables keepalive).": "Bu boşta kalma süresinden sonra TCP keepalive'ı etkinleştir (boş bırakılırsa kapalı).",
+      "TCP keepalive interval (s)": "TCP keepalive aralığı (sn)",
+      "Seconds between keepalive probes (defaults to idle time).": "Keepalive probları arasındaki saniye (varsayılan boşta kalma süresi).",
+      "TCP keepalive count": "TCP keepalive sayısı",
+      "Probes before closing (default 3).": "Kapatmadan önceki prob sayısı (varsayılan 3).",
+      "Save pool settings": "Havuz ayarlarını kaydet",
+      "{label} must be an integer between 1 and {max}, or empty.": "{label} 1 ile {max} arasında bir tam sayı olmalı veya boş bırakılmalıdır.",
+      "Connection pool settings saved.": "Bağlantı havuzu ayarları kaydedildi.",
+      "Failed to save connection pool settings.": "Bağlantı havuzu ayarları kaydedilemedi.",
+      "TCP keepalive idle must be set when interval is configured.": "Aralık yapılandırıldığında TCP keepalive boşta süresi girilmelidir.",
+      "Configure fast per-client-IP and per-path rate limits. IP allowlist/blocklist stays in Settings.": "Hızlı istemci IP başına ve yol başına hız sınırlarını yapılandırın. IP izin/kara listesi Ayarlar'da kalır.",
+      "Loading rate limiting settings…": "Hız sınırlama ayarları yükleniyor…",
+      "Failed to load rate limiting settings.": "Hız sınırlama ayarları yüklenemedi.",
+      "Rate limiting": "Hız sınırlama",
+      "GCRA rate limiting runs before WAF/upstream using fixed memory. Allowlisted IPs bypass all limits.": "GCRA hız sınırlama WAF/upstream öncesi sabit bellekle çalışır. İzin listesindeki IP'ler tüm sınırları atlar.",
+      "Per client IP": "İstemci IP başına",
+      "Sustained limit for one client IP.": "Bir istemci IP için sürdürülebilir sınır.",
+      "Allowed short burst; empty = same as RPS.": "İzin verilen kısa burst; boş = RPS ile aynı.",
+      "Per path / per URI": "Yol / URI başına",
+      "Limit keyed by client IP + host + path; empty disables.": "İstemci IP + host + yol anahtarlı sınır; boş = kapalı.",
+      "Burst for per-URI limit; empty = same as per-URI RPS.": "URI başına sınır burst'ı; boş = URI RPS ile aynı.",
+      "Save rate limits": "Hız sınırlarını kaydet",
+      "Rate limit settings saved.": "Hız sınırlama ayarları kaydedildi.",
+      "Failed to save rate limits.": "Hız sınırları kaydedilemedi.",
+      "WAF rule engine, IP access control, TLS, integrations and security settings. Changes apply live.": "WAF kural motoru, IP erişim kontrolü, TLS, entegrasyonlar ve güvenlik ayarları. Değişiklikler canlı uygulanır."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -1203,7 +1339,143 @@
       "Not active yet": "Noch nicht aktiv",
       "IP feed name is required.": "IP-Feed-Name ist erforderlich.",
       "IP feed URL must start with http:// or https:// and contain no whitespace.": "Die IP-Feed-URL muss mit http:// oder https:// beginnen und darf keine Leerzeichen enthalten.",
-      "IP feed refresh hours must be an integer between 1 and 168.": "Die Aktualisierungsstunden des IP-Feeds müssen eine Ganzzahl zwischen 1 und 168 sein."
+      "IP feed refresh hours must be an integer between 1 and 168.": "Die Aktualisierungsstunden des IP-Feeds müssen eine Ganzzahl zwischen 1 und 168 sein.",
+      "Syslog": "Syslog",
+      "Forward application and request logs to an external syslog server in addition to existing stdout/file logs, admin logs, and exports.": "Anwendungs- und Anforderungsprotokolle zusätzlich zu bestehenden stdout/Datei-Protokollen, Admin-Protokollen und Exporten an einen externen Syslog-Server weiterleiten.",
+      "Enable syslog": "Syslog aktivieren",
+      "Syslog is optional; existing logging remains active.": "Syslog ist optional; bestehende Protokollierung bleibt aktiv.",
+      "Syslog host": "Syslog-Host",
+      "Hostname or IP of the syslog server.": "Hostname oder IP des Syslog-Servers.",
+      "Syslog port": "Syslog-Port",
+      "UDP/TCP port (514 is standard).": "UDP/TCP-Port (514 ist Standard).",
+      "Syslog protocol": "Syslog-Protokoll",
+      "UDP datagrams, TCP lines, or TLS over TCP.": "UDP-Datagramme, TCP-Zeilen oder TLS über TCP.",
+      "Syslog format": "Syslog-Format",
+      "RFC5424 header with JSON message, or raw JSON line.": "RFC5424-Header mit JSON-Nachricht oder rohe JSON-Zeile.",
+      "RFC5424 (JSON message)": "RFC5424 (JSON-Nachricht)",
+      "Raw JSON line": "Rohe JSON-Zeile",
+      "Syslog facility": "Syslog-Facility",
+      "Syslog facility used in the PRI value.": "Im PRI-Wert verwendete Syslog-Facility.",
+      "Syslog app name": "Syslog-App-Name",
+      "APP-NAME value in the syslog header.": "APP-NAME-Wert im Syslog-Header.",
+      "Send application logs": "Anwendungsprotokolle senden",
+      "Mirror structured tracing logs to syslog.": "Strukturierte Tracing-Protokolle an Syslog spiegeln.",
+      "Send request logs": "Anforderungsprotokolle senden",
+      "Send structured access/request log entries to syslog.": "Strukturierte Zugriffs-/Anforderungsprotokolleinträge an Syslog senden.",
+      "Skip TLS certificate verification (insecure)": "TLS-Zertifikatsprüfung überspringen (unsicher)",
+      "Only for self-signed syslog TLS endpoints. Prefer a trusted certificate.": "Nur für selbstsignierte Syslog-TLS-Endpunkte. Bevorzugen Sie ein vertrauenswürdiges Zertifikat.",
+      "Syslog host must be a non-empty hostname or IP without whitespace.": "Der Syslog-Host muss ein nicht leerer Hostname oder eine IP ohne Leerzeichen sein.",
+      "Syslog port must be an integer between 1 and 65535.": "Der Syslog-Port muss eine Ganzzahl zwischen 1 und 65535 sein.",
+      "Syslog app name must be 1-48 ASCII letters, digits, '.', '_' or '-'.": "Der Syslog-App-Name muss 1-48 ASCII-Buchstaben, Ziffern, '.', '_' oder '-' sein.",
+      "ICAP": "ICAP",
+      "Send requests/responses to an external ICAP server (REQMOD/RESPMOD) for content inspection. The built-in ICAP server listener is enabled with the bootstrap config.json icap.listen option.": "Sendet Anfragen/Antworten zur Inhaltsprüfung an einen externen ICAP-Server (REQMOD/RESPMOD). Der integrierte ICAP-Server-Listener wird über die Bootstrap-Option config.json icap.listen aktiviert.",
+      "Enable ICAP client": "ICAP-Client aktivieren",
+      "Optional; existing local WAF and response inspection stay active.": "Optional; bestehende lokale WAF- und Antwortprüfung bleiben aktiv.",
+      "ICAP server host": "ICAP-Server-Host",
+      "Hostname or IP of the ICAP server.": "Hostname oder IP des ICAP-Servers.",
+      "ICAP server port": "ICAP-Server-Port",
+      "ICAP TCP port (1344 is standard).": "ICAP-TCP-Port (1344 ist Standard).",
+      "ICAP timeout (ms)": "ICAP-Timeout (ms)",
+      "Request timeout in milliseconds (100–60000).": "Anforderungs-Timeout in Millisekunden (100–60000).",
+      "REQMOD service path": "REQMOD-Servicepfad",
+      "ICAP URI path used for request modification.": "Für die Anforderungsänderung verwendeter ICAP-URI-Pfad.",
+      "RESPMOD service path": "RESPMOD-Servicepfad",
+      "ICAP URI path used for response modification.": "Für die Antwortänderung verwendeter ICAP-URI-Pfad.",
+      "Max ICAP body (bytes)": "Max. ICAP-Body (Bytes)",
+      "Bodies larger than this are not sent to ICAP (1024–67108864).": "Größere Bodies werden nicht an ICAP gesendet (1024–67108864).",
+      "REQMOD (request inspection)": "REQMOD (Anforderungsprüfung)",
+      "Inspect requests through the ICAP server before forwarding.": "Anfragen vor der Weiterleitung über den ICAP-Server prüfen.",
+      "RESPMOD (response inspection)": "RESPMOD (Antwortprüfung)",
+      "Inspect response bodies through the ICAP server.": "Antwort-Bodies über den ICAP-Server prüfen.",
+      "Fail open on ICAP errors": "Bei ICAP-Fehlern weiterlaufen (Fail-Open)",
+      "If ICAP is unreachable/errors, continue normally instead of returning 503.": "Wenn ICAP nicht erreichbar ist oder Fehler auftreten, normal weiterlaufen statt 503 zurückzugeben.",
+      "ICAP host must be a non-empty hostname or IP without whitespace.": "Der ICAP-Host muss ein nicht leerer Hostname oder eine IP ohne Leerzeichen sein.",
+      "ICAP port must be an integer between 1 and 65535.": "Der ICAP-Port muss eine Ganzzahl zwischen 1 und 65535 sein.",
+      "ICAP timeout must be an integer between 100 and 60000 ms.": "Der ICAP-Timeout muss eine Ganzzahl zwischen 100 und 60000 ms sein.",
+      "ICAP max body must be between 1024 and 67108864 bytes.": "Der max. ICAP-Body muss zwischen 1024 und 67108864 Bytes liegen.",
+      "REQMOD service path must start with '/' and contain no whitespace.": "Der REQMOD-Servicepfad muss mit '/' beginnen und darf keine Leerzeichen enthalten.",
+      "RESPMOD service path must start with '/' and contain no whitespace.": "Der RESPMOD-Servicepfad muss mit '/' beginnen und darf keine Leerzeichen enthalten.",
+      "Load Balancing": "Lastverteilung",
+      "Health Checks": "Health-Checks",
+      "Connection Pooling": "Verbindungspool",
+      "Rate Limiting": "Ratenbegrenzung",
+      "Traffic": "Datenverkehr",
+      "Inspect upstream pools and edit round-robin/failover targets and pool timeouts per host.": "Upstream-Pools prüfen und Round-Robin-/Failover-Ziele sowie Pool-Timeouts pro Host bearbeiten.",
+      "Loading load balancing…": "Lastverteilung wird geladen…",
+      "Failed to load load balancing.": "Lastverteilung konnte nicht geladen werden.",
+      "Upstream pools": "Upstream-Pools",
+      "Add a proxy host first, then configure its upstream pool here.": "Fügen Sie zuerst einen Proxy-Host hinzu und konfigurieren Sie dann hier seinen Upstream-Pool.",
+      "Pool": "Pool",
+      "Algorithm": "Algorithmus",
+      "Upstreams / health": "Upstreams / Zustand",
+      "default": "Standard",
+      "round-robin + failover": "Round-Robin + Failover",
+      "Edit pool": "Pool bearbeiten",
+      "↳ path route": "↳ Pfadroute",
+      "Edit in Proxy Hosts": "In Proxy-Hosts bearbeiten",
+      "Edit upstream pool": "Upstream-Pool bearbeiten",
+      "Requests use round-robin over healthy upstreams with failover to the next untried endpoint.": "Anfragen werden per Round-Robin über gesunde Upstreams verteilt und bei Fehler auf den nächsten noch nicht versuchten Endpunkt umgeschaltet.",
+      "Primary upstream": "Primärer Upstream",
+      "One target per line; leave empty to use only the primary upstream.": "Ein Ziel pro Zeile; leer lassen, um nur den primären Upstream zu nutzen.",
+      "Load balancing settings saved.": "Lastverteilungs-Einstellungen gespeichert.",
+      "Failed to save load balancing settings.": "Lastverteilungs-Einstellungen konnten nicht gespeichert werden.",
+      "Save pool": "Pool speichern",
+      "View live upstream health and configure TCP/HTTP health probes per host.": "Live-Upstream-Zustand ansehen und TCP-/HTTP-Health-Checks pro Host konfigurieren.",
+      "Loading health checks…": "Health-Checks werden geladen…",
+      "Failed to load health checks.": "Health-Checks konnten nicht geladen werden.",
+      "Health checks": "Health-Checks",
+      "Interval": "Intervall",
+      "Probe": "Prüfung",
+      "Endpoint health": "Endpunkt-Zustand",
+      "TCP connect": "TCP-Verbindung",
+      "Edit checks": "Prüfungen bearbeiten",
+      "Edit health checks": "Health-Checks bearbeiten",
+      "Positive integer seconds, or empty to disable.": "Positive Ganzzahl in Sekunden oder leer zum Deaktivieren.",
+      "Leave interval empty to disable active probing (multi-upstream hosts default to 10s). Leave HTTP path empty for TCP connect probes.": "Intervall leer lassen, um aktive Prüfungen zu deaktivieren (Hosts mit mehreren Upstreams nutzen standardmäßig 10 s). HTTP-Pfad leer lassen für TCP-Verbindungsprüfungen.",
+      "HTTP GET path, e.g. /healthz.": "HTTP-GET-Pfad, z. B. /healthz.",
+      "Expected status": "Erwarteter Status",
+      "Optional single HTTP status code (100–599).": "Optionaler einzelner HTTP-Statuscode (100–599).",
+      "Host header": "Host-Header",
+      "Optional Host override for the probe.": "Optionale Host-Überschreibung für die Prüfung.",
+      "Health check interval must be a positive integer or left empty.": "Das Health-Check-Intervall muss eine positive Ganzzahl sein oder leer bleiben.",
+      "Expected status must be between 100 and 599 or left empty.": "Der erwartete Status muss zwischen 100 und 599 liegen oder leer bleiben.",
+      "Host header must not contain whitespace.": "Der Host-Header darf keine Leerzeichen enthalten.",
+      "Health check settings saved.": "Health-Check-Einstellungen gespeichert.",
+      "Failed to save health check settings.": "Health-Check-Einstellungen konnten nicht gespeichert werden.",
+      "Save health checks": "Health-Checks speichern",
+      "Tune Pingora's built-in upstream connection reuse and TCP keepalive settings.": "Pingoras integrierte Upstream-Verbindungswiederverwendung und TCP-Keepalive-Einstellungen anpassen.",
+      "Loading connection pool settings…": "Verbindungspool-Einstellungen werden geladen…",
+      "Failed to load connection pool settings.": "Verbindungspool-Einstellungen konnten nicht geladen werden.",
+      "Upstream connection pool": "Upstream-Verbindungspool",
+      "Pingora automatically pools and reuses upstream HTTP connections. Empty fields keep Pingora defaults; these values apply globally to upstream peers.": "Pingora bündelt und wiederverwendet Upstream-HTTP-Verbindungen automatisch. Leere Felder behalten Pingora-Standardwerte; diese Werte gelten global für Upstream-Peers.",
+      "Pool idle timeout (s)": "Pool-Leerlauf-Timeout (s)",
+      "Seconds an idle upstream connection stays in the reuse pool before closing (empty = Pingora default).": "Sekunden, die eine inaktive Upstream-Verbindung vor dem Schließen im Wiederverwendungspool bleibt (leer = Pingora-Standard).",
+      "TCP keepalive idle (s)": "TCP-Keepalive-Leerlauf (s)",
+      "Enable TCP keepalive after this idle time (empty disables keepalive).": "TCP-Keepalive nach dieser Leerlaufzeit aktivieren (leer deaktiviert Keepalive).",
+      "TCP keepalive interval (s)": "TCP-Keepalive-Intervall (s)",
+      "Seconds between keepalive probes (defaults to idle time).": "Sekunden zwischen Keepalive-Prüfungen (Standard: Leerlaufzeit).",
+      "TCP keepalive count": "TCP-Keepalive-Anzahl",
+      "Probes before closing (default 3).": "Prüfungen vor dem Schließen (Standard 3).",
+      "Save pool settings": "Pool-Einstellungen speichern",
+      "{label} must be an integer between 1 and {max}, or empty.": "{label} muss eine Ganzzahl zwischen 1 und {max} sein oder leer bleiben.",
+      "Connection pool settings saved.": "Verbindungspool-Einstellungen gespeichert.",
+      "Failed to save connection pool settings.": "Verbindungspool-Einstellungen konnten nicht gespeichert werden.",
+      "TCP keepalive idle must be set when interval is configured.": "Die TCP-Keepalive-Leerlaufzeit muss gesetzt sein, wenn ein Intervall konfiguriert ist.",
+      "Configure fast per-client-IP and per-path rate limits. IP allowlist/blocklist stays in Settings.": "Schnelle Ratenbegrenzung pro Client-IP und pro Pfad konfigurieren. IP-Erlaubnis-/Sperrliste bleibt in den Einstellungen.",
+      "Loading rate limiting settings…": "Ratenbegrenzungs-Einstellungen werden geladen…",
+      "Failed to load rate limiting settings.": "Ratenbegrenzungs-Einstellungen konnten nicht geladen werden.",
+      "Rate limiting": "Ratenbegrenzung",
+      "GCRA rate limiting runs before WAF/upstream using fixed memory. Allowlisted IPs bypass all limits.": "Die GCRA-Ratenbegrenzung läuft vor WAF/Upstream mit festem Speicher. Erlaubte IPs umgehen alle Limits.",
+      "Per client IP": "Pro Client-IP",
+      "Sustained limit for one client IP.": "Dauerhaftes Limit für eine Client-IP.",
+      "Allowed short burst; empty = same as RPS.": "Erlaubter kurzer Burst; leer = wie RPS.",
+      "Per path / per URI": "Pro Pfad / URI",
+      "Limit keyed by client IP + host + path; empty disables.": "Limit nach Client-IP + Host + Pfad; leer deaktiviert.",
+      "Burst for per-URI limit; empty = same as per-URI RPS.": "Burst für das Limit pro URI; leer = wie RPS pro URI.",
+      "Save rate limits": "Ratenlimits speichern",
+      "Rate limit settings saved.": "Ratenbegrenzungs-Einstellungen gespeichert.",
+      "Failed to save rate limits.": "Ratenlimits konnten nicht gespeichert werden.",
+      "WAF rule engine, IP access control, TLS, integrations and security settings. Changes apply live.": "WAF-Regelengine, IP-Zugriffskontrolle, TLS, Integrationen und Sicherheitseinstellungen. Änderungen gelten sofort."
     }
   };
 
@@ -1834,7 +2106,17 @@
   }
 
   function navigate(view) {
-    const allowed = ["dashboard", "hosts", "certificates", "logs", "settings"];
+    const allowed = [
+      "dashboard",
+      "hosts",
+      "load-balancing",
+      "health-checks",
+      "pooling",
+      "rate-limit",
+      "certificates",
+      "logs",
+      "settings",
+    ];
     const target = allowed.includes(view) ? view : "dashboard";
     state.view = target;
     updateNav(target);
@@ -1846,6 +2128,10 @@
     const main = document.getElementById("main");
     if (target === "dashboard") renderDashboard(mount, seq);
     else if (target === "hosts") renderHosts(mount, seq);
+    else if (target === "load-balancing") renderLoadBalancing(mount, seq);
+    else if (target === "health-checks") renderHealthChecks(mount, seq);
+    else if (target === "pooling") renderConnectionPooling(mount, seq);
+    else if (target === "rate-limit") renderRateLimiting(mount, seq);
     else if (target === "certificates") renderCertificates(mount, seq);
     else if (target === "logs") renderLogs(mount, seq);
     else renderSettings(mount, seq);
@@ -3504,42 +3790,6 @@
         field("Upstream host", hostInput, "Hostname or IP address of the backend."),
         field("Upstream port", portInput, "1–65535.")
       ),
-      field(
-        "Additional upstreams (host:port)",
-        extraUpstreamsInput,
-        "Optional backup/load-balanced targets, one host:port per line (round-robin with failover)."
-      ),
-      el(
-        "div",
-        { class: "form-grid form-grid-3" },
-        field("Connect timeout (ms)", connectTimeoutInput, "Default 5000 ms."),
-        field("Read timeout (ms)", readTimeoutInput, "Default 30000 ms."),
-        field("Write timeout (ms)", writeTimeoutInput, "Default 30000 ms.")
-      ),
-      field(
-        "Health check interval (s)",
-        healthCheckInput,
-        "Optional health probe interval (defaults to 10s when multiple upstreams are set)."
-      ),
-      el(
-        "div",
-        { class: "form-grid form-grid-3" },
-        field(
-          "HTTP health check path",
-          healthCheckPathInput,
-          "Optional HTTP GET probe path (for example /healthz). Leave empty to keep TCP-only probing."
-        ),
-        field(
-          "HTTP health check status",
-          healthCheckStatusInput,
-          "Optional expected status code (default 200–399)."
-        ),
-        field(
-          "HTTP health check Host",
-          healthCheckHostInput,
-          "Optional Host header override for the health probe."
-        )
-      ),
       checkboxField(
         "Enable SSL certificate",
         sslCheckbox,
@@ -5046,6 +5296,908 @@
     schedulePoll();
   }
 
+  function hostUpdatePayload(host, overrides = {}) {
+    const payload = {
+      domains: host.domains,
+      scheme: host.scheme || "http",
+      upstream_host: host.upstream_host,
+      upstream_port: host.upstream_port,
+      extra_upstreams: Array.isArray(host.extra_upstreams) ? host.extra_upstreams : [],
+      connect_timeout_ms: host.connect_timeout_ms ?? null,
+      read_timeout_ms: host.read_timeout_ms ?? null,
+      write_timeout_ms: host.write_timeout_ms ?? null,
+      health_check_interval_secs: host.health_check_interval_secs ?? null,
+      health_check_http: host.health_check_http ?? null,
+      certificate_id: host.certificate_id || null,
+      waf_enabled: Boolean(host.waf_enabled),
+      challenge_enabled: Boolean(host.challenge_enabled),
+      waf_policy: host.waf_policy || null,
+      enabled: host.enabled !== false,
+      max_request_body_bytes: host.max_request_body_bytes ?? null,
+      path_routes: Array.isArray(host.path_routes)
+        ? host.path_routes.map((pr) => ({
+            path_prefix: pr.path_prefix,
+            scheme: pr.scheme || "http",
+            upstream_host: pr.upstream_host,
+            upstream_port: pr.upstream_port,
+            extra_upstreams: Array.isArray(pr.extra_upstreams) ? pr.extra_upstreams : [],
+            connect_timeout_ms: pr.connect_timeout_ms ?? null,
+            read_timeout_ms: pr.read_timeout_ms ?? null,
+            write_timeout_ms: pr.write_timeout_ms ?? null,
+            upstream_tls: pr.upstream_tls
+              ? {
+                  sni: pr.upstream_tls.sni || null,
+                  ca_pem: pr.upstream_tls.ca_pem || null,
+                  client_cert_pem: pr.upstream_tls.client_cert_pem || null,
+                  client_key_pem: null,
+                  insecure_skip_verify: Boolean(pr.upstream_tls.insecure_skip_verify),
+                }
+              : null,
+          }))
+        : [],
+      upstream_tls: host.upstream_tls
+        ? {
+            sni: host.upstream_tls.sni || null,
+            ca_pem: host.upstream_tls.ca_pem || null,
+            client_cert_pem: host.upstream_tls.client_cert_pem || null,
+            client_key_pem: null,
+            insecure_skip_verify: Boolean(host.upstream_tls.insecure_skip_verify),
+          }
+        : null,
+    };
+    return { ...payload, ...overrides };
+  }
+
+  function endpointHealthList(upstreams) {
+    const list = Array.isArray(upstreams) ? upstreams : [];
+    if (!list.length) return el("span", { class: "muted", text: "—" });
+    return el(
+      "div",
+      { class: "endpoint-list" },
+      ...list.map((ep) =>
+        el(
+          "span",
+          { class: "endpoint-item" },
+          el("span", { class: "mono", text: `${ep.host}:${ep.port}` }),
+          ep.healthy === null || ep.healthy === undefined
+            ? null
+            : badge(ep.healthy ? "healthy" : "unhealthy", ep.healthy ? "ok" : "danger")
+        )
+      )
+    );
+  }
+
+  async function saveSettingsPatch(patch) {
+    const current = await api("/api/settings");
+    const next = { ...current, ...patch };
+    return api("/api/settings", { method: "PUT", body: next });
+  }
+
+  async function renderLoadBalancing(mount, seq) {
+    mount.appendChild(
+      pageHeader(
+        "Traffic",
+        "Load Balancing",
+        "Inspect upstream pools and edit round-robin/failover targets and pool timeouts per host."
+      )
+    );
+    const body = el("div", { class: "view-body" });
+    mount.appendChild(body);
+    body.appendChild(loadingBlock("Loading load balancing…"));
+
+    let hosts;
+    let status;
+    try {
+      const results = await Promise.all([api("/api/hosts"), api("/api/routing/status")]);
+      hosts = results[0];
+      status = results[1];
+    } catch (err) {
+      if (seq !== state.renderSeq || err.status === 401) return;
+      clear(body);
+      body.appendChild(errorBlock(err.message || "Failed to load load balancing.", () => navigate("load-balancing")));
+      return;
+    }
+    if (seq !== state.renderSeq) return;
+    const hostList = Array.isArray(hosts) ? hosts : [];
+    const statusById = new Map(
+      (status && Array.isArray(status.hosts) ? status.hosts : []).map((item) => [item.host_id, item])
+    );
+    clear(body);
+
+    const alertSlot = el("div", { class: "view-alert", role: "alert", hidden: true });
+    const panel = el("section", { class: "panel", "aria-labelledby": "lb-title" });
+    panel.appendChild(
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Traffic" }),
+          el("h2", { id: "lb-title", text: "Upstream pools" })
+        ),
+        el("button", {
+          type: "button",
+          class: "btn btn-small",
+          text: "Refresh",
+          onclick: () => navigate("load-balancing"),
+        })
+      )
+    );
+    panel.appendChild(alertSlot);
+    const listBody = el("div", { class: "panel-body-flush" });
+    panel.appendChild(listBody);
+    body.appendChild(panel);
+
+    if (!hostList.length) {
+      listBody.appendChild(
+        el(
+          "div",
+          { class: "empty-state" },
+          el("p", { text: "No proxy hosts configured." }),
+          el("p", { class: "muted", text: "Add a proxy host first, then configure its upstream pool here." }),
+          el("button", {
+            type: "button",
+            class: "btn btn-primary",
+            text: "Add proxy host",
+            onclick: () => openHostModal(null, () => navigate("load-balancing")),
+          })
+        )
+      );
+      return;
+    }
+
+    const table = el(
+      "table",
+      { class: "data-table" },
+      el(
+        "thead",
+        null,
+        el(
+          "tr",
+          null,
+          el("th", { scope: "col", text: "Host" }),
+          el("th", { scope: "col", text: "Pool" }),
+          el("th", { scope: "col", text: "Algorithm" }),
+          el("th", { scope: "col", text: "Upstreams / health" }),
+          el("th", { scope: "col", class: "col-actions", text: "Actions" })
+        )
+      )
+    );
+    const tbody = el("tbody");
+    for (const host of hostList) {
+      const domains = Array.isArray(host.domains) ? host.domains.join(", ") : host.id;
+      const statusHost = statusById.get(host.id);
+      const defaultStatus = statusHost ? statusHost.default_pool : null;
+      const defaultUpstreams =
+        defaultStatus && Array.isArray(defaultStatus.upstreams)
+          ? defaultStatus.upstreams
+          : [
+              { host: host.upstream_host, port: host.upstream_port, healthy: null },
+              ...(Array.isArray(host.extra_upstreams)
+                ? host.extra_upstreams.map((ep) => ({ host: ep.host, port: ep.port, healthy: null }))
+                : []),
+            ];
+      tbody.appendChild(
+        el(
+          "tr",
+          null,
+          el(
+            "td",
+            { class: "cell-domains" },
+            el("span", { class: "mono", text: domains }),
+            host.enabled === false ? badge("disabled", "warn") : null
+          ),
+          el("td", { text: "default" }),
+          el("td", null, badge("round-robin + failover", "info")),
+          el("td", null, endpointHealthList(defaultUpstreams)),
+          el(
+            "td",
+            { class: "col-actions" },
+            el("button", {
+              type: "button",
+              class: "btn btn-small",
+              text: "Edit pool",
+              onclick: () => openLoadBalanceModal(host, () => navigate("load-balancing")),
+            })
+          )
+        )
+      );
+      for (const pr of Array.isArray(host.path_routes) ? host.path_routes : []) {
+        const statusRoute = statusHost
+          ? (statusHost.path_routes || []).find((item) => item.path_prefix === pr.path_prefix)
+          : null;
+        const poolStatus = statusRoute ? statusRoute.pool : null;
+        const routeUpstreams =
+          poolStatus && Array.isArray(poolStatus.upstreams)
+            ? poolStatus.upstreams
+            : [
+                { host: pr.upstream_host, port: pr.upstream_port, healthy: null },
+                ...(Array.isArray(pr.extra_upstreams)
+                  ? pr.extra_upstreams.map((ep) => ({ host: ep.host, port: ep.port, healthy: null }))
+                  : []),
+              ];
+        tbody.appendChild(
+          el(
+            "tr",
+            null,
+            el("td", { class: "muted", text: "↳ path route" }),
+            el("td", { class: "mono", text: pr.path_prefix }),
+            el("td", null, badge("round-robin + failover", "info")),
+            el("td", null, endpointHealthList(routeUpstreams)),
+            el("td", { class: "col-actions" }, el("span", { class: "muted", text: "Edit in Proxy Hosts" }))
+          )
+        );
+      }
+    }
+    table.appendChild(tbody);
+    listBody.appendChild(el("div", { class: "table-wrap" }, table));
+  }
+
+  function openLoadBalanceModal(host, onSaved) {
+    const extraInput = el("textarea", {
+      id: "lb-extra-upstreams",
+      rows: "3",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "127.0.0.1:8081\n127.0.0.1:8082",
+    });
+    if (Array.isArray(host.extra_upstreams)) {
+      extraInput.value = host.extra_upstreams.map((ep) => `${ep.host}:${ep.port}`).join("\n");
+    }
+    const connectInput = el("input", {
+      id: "lb-connect-timeout",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "5000",
+    });
+    if (host.connect_timeout_ms != null) connectInput.value = String(host.connect_timeout_ms);
+    const readInput = el("input", {
+      id: "lb-read-timeout",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "30000",
+    });
+    if (host.read_timeout_ms != null) readInput.value = String(host.read_timeout_ms);
+    const writeInput = el("input", {
+      id: "lb-write-timeout",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "30000",
+    });
+    if (host.write_timeout_ms != null) writeInput.value = String(host.write_timeout_ms);
+    const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
+    const form = el(
+      "form",
+      { class: "form-body", novalidate: true },
+      el("p", {
+        class: "hint",
+        text: "Requests use round-robin over healthy upstreams with failover to the next untried endpoint.",
+      }),
+      field("Primary upstream", el("input", { type: "text", value: `${host.upstream_host}:${host.upstream_port}`, readOnly: true, class: "mono" })),
+      field(
+        "Additional upstreams (host:port)",
+        extraInput,
+        "One target per line; leave empty to use only the primary upstream."
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field("Connect timeout (ms)", connectInput, "Default 5000 ms."),
+        field("Read timeout (ms)", readInput, "Default 30000 ms."),
+        field("Write timeout (ms)", writeInput, "Default 30000 ms.")
+      ),
+      errorNode
+    );
+    let modal;
+    const parseOptional = (input, label) => {
+      const raw = input.value.trim();
+      if (raw === "") return null;
+      const num = Number(raw);
+      if (!Number.isInteger(num) || num < 1) {
+        setFieldError(errorNode, `${label} must be a positive integer or left empty.`);
+        input.focus();
+        throw new Error("invalid");
+      }
+      return num;
+    };
+    const submit = async (close) => {
+      setFieldError(errorNode, "");
+      try {
+        const extraUpstreams = [];
+        for (const line of String(extraInput.value || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+          const sep = line.lastIndexOf(":");
+          if (sep <= 0 || sep === line.length - 1) throw new Error(tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line }));
+          const epHost = line.slice(0, sep).trim();
+          const epPort = Number(line.slice(sep + 1).trim());
+          if (!epHost || !Number.isInteger(epPort) || epPort < 1 || epPort > 65535) {
+            throw new Error(tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line }));
+          }
+          extraUpstreams.push({ host: epHost, port: epPort });
+        }
+        const connect_timeout_ms = parseOptional(connectInput, "Connect timeout");
+        const read_timeout_ms = parseOptional(readInput, "Read timeout");
+        const write_timeout_ms = parseOptional(writeInput, "Write timeout");
+        await api(`/api/hosts/${encodeURIComponent(host.id)}`, {
+          method: "PUT",
+          body: hostUpdatePayload(host, {
+            extra_upstreams: extraUpstreams,
+            connect_timeout_ms,
+            read_timeout_ms,
+            write_timeout_ms,
+          }),
+        });
+        toast("Load balancing settings saved.", "ok");
+        close();
+        onSaved();
+      } catch (err) {
+        if (err && err.message === "invalid") return;
+        if (err.status === 401) return;
+        setFieldError(errorNode, err.message || "Failed to save load balancing settings.");
+      }
+    };
+    modal = openModal({
+      title: "Edit upstream pool",
+      bodyNode: form,
+      footer: (close) => [
+        el("button", { type: "button", class: "btn", text: "Cancel", onclick: close }),
+        el("button", {
+          type: "button",
+          class: "btn btn-primary",
+          text: "Save pool",
+          onclick: () => void submit(close),
+        }),
+      ],
+    });
+    void modal;
+  }
+
+  async function renderHealthChecks(mount, seq) {
+    mount.appendChild(
+      pageHeader(
+        "Traffic",
+        "Health Checks",
+        "View live upstream health and configure TCP/HTTP health probes per host."
+      )
+    );
+    const body = el("div", { class: "view-body" });
+    mount.appendChild(body);
+    body.appendChild(loadingBlock("Loading health checks…"));
+
+    let hosts;
+    let status;
+    try {
+      const results = await Promise.all([api("/api/hosts"), api("/api/routing/status")]);
+      hosts = results[0];
+      status = results[1];
+    } catch (err) {
+      if (seq !== state.renderSeq || err.status === 401) return;
+      clear(body);
+      body.appendChild(errorBlock(err.message || "Failed to load health checks.", () => navigate("health-checks")));
+      return;
+    }
+    if (seq !== state.renderSeq) return;
+    const hostList = Array.isArray(hosts) ? hosts : [];
+    const statusById = new Map(
+      (status && Array.isArray(status.hosts) ? status.hosts : []).map((item) => [item.host_id, item])
+    );
+    clear(body);
+
+    const panel = el("section", { class: "panel", "aria-labelledby": "hc-title" });
+    panel.appendChild(
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Traffic" }),
+          el("h2", { id: "hc-title", text: "Health checks" })
+        ),
+        el("button", {
+          type: "button",
+          class: "btn btn-small",
+          text: "Refresh",
+          onclick: () => navigate("health-checks"),
+        })
+      )
+    );
+    const listBody = el("div", { class: "panel-body-flush" });
+    panel.appendChild(listBody);
+    body.appendChild(panel);
+
+    if (!hostList.length) {
+      listBody.appendChild(
+        el("div", { class: "empty-state" }, el("p", { text: "No proxy hosts configured." }))
+      );
+      return;
+    }
+    const table = el(
+      "table",
+      { class: "data-table" },
+      el(
+        "thead",
+        null,
+        el(
+          "tr",
+          null,
+          el("th", { scope: "col", text: "Host" }),
+          el("th", { scope: "col", text: "Interval" }),
+          el("th", { scope: "col", text: "Probe" }),
+          el("th", { scope: "col", text: "Endpoint health" }),
+          el("th", { scope: "col", class: "col-actions", text: "Actions" })
+        )
+      )
+    );
+    const tbody = el("tbody");
+    for (const host of hostList) {
+      const domains = Array.isArray(host.domains) ? host.domains.join(", ") : host.id;
+      const statusHost = statusById.get(host.id);
+      const defaultPool = statusHost ? statusHost.default_pool : null;
+      const endpoints =
+        defaultPool && Array.isArray(defaultPool.upstreams)
+          ? defaultPool.upstreams
+          : [
+              { host: host.upstream_host, port: host.upstream_port, healthy: null },
+              ...(Array.isArray(host.extra_upstreams)
+                ? host.extra_upstreams.map((ep) => ({ host: ep.host, port: ep.port, healthy: null }))
+                : []),
+            ];
+      for (const pr of Array.isArray(host.path_routes) ? host.path_routes : []) {
+        const routeStatus = statusHost
+          ? (statusHost.path_routes || []).find((item) => item.path_prefix === pr.path_prefix)
+          : null;
+        if (routeStatus && routeStatus.pool && Array.isArray(routeStatus.pool.upstreams)) {
+          for (const ep of routeStatus.pool.upstreams) {
+            if (!endpoints.some((e) => e.host === ep.host && e.port === ep.port)) endpoints.push(ep);
+          }
+        }
+      }
+      const interval =
+        host.health_check_interval_secs != null
+          ? `${host.health_check_interval_secs}s`
+          : statusHost && statusHost.health_check_interval_secs != null
+            ? `${statusHost.health_check_interval_secs}s (auto)`
+            : "off";
+      const hc = host.health_check_http;
+      const probe = hc
+        ? `HTTP ${hc.path}${hc.expected_status ? ` → ${hc.expected_status}` : ""}${hc.host ? ` (Host ${hc.host})` : ""}`
+        : "TCP connect";
+      tbody.appendChild(
+        el(
+          "tr",
+          null,
+          el(
+            "td",
+            { class: "cell-domains" },
+            el("span", { class: "mono", text: domains }),
+            host.enabled === false ? badge("disabled", "warn") : null
+          ),
+          el("td", { class: "mono", text: interval }),
+          el("td", { class: "mono", text: probe }),
+          el("td", null, endpointHealthList(endpoints)),
+          el(
+            "td",
+            { class: "col-actions" },
+            el("button", {
+              type: "button",
+              class: "btn btn-small",
+              text: "Edit checks",
+              onclick: () => openHealthCheckModal(host, () => navigate("health-checks")),
+            })
+          )
+        )
+      );
+    }
+    table.appendChild(tbody);
+    listBody.appendChild(el("div", { class: "table-wrap" }, table));
+  }
+
+  function openHealthCheckModal(host, onSaved) {
+    const intervalInput = el("input", {
+      id: "hc-interval",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "10",
+    });
+    if (host.health_check_interval_secs != null) intervalInput.value = String(host.health_check_interval_secs);
+    const existing = host.health_check_http || null;
+    const pathInput = el("input", { id: "hc-path", type: "text", spellcheck: false, placeholder: "/healthz" });
+    if (existing && existing.path) pathInput.value = existing.path;
+    const statusInput = el("input", {
+      id: "hc-status",
+      type: "number",
+      min: "100",
+      max: "599",
+      step: "1",
+      placeholder: "200-399",
+    });
+    if (existing && existing.expected_status != null) statusInput.value = String(existing.expected_status);
+    const hostHeaderInput = el("input", {
+      id: "hc-host",
+      type: "text",
+      spellcheck: false,
+      placeholder: "Host header (optional)",
+    });
+    if (existing && existing.host) hostHeaderInput.value = existing.host;
+    const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
+    const form = el(
+      "form",
+      { class: "form-body", novalidate: true },
+      el("p", {
+        class: "hint",
+        text: "Leave interval empty to disable active probing (multi-upstream hosts default to 10s). Leave HTTP path empty for TCP connect probes.",
+      }),
+      field("Health check interval (s)", intervalInput, "Positive integer seconds, or empty to disable."),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field("HTTP health check path", pathInput, "HTTP GET path, e.g. /healthz."),
+        field("Expected status", statusInput, "Optional single HTTP status code (100–599)."),
+        field("Host header", hostHeaderInput, "Optional Host override for the probe.")
+      ),
+      errorNode
+    );
+    const submit = async (close) => {
+      setFieldError(errorNode, "");
+      let interval = null;
+      if (intervalInput.value.trim() !== "") {
+        interval = Number(intervalInput.value.trim());
+        if (!Number.isInteger(interval) || interval < 1) {
+          setFieldError(errorNode, "Health check interval must be a positive integer or left empty.");
+          intervalInput.focus();
+          return;
+        }
+      }
+      let health_check_http = null;
+      const path = pathInput.value.trim();
+      if (path) {
+        if (!path.startsWith("/") || /\s/.test(path)) {
+          setFieldError(errorNode, "HTTP health check path must start with '/' and contain no spaces.");
+          pathInput.focus();
+          return;
+        }
+        let expected_status = null;
+        if (statusInput.value.trim() !== "") {
+          expected_status = Number(statusInput.value.trim());
+          if (!Number.isInteger(expected_status) || expected_status < 100 || expected_status > 599) {
+            setFieldError(errorNode, "Expected status must be between 100 and 599 or left empty.");
+            statusInput.focus();
+            return;
+          }
+        }
+        const hostHeader = hostHeaderInput.value.trim();
+        if (hostHeader && /\s/.test(hostHeader)) {
+          setFieldError(errorNode, "Host header must not contain whitespace.");
+          hostHeaderInput.focus();
+          return;
+        }
+        health_check_http = { path, expected_status, host: hostHeader || null };
+      }
+      try {
+        await api(`/api/hosts/${encodeURIComponent(host.id)}`, {
+          method: "PUT",
+          body: hostUpdatePayload(host, {
+            health_check_interval_secs: interval,
+            health_check_http,
+          }),
+        });
+        toast("Health check settings saved.", "ok");
+        close();
+        onSaved();
+      } catch (err) {
+        if (err.status === 401) return;
+        setFieldError(errorNode, err.message || "Failed to save health check settings.");
+      }
+    };
+    openModal({
+      title: "Edit health checks",
+      bodyNode: form,
+      footer: (close) => [
+        el("button", { type: "button", class: "btn", text: "Cancel", onclick: close }),
+        el("button", {
+          type: "button",
+          class: "btn btn-primary",
+          text: "Save health checks",
+          onclick: () => void submit(close),
+        }),
+      ],
+    });
+  }
+
+  async function renderConnectionPooling(mount, seq) {
+    mount.appendChild(
+      pageHeader(
+        "Traffic",
+        "Connection Pooling",
+        "Tune Pingora's built-in upstream connection reuse and TCP keepalive settings."
+      )
+    );
+    const body = el("div", { class: "view-body" });
+    mount.appendChild(body);
+    body.appendChild(loadingBlock("Loading connection pool settings…"));
+    let settings;
+    try {
+      settings = await api("/api/settings");
+    } catch (err) {
+      if (seq !== state.renderSeq || err.status === 401) return;
+      clear(body);
+      body.appendChild(errorBlock(err.message || "Failed to load connection pool settings.", () => navigate("pooling")));
+      return;
+    }
+    if (seq !== state.renderSeq) return;
+    clear(body);
+    const pool = settings && settings.connection_pool ? settings.connection_pool : {};
+    const idleInput = el("input", {
+      id: "pool-idle",
+      type: "number",
+      min: "1",
+      max: "86400",
+      step: "1",
+      placeholder: "Pingora default",
+    });
+    if (pool.idle_timeout_secs != null) idleInput.value = String(pool.idle_timeout_secs);
+    const kaIdleInput = el("input", {
+      id: "pool-ka-idle",
+      type: "number",
+      min: "1",
+      max: "86400",
+      step: "1",
+      placeholder: "Disabled",
+    });
+    if (pool.tcp_keepalive_idle_secs != null) kaIdleInput.value = String(pool.tcp_keepalive_idle_secs);
+    const kaIntervalInput = el("input", {
+      id: "pool-ka-interval",
+      type: "number",
+      min: "1",
+      max: "86400",
+      step: "1",
+      placeholder: "Same as idle",
+    });
+    if (pool.tcp_keepalive_interval_secs != null) kaIntervalInput.value = String(pool.tcp_keepalive_interval_secs);
+    const kaCountInput = el("input", {
+      id: "pool-ka-count",
+      type: "number",
+      min: "1",
+      max: "100",
+      step: "1",
+      placeholder: "3",
+    });
+    if (pool.tcp_keepalive_count != null) kaCountInput.value = String(pool.tcp_keepalive_count);
+    const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
+    const saveBtn = el("button", { type: "submit", class: "btn btn-primary", text: "Save pool settings" });
+    const form = el(
+      "form",
+      { class: "panel settings-form", novalidate: true },
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Traffic" }),
+          el("h2", { text: "Upstream connection pool" })
+        )
+      ),
+      el(
+        "div",
+        { class: "form-body" },
+        el("p", {
+          class: "hint",
+          text: "Pingora automatically pools and reuses upstream HTTP connections. Empty fields keep Pingora defaults; these values apply globally to upstream peers.",
+        }),
+        field(
+          "Pool idle timeout (s)",
+          idleInput,
+          "Seconds an idle upstream connection stays in the reuse pool before closing (empty = Pingora default)."
+        ),
+        el(
+          "div",
+          { class: "form-grid form-grid-3" },
+          field(
+            "TCP keepalive idle (s)",
+            kaIdleInput,
+            "Enable TCP keepalive after this idle time (empty disables keepalive)."
+          ),
+          field(
+            "TCP keepalive interval (s)",
+            kaIntervalInput,
+            "Seconds between keepalive probes (defaults to idle time)."
+          ),
+          field("TCP keepalive count", kaCountInput, "Probes before closing (default 3).")
+        ),
+        errorNode,
+        el("div", { class: "form-actions" }, saveBtn)
+      )
+    );
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setFieldError(errorNode, "");
+      const parseOpt = (input, label, max) => {
+        if (input.value.trim() === "") return null;
+        const num = Number(input.value.trim());
+        if (!Number.isInteger(num) || num < 1 || num > max) {
+          setFieldError(
+            errorNode,
+            tf("{label} must be an integer between 1 and {max}, or empty.", {
+              label: t(label),
+              max: max,
+            })
+          );
+          input.focus();
+          return undefined;
+        }
+        return num;
+      };
+      const idle_timeout_secs = parseOpt(idleInput, "Pool idle timeout", 86400);
+      if (idle_timeout_secs === undefined) return;
+      const tcp_keepalive_idle_secs = parseOpt(kaIdleInput, "TCP keepalive idle", 86400);
+      if (tcp_keepalive_idle_secs === undefined) return;
+      const tcp_keepalive_interval_secs = parseOpt(kaIntervalInput, "TCP keepalive interval", 86400);
+      if (tcp_keepalive_interval_secs === undefined) return;
+      const tcp_keepalive_count = parseOpt(kaCountInput, "TCP keepalive count", 100);
+      if (tcp_keepalive_count === undefined) return;
+      if (tcp_keepalive_interval_secs != null && tcp_keepalive_idle_secs == null) {
+        setFieldError(errorNode, "TCP keepalive idle must be set when interval is configured.");
+        kaIdleInput.focus();
+        return;
+      }
+      setPending(saveBtn, true, "Saving…", "Save pool settings");
+      try {
+        await saveSettingsPatch({
+          connection_pool: {
+            idle_timeout_secs,
+            tcp_keepalive_idle_secs,
+            tcp_keepalive_interval_secs,
+            tcp_keepalive_count,
+          },
+        });
+        toast("Connection pool settings saved.", "ok");
+      } catch (err) {
+        if (err.status !== 401) setFieldError(errorNode, err.message || "Failed to save connection pool settings.");
+      } finally {
+        setPending(saveBtn, false, "Saving…", "Save pool settings");
+      }
+    });
+    body.appendChild(form);
+  }
+
+  async function renderRateLimiting(mount, seq) {
+    mount.appendChild(
+      pageHeader(
+        "Traffic",
+        "Rate Limiting",
+        "Configure fast per-client-IP and per-path rate limits. IP allowlist/blocklist stays in Settings."
+      )
+    );
+    const body = el("div", { class: "view-body" });
+    mount.appendChild(body);
+    body.appendChild(loadingBlock("Loading rate limiting settings…"));
+    let settings;
+    try {
+      settings = await api("/api/settings");
+    } catch (err) {
+      if (seq !== state.renderSeq || err.status === 401) return;
+      clear(body);
+      body.appendChild(errorBlock(err.message || "Failed to load rate limiting settings.", () => navigate("rate-limit")));
+      return;
+    }
+    if (seq !== state.renderSeq) return;
+    clear(body);
+    const rate = settings && settings.rate_limit ? settings.rate_limit : {};
+    const ipRpsInput = el("input", { id: "rl-ip-rps", type: "number", min: "1", step: "1", required: true });
+    ipRpsInput.value = String(rate.requests_per_second != null ? rate.requests_per_second : 100);
+    const ipBurstInput = el("input", { id: "rl-ip-burst", type: "number", min: "1", step: "1", placeholder: "Automatic" });
+    if (rate.burst_size != null) ipBurstInput.value = String(rate.burst_size);
+    const uriRpsInput = el("input", { id: "rl-uri-rps", type: "number", min: "1", step: "1", placeholder: "Disabled" });
+    if (rate.uri_requests_per_second != null) uriRpsInput.value = String(rate.uri_requests_per_second);
+    const uriBurstInput = el("input", { id: "rl-uri-burst", type: "number", min: "1", step: "1", placeholder: "Automatic" });
+    if (rate.uri_burst_size != null) uriBurstInput.value = String(rate.uri_burst_size);
+    const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
+    const saveBtn = el("button", { type: "submit", class: "btn btn-primary", text: "Save rate limits" });
+    const form = el(
+      "form",
+      { class: "panel settings-form", novalidate: true },
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Traffic" }),
+          el("h2", { text: "Rate limiting" })
+        )
+      ),
+      el(
+        "div",
+        { class: "form-body" },
+        el("p", {
+          class: "hint",
+          text: "GCRA rate limiting runs before WAF/upstream using fixed memory. Allowlisted IPs bypass all limits.",
+        }),
+        el("h4", { class: "sub-title", text: "Per client IP" }),
+        el(
+          "div",
+          { class: "form-grid" },
+          field("Requests per second", ipRpsInput, "Sustained limit for one client IP."),
+          field("Burst size", ipBurstInput, "Allowed short burst; empty = same as RPS.")
+        ),
+        el("h4", { class: "sub-title", text: "Per path / per URI" }),
+        el(
+          "div",
+          { class: "form-grid" },
+          field("Requests per second", uriRpsInput, "Limit keyed by client IP + host + path; empty disables."),
+          field("Burst size", uriBurstInput, "Burst for per-URI limit; empty = same as per-URI RPS.")
+        ),
+        errorNode,
+        el("div", { class: "form-actions" }, saveBtn)
+      )
+    );
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setFieldError(errorNode, "");
+      const rps = Number(ipRpsInput.value.trim());
+      if (!ipRpsInput.value.trim() || !Number.isInteger(rps) || rps < 1) {
+        setFieldError(errorNode, "Requests per second must be a positive integer.");
+        ipRpsInput.focus();
+        return;
+      }
+      let burst = null;
+      if (ipBurstInput.value.trim() !== "") {
+        burst = Number(ipBurstInput.value.trim());
+        if (!Number.isInteger(burst) || burst < 1) {
+          setFieldError(errorNode, "Burst size must be a positive integer or left empty.");
+          ipBurstInput.focus();
+          return;
+        }
+      }
+      let uriRps = null;
+      if (uriRpsInput.value.trim() !== "") {
+        uriRps = Number(uriRpsInput.value.trim());
+        if (!Number.isInteger(uriRps) || uriRps < 1) {
+          setFieldError(errorNode, "Per-URI requests per second must be a positive integer or left empty.");
+          uriRpsInput.focus();
+          return;
+        }
+      }
+      let uriBurst = null;
+      if (uriBurstInput.value.trim() !== "") {
+        uriBurst = Number(uriBurstInput.value.trim());
+        if (!Number.isInteger(uriBurst) || uriBurst < 1) {
+          setFieldError(errorNode, "Per-URI burst size must be a positive integer or left empty.");
+          uriBurstInput.focus();
+          return;
+        }
+        if (uriRps === null) {
+          setFieldError(errorNode, "Per-URI burst size requires per-URI requests per second.");
+          uriRpsInput.focus();
+          return;
+        }
+      }
+      setPending(saveBtn, true, "Saving…", "Save rate limits");
+      try {
+        await saveSettingsPatch({
+          rate_limit: {
+            requests_per_second: rps,
+            burst_size: burst,
+            uri_requests_per_second: uriRps,
+            uri_burst_size: uriBurst,
+          },
+        });
+        toast("Rate limit settings saved.", "ok");
+      } catch (err) {
+        if (err.status !== 401) setFieldError(errorNode, err.message || "Failed to save rate limits.");
+      } finally {
+        setPending(saveBtn, false, "Saving…", "Save rate limits");
+      }
+    });
+    body.appendChild(form);
+  }
+
   /* ---------- Settings ---------- */
 
   function buildSettingsForm(settings, acme, feedStatuses) {
@@ -5165,27 +6317,11 @@
       el(
         "div",
         { class: "form-grid form-grid-3" },
-        field("Requests per second", rpsInput, "Sustained rate limit per client IP."),
-        field("Burst size", burstInput, "Optional. Leave empty for automatic default."),
-        field("Anomaly threshold", thresholdInput, "Requests reaching or exceeding this score are blocked.")
-      ),
-      el(
-        "div",
-        { class: "form-grid" },
         field(
-          "Per-URI requests/sec",
-          uriRpsInput,
-          "Optional limit per client IP + host + path. Leave empty to disable."
+          "Anomaly threshold",
+          thresholdInput,
+          "Requests reaching or exceeding this score are blocked."
         ),
-        field(
-          "Per-URI burst size",
-          uriBurstInput,
-          "Optional burst for per-URI limit (defaults to per-URI RPS)."
-        )
-      ),
-      el(
-        "div",
-        { class: "form-grid form-grid-3" },
         field(
           "WAF mode",
           modeSelect,
@@ -6150,6 +7286,230 @@
     body.appendChild(alertingSection);
     void loadAlertHistory();
 
+    const syCfg = settings && settings.syslog ? settings.syslog : {};
+    const syEnabledCheckbox = el("input", { id: "set-syslog-enabled", type: "checkbox" });
+    syEnabledCheckbox.checked = Boolean(syCfg.enabled);
+    const syHostInput = el("input", {
+      id: "set-syslog-host",
+      type: "text",
+      spellcheck: false,
+      placeholder: "127.0.0.1",
+    });
+    syHostInput.value = syCfg.host ? String(syCfg.host) : "127.0.0.1";
+    const syPortInput = el("input", {
+      id: "set-syslog-port",
+      type: "number",
+      min: "1",
+      max: "65535",
+      step: "1",
+      placeholder: "514",
+    });
+    syPortInput.value = String(syCfg.port != null ? syCfg.port : 514);
+    const syProtocolSelect = el(
+      "select",
+      { id: "set-syslog-protocol" },
+      el("option", { value: "udp", text: "UDP" }),
+      el("option", { value: "tcp", text: "TCP" }),
+      el("option", { value: "tls", text: "TLS" })
+    );
+    syProtocolSelect.value = syCfg.protocol === "tcp" || syCfg.protocol === "tls" ? syCfg.protocol : "udp";
+    const syFormatSelect = el(
+      "select",
+      { id: "set-syslog-format" },
+      el("option", { value: "rfc5424", text: "RFC5424 (JSON message)" }),
+      el("option", { value: "json", text: "Raw JSON line" })
+    );
+    syFormatSelect.value = syCfg.format === "json" ? "json" : "rfc5424";
+    const syFacilitySelect = el(
+      "select",
+      { id: "set-syslog-facility" },
+      el("option", { value: "16", text: "local0 (16)" }),
+      el("option", { value: "17", text: "local1 (17)" }),
+      el("option", { value: "18", text: "local2 (18)" }),
+      el("option", { value: "19", text: "local3 (19)" }),
+      el("option", { value: "20", text: "local4 (20)" }),
+      el("option", { value: "21", text: "local5 (21)" }),
+      el("option", { value: "22", text: "local6 (22)" }),
+      el("option", { value: "23", text: "local7 (23)" }),
+      el("option", { value: "1", text: "user (1)" }),
+      el("option", { value: "3", text: "daemon (3)" })
+    );
+    syFacilitySelect.value = String(syCfg.facility != null ? syCfg.facility : 16);
+    if (!syFacilitySelect.value) syFacilitySelect.value = "16";
+    const syAppNameInput = el("input", {
+      id: "set-syslog-app",
+      type: "text",
+      spellcheck: false,
+      placeholder: "rwaf",
+    });
+    syAppNameInput.value = syCfg.app_name ? String(syCfg.app_name) : "rwaf";
+    const syAppLogsCheckbox = el("input", { id: "set-syslog-app-logs", type: "checkbox" });
+    syAppLogsCheckbox.checked = syCfg.send_app_logs !== false;
+    const syRequestLogsCheckbox = el("input", { id: "set-syslog-req-logs", type: "checkbox" });
+    syRequestLogsCheckbox.checked = syCfg.send_request_logs !== false;
+    const syInsecureCheckbox = el("input", { id: "set-syslog-insecure", type: "checkbox" });
+    syInsecureCheckbox.checked = Boolean(syCfg.insecure_skip_verify);
+    const syslogSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-syslog-title" },
+      el("h3", { id: "set-syslog-title", text: "Syslog" }),
+      el("p", {
+        class: "hint",
+        text: "Forward application and request logs to an external syslog server in addition to existing stdout/file logs, admin logs, and exports.",
+      }),
+      checkboxField(
+        "Enable syslog",
+        syEnabledCheckbox,
+        "Syslog is optional; existing logging remains active."
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field("Syslog host", syHostInput, "Hostname or IP of the syslog server."),
+        field("Syslog port", syPortInput, "UDP/TCP port (514 is standard)."),
+        field("Syslog protocol", syProtocolSelect, "UDP datagrams, TCP lines, or TLS over TCP.")
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-upstream" },
+        field("Syslog format", syFormatSelect, "RFC5424 header with JSON message, or raw JSON line."),
+        field("Syslog facility", syFacilitySelect, "Syslog facility used in the PRI value."),
+        field("Syslog app name", syAppNameInput, "APP-NAME value in the syslog header.")
+      ),
+      el(
+        "div",
+        { class: "form-grid" },
+        checkboxField(
+          "Send application logs",
+          syAppLogsCheckbox,
+          "Mirror structured tracing logs to syslog."
+        ),
+        checkboxField(
+          "Send request logs",
+          syRequestLogsCheckbox,
+          "Send structured access/request log entries to syslog."
+        )
+      ),
+      checkboxField(
+        "Skip TLS certificate verification (insecure)",
+        syInsecureCheckbox,
+        "Only for self-signed syslog TLS endpoints. Prefer a trusted certificate."
+      )
+    );
+    body.appendChild(syslogSection);
+
+    const icapCfg = settings && settings.icap && settings.icap.client ? settings.icap.client : {};
+    const icapEnabledCheckbox = el("input", { id: "set-icap-enabled", type: "checkbox" });
+    icapEnabledCheckbox.checked = Boolean(icapCfg.enabled);
+    const icapHostInput = el("input", {
+      id: "set-icap-host",
+      type: "text",
+      spellcheck: false,
+      placeholder: "127.0.0.1",
+    });
+    icapHostInput.value = icapCfg.host ? String(icapCfg.host) : "127.0.0.1";
+    const icapPortInput = el("input", {
+      id: "set-icap-port",
+      type: "number",
+      min: "1",
+      max: "65535",
+      step: "1",
+      placeholder: "1344",
+    });
+    icapPortInput.value = String(icapCfg.port != null ? icapCfg.port : 1344);
+    const icapReqmodInput = el("input", {
+      id: "set-icap-reqmod",
+      type: "text",
+      spellcheck: false,
+      placeholder: "/reqmod",
+    });
+    icapReqmodInput.value = icapCfg.reqmod_path ? String(icapCfg.reqmod_path) : "/reqmod";
+    const icapRespmodInput = el("input", {
+      id: "set-icap-respmod",
+      type: "text",
+      spellcheck: false,
+      placeholder: "/respmod",
+    });
+    icapRespmodInput.value = icapCfg.respmod_path ? String(icapCfg.respmod_path) : "/respmod";
+    const icapReqCheckbox = el("input", { id: "set-icap-req-enabled", type: "checkbox" });
+    icapReqCheckbox.checked = icapCfg.request_modification !== false;
+    const icapRespCheckbox = el("input", { id: "set-icap-resp-enabled", type: "checkbox" });
+    icapRespCheckbox.checked = icapCfg.response_modification !== false;
+    const icapFailOpenCheckbox = el("input", { id: "set-icap-fail-open", type: "checkbox" });
+    icapFailOpenCheckbox.checked = icapCfg.fail_open !== false;
+    const icapTimeoutInput = el("input", {
+      id: "set-icap-timeout",
+      type: "number",
+      min: "100",
+      max: "60000",
+      step: "100",
+      placeholder: "5000",
+    });
+    icapTimeoutInput.value = String(icapCfg.timeout_ms != null ? icapCfg.timeout_ms : 5000);
+    const icapMaxBodyInput = el("input", {
+      id: "set-icap-max-body",
+      type: "number",
+      min: "1024",
+      max: "67108864",
+      step: "1024",
+      placeholder: "4194304",
+    });
+    icapMaxBodyInput.value = String(
+      icapCfg.max_body_bytes != null ? icapCfg.max_body_bytes : 4194304
+    );
+    const icapSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-icap-title" },
+      el("h3", { id: "set-icap-title", text: "ICAP" }),
+      el("p", {
+        class: "hint",
+        text: "Send requests/responses to an external ICAP server (REQMOD/RESPMOD) for content inspection. The built-in ICAP server listener is enabled with the bootstrap config.json icap.listen option.",
+      }),
+      checkboxField(
+        "Enable ICAP client",
+        icapEnabledCheckbox,
+        "Optional; existing local WAF and response inspection stay active."
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field("ICAP server host", icapHostInput, "Hostname or IP of the ICAP server."),
+        field("ICAP server port", icapPortInput, "ICAP TCP port (1344 is standard)."),
+        field("ICAP timeout (ms)", icapTimeoutInput, "Request timeout in milliseconds (100–60000).")
+      ),
+      el(
+        "div",
+        { class: "form-grid" },
+        field("REQMOD service path", icapReqmodInput, "ICAP URI path used for request modification."),
+        field("RESPMOD service path", icapRespmodInput, "ICAP URI path used for response modification.")
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field(
+          "Max ICAP body (bytes)",
+          icapMaxBodyInput,
+          "Bodies larger than this are not sent to ICAP (1024–67108864)."
+        ),
+        checkboxField(
+          "REQMOD (request inspection)",
+          icapReqCheckbox,
+          "Inspect requests through the ICAP server before forwarding."
+        ),
+        checkboxField(
+          "RESPMOD (response inspection)",
+          icapRespCheckbox,
+          "Inspect response bodies through the ICAP server."
+        )
+      ),
+      checkboxField(
+        "Fail open on ICAP errors",
+        icapFailOpenCheckbox,
+        "If ICAP is unreachable/errors, continue normally instead of returning 503."
+      )
+    );
+    body.appendChild(icapSection);
+
     const rulesEditor = createRulesEditor(
       Array.isArray(settings && settings.rules) ? settings.rules : [],
       "No custom rules yet. Built-in protections stay active in Auto mode."
@@ -6467,6 +7827,65 @@
           return;
         }
       }
+      const icapHost = icapHostInput.value.trim();
+      const icapPortRaw = icapPortInput.value.trim();
+      const icapPort = Number(icapPortRaw);
+      const icapReqmod = icapReqmodInput.value.trim();
+      const icapRespmod = icapRespmodInput.value.trim();
+      const icapTimeout = Number(icapTimeoutInput.value.trim());
+      const icapMaxBody = Number(icapMaxBodyInput.value.trim());
+      if (!icapHost || icapHost.length > 255 || /\s/.test(icapHost)) {
+        setFieldError(errorNode, "ICAP host must be a non-empty hostname or IP without whitespace.");
+        icapHostInput.focus();
+        return;
+      }
+      if (!icapPortRaw || !Number.isInteger(icapPort) || icapPort < 1 || icapPort > 65535) {
+        setFieldError(errorNode, "ICAP port must be an integer between 1 and 65535.");
+        icapPortInput.focus();
+        return;
+      }
+      for (const [label, value, input] of [
+        ["REQMOD service path", icapReqmod, icapReqmodInput],
+        ["RESPMOD service path", icapRespmod, icapRespmodInput],
+      ]) {
+        if (!value.startsWith("/") || value.length > 256 || /\s/.test(value)) {
+          setFieldError(
+            errorNode,
+            `${label} must start with '/' and contain no whitespace.`
+          );
+          input.focus();
+          return;
+        }
+      }
+      if (!Number.isInteger(icapTimeout) || icapTimeout < 100 || icapTimeout > 60000) {
+        setFieldError(errorNode, "ICAP timeout must be an integer between 100 and 60000 ms.");
+        icapTimeoutInput.focus();
+        return;
+      }
+      if (!Number.isInteger(icapMaxBody) || icapMaxBody < 1024 || icapMaxBody > 67108864) {
+        setFieldError(errorNode, "ICAP max body must be between 1024 and 67108864 bytes.");
+        icapMaxBodyInput.focus();
+        return;
+      }
+      const syHost = syHostInput.value.trim();
+      const syPortRaw = syPortInput.value.trim();
+      const syPort = Number(syPortRaw);
+      const syAppName = syAppNameInput.value.trim();
+      if (!syHost || syHost.length > 255 || /\s/.test(syHost)) {
+        setFieldError(errorNode, "Syslog host must be a non-empty hostname or IP without whitespace.");
+        syHostInput.focus();
+        return;
+      }
+      if (!syPortRaw || !Number.isInteger(syPort) || syPort < 1 || syPort > 65535) {
+        setFieldError(errorNode, "Syslog port must be an integer between 1 and 65535.");
+        syPortInput.focus();
+        return;
+      }
+      if (!/^[A-Za-z0-9_.-]{1,48}$/.test(syAppName)) {
+        setFieldError(errorNode, "Syslog app name must be 1-48 ASCII letters, digits, '.', '_' or '-'.");
+        syAppNameInput.focus();
+        return;
+      }
       const ipFeeds = [];
       for (const entry of feedEntries) {
         const name = entry.nameInput.value.trim();
@@ -6578,6 +7997,37 @@
           watch_reasons: alReasons,
           alert_new_ip: alNewIpCheckbox.checked,
         },
+        syslog: {
+          enabled: syEnabledCheckbox.checked,
+          host: syHost,
+          port: syPort,
+          protocol:
+            syProtocolSelect.value === "tcp"
+              ? "tcp"
+              : syProtocolSelect.value === "tls"
+                ? "tls"
+                : "udp",
+          format: syFormatSelect.value === "json" ? "json" : "rfc5424",
+          facility: Number(syFacilitySelect.value) || 16,
+          app_name: syAppName,
+          send_app_logs: syAppLogsCheckbox.checked,
+          send_request_logs: syRequestLogsCheckbox.checked,
+          insecure_skip_verify: syInsecureCheckbox.checked,
+        },
+        icap: {
+          client: {
+            enabled: icapEnabledCheckbox.checked,
+            host: icapHost,
+            port: icapPort,
+            reqmod_path: icapReqmod,
+            respmod_path: icapRespmod,
+            request_modification: icapReqCheckbox.checked,
+            response_modification: icapRespCheckbox.checked,
+            timeout_ms: icapTimeout,
+            max_body_bytes: icapMaxBody,
+            fail_open: icapFailOpenCheckbox.checked,
+          },
+        },
       };
 
       setPending(saveBtn, true, "Saving…", "Save settings");
@@ -6607,7 +8057,11 @@
 
   async function renderSettings(mount, seq) {
     mount.appendChild(
-      pageHeader("Policy", "Settings", "WAF rule engine, rate limiting and IP blacklist. Changes apply live.")
+      pageHeader(
+        "Policy",
+        "Settings",
+        "WAF rule engine, IP access control, TLS, integrations and security settings. Changes apply live."
+      )
     );
     const body = el("div", { class: "view-body" });
     mount.appendChild(body);

@@ -1626,6 +1626,19 @@ input[type="checkbox"] {
   display: none;
 }
 
+.endpoint-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.endpoint-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .feed-list {
   display: grid;
   gap: var(--space-3);

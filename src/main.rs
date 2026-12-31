@@ -15,19 +15,21 @@ use rwaf::logs::{DEFAULT_MAX_PERSISTED_ENTRIES, DEFAULT_RING_CAPACITY, LogStore}
 use rwaf::proxy::RwafProxy;
 use rwaf::runtime::Runtime;
 use rwaf::store::open_store;
+use rwaf::syslog::{SyslogSink, SyslogTeeMaker};
 use rwaf::web;
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
-fn init_tracing() -> Result<(), Box<dyn Error>> {
+fn init_tracing(syslog: Arc<SyslogSink>) -> Result<(), Box<dyn Error>> {
     let filter = EnvFilter::try_from_default_env()
         .or_else(|_| EnvFilter::try_new("info"))
         .map_err(|err| format!("invalid log filter: {err}"))?;
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(filter)
+        .with_writer(SyslogTeeMaker::new(syslog))
         .try_init()
         .map_err(|err| format!("failed to initialize tracing: {err}"))?;
     Ok(())
@@ -62,7 +64,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("rwaf {}", rwaf::VERSION);
         return Ok(());
     }
-    init_tracing()?;
+    let syslog = Arc::new(SyslogSink::new());
+    init_tracing(Arc::clone(&syslog))?;
     tracing::info!(version = rwaf::VERSION, "rwaf starting");
     let config = load_config()?;
 
@@ -99,11 +102,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         })?;
 
     let runtime = Arc::new(
-        Runtime::load_with_options(
+        Runtime::load_with_options_and_syslog(
             store,
             config.acme.clone(),
             config.geoip.clone(),
             Some(Arc::clone(&log_store)),
+            Arc::clone(&syslog),
         )
         .map_err(|err| {
             tracing::error!(error = %err, "runtime init failed");
@@ -120,6 +124,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         Arc::clone(&runtime.js_challenge),
         Arc::clone(&runtime.logs),
         Arc::clone(&runtime.alerts),
+        Arc::clone(&runtime.syslog),
+        Arc::clone(&runtime.icap),
         config.web.listen,
     );
 
@@ -170,6 +176,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let _feeds_handle = background_runtime.spawn(rwaf::feeds::refresh_loop(Arc::clone(&runtime)));
     let _hc_handle =
         background_runtime.spawn(rwaf::routes::health_check_loop(Arc::clone(&runtime.routes)));
+    if let Some(icap) = &config.icap {
+        let _icap_handle = background_runtime.spawn(rwaf::icap::server_loop(
+            icap.listen,
+            Arc::clone(&runtime.waf),
+        ));
+    }
     let _state_watch_handle = background_runtime.spawn(rwaf::runtime::state_file_watch_loop(
         Arc::clone(&runtime),
         config.storage.path.clone(),

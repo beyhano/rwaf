@@ -22,6 +22,8 @@ pub struct Config {
     pub geoip: Option<GeoIpConfig>,
     #[serde(default)]
     pub logs: Option<LogsConfig>,
+    #[serde(default)]
+    pub icap: Option<IcapListenConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -68,6 +70,12 @@ pub struct AcmeConfig {
 #[serde(deny_unknown_fields)]
 pub struct GeoIpConfig {
     pub db_path: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IcapListenConfig {
+    pub listen: SocketAddr,
 }
 
 #[derive(Debug, Clone, Deserialize)]

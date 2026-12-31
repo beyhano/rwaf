@@ -949,6 +949,50 @@ async fn update_apply(
     Ok(Json(result))
 }
 
+fn running_pool_status(pool: &crate::routes::UpstreamPool) -> serde_json::Value {
+    json!({
+        "scheme": pool.scheme,
+        "upstreams": pool.upstreams.iter().map(|endpoint| json!({
+            "host": endpoint.host,
+            "port": endpoint.port,
+            "healthy": endpoint.is_healthy(),
+        })).collect::<Vec<_>>(),
+        "connect_timeout_ms": u64::try_from(pool.connect_timeout.as_millis()).unwrap_or(u64::MAX),
+        "read_timeout_ms": u64::try_from(pool.read_timeout.as_millis()).unwrap_or(u64::MAX),
+        "write_timeout_ms": u64::try_from(pool.write_timeout.as_millis()).unwrap_or(u64::MAX),
+    })
+}
+
+async fn routing_status(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&state, &headers)?;
+    let routes = state.runtime.routes.load();
+    let hosts: Vec<serde_json::Value> = routes
+        .unique_routes()
+        .into_iter()
+        .map(|route| {
+            json!({
+                "host_id": route.host_id,
+                "domains": route.domains,
+                "health_check_interval_secs": route.health_check_interval.map(|d| d.as_secs()),
+                "health_check_http": route.health_check_http.as_ref().map(|hc| json!({
+                    "path": hc.path,
+                    "expected_status": hc.expected_status,
+                    "host": hc.host,
+                })),
+                "default_pool": running_pool_status(&route.default_pool),
+                "path_routes": route.path_routes.iter().map(|pr| json!({
+                    "path_prefix": pr.path_prefix,
+                    "pool": running_pool_status(&pr.pool),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "hosts": hosts })))
+}
+
 async fn list_hosts(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
@@ -1414,6 +1458,7 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
         .route("/api/update/status", get(update_status))
         .route("/api/update", post(update_apply))
         .route("/api/hosts", get(list_hosts).post(create_host))
+        .route("/api/routing/status", get(routing_status))
         .route("/api/hosts/{id}", put(update_host).delete(delete_host))
         .route("/api/certificates", get(list_certificates))
         .route("/api/certificates/upload", post(upload_certificate))
@@ -3265,6 +3310,38 @@ mod tests {
                 "cooldown_secs": 15,
                 "watch_reasons": ["waf", "response_leak"],
                 "alert_new_ip": true,
+            },
+            "syslog": {
+                "enabled": false,
+                "host": "127.0.0.1",
+                "port": 514,
+                "protocol": "udp",
+                "format": "rfc5424",
+                "facility": 16,
+                "app_name": "rwaf",
+                "send_app_logs": true,
+                "send_request_logs": true,
+                "insecure_skip_verify": false,
+            },
+            "icap": {
+                "client": {
+                    "enabled": false,
+                    "host": "127.0.0.1",
+                    "port": 1344,
+                    "reqmod_path": "/reqmod",
+                    "respmod_path": "/respmod",
+                    "request_modification": true,
+                    "response_modification": true,
+                    "timeout_ms": 5000,
+                    "max_body_bytes": 4194304,
+                    "fail_open": true,
+                },
+            },
+            "connection_pool": {
+                "idle_timeout_secs": null,
+                "tcp_keepalive_idle_secs": null,
+                "tcp_keepalive_interval_secs": null,
+                "tcp_keepalive_count": null,
             },
         });
 

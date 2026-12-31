@@ -3,6 +3,7 @@
 use crate::alerts::AlertManager;
 use crate::challenges::AcmeChallenges;
 use crate::geoip::{DynamicGeoIp, GeoIpAction};
+use crate::icap::{IcapMethod, IcapOutcome, IcapService};
 use crate::js_challenge::{
     CHALLENGE_VERIFY_PATH, JsChallengeEngine, MAX_CHALLENGE_SUBMIT_BYTES, parse_submission_body,
     render_challenge_html, sanitize_redirect,
@@ -15,7 +16,8 @@ use crate::response::{
     parse_response_encoding, sanitize_upstream_request_headers,
 };
 use crate::routes::{HostRoute, RouteTable};
-use crate::state::{ResponseInspectMode, UpstreamScheme};
+use crate::state::{ConnectionPoolSettings, ResponseInspectMode, UpstreamScheme};
+use crate::syslog::SyslogSink;
 use crate::waf::{MatchedRule, WafEngine};
 use arc_swap::ArcSwap;
 use async_trait::async_trait;
@@ -167,7 +169,11 @@ pub struct RequestCtx {
     pub body_is_form_urlencoded: bool,
     pub body_inspect_buf: Vec<u8>,
     pub pre_read_replay: Option<Vec<u8>>,
+    pub waf_pre_read_capture: Option<Vec<u8>>,
     pub body_inspected: bool,
+    pub icap_response_active: bool,
+    pub icap_response_buffer: Vec<u8>,
+    pub icap_response_head: Option<Vec<u8>>,
     pub block_status: Option<u16>,
     pub block_reason: Option<&'static str>,
     pub response_hide_5xx: bool,
@@ -259,6 +265,8 @@ pub struct RwafProxy {
     js_challenge: Arc<JsChallengeEngine>,
     logs: Arc<LogStore>,
     alerts: Arc<AlertManager>,
+    syslog: Arc<SyslogSink>,
+    icap: Arc<IcapService>,
     web_upstream: SocketAddr,
 }
 
@@ -273,6 +281,8 @@ impl RwafProxy {
         js_challenge: Arc<JsChallengeEngine>,
         logs: Arc<LogStore>,
         alerts: Arc<AlertManager>,
+        syslog: Arc<SyslogSink>,
+        icap: Arc<IcapService>,
         web_upstream: SocketAddr,
     ) -> Self {
         Self {
@@ -284,6 +294,8 @@ impl RwafProxy {
             js_challenge,
             logs,
             alerts,
+            syslog,
+            icap,
             web_upstream,
         }
     }
@@ -322,6 +334,167 @@ impl RwafProxy {
         let ids = inspect_response_body_leaks(&mut ctx.response_inspect_buffer, mask);
         self.record_response_leaks(ctx, &ids);
     }
+
+    async fn icap_request_failure(
+        &self,
+        session: &mut Session,
+        ctx: &mut RequestCtx,
+        cfg: &crate::state::IcapClientSettings,
+        reason: &str,
+    ) -> Result<bool> {
+        tracing::warn!(
+            request_id = %ctx.request_id,
+            reason,
+            fail_open = cfg.fail_open,
+            "ICAP request inspection failed"
+        );
+        if cfg.fail_open {
+            return Ok(false);
+        }
+        log_blocked(
+            &ctx.request_id,
+            ctx.client_ip,
+            "icap_unavailable",
+            ctx.risk_score,
+            &ctx.matched_rules,
+        );
+        ctx.blocked = true;
+        ctx.log_action = LogAction::Block;
+        ctx.log_reason = "icap_unavailable";
+        ctx.block_status = Some(503);
+        ctx.block_reason = Some("icap_unavailable");
+        write_block_response(session, 503, "icap_unavailable", &ctx.request_id).await?;
+        Ok(true)
+    }
+
+    async fn apply_icap_reqmod(
+        &self,
+        session: &mut Session,
+        ctx: &mut RequestCtx,
+        allowlisted: bool,
+    ) -> Result<bool> {
+        let cfg = self.icap.client_settings();
+        if !cfg.enabled || !cfg.request_modification || allowlisted || ctx.route_to_honeypot {
+            return Ok(false);
+        }
+        let max_body = usize::try_from(cfg.max_body_bytes).unwrap_or(usize::MAX);
+        let mut too_large = false;
+        let body = if let Some(captured) = ctx.waf_pre_read_capture.take() {
+            captured
+        } else if session.is_body_empty() {
+            Vec::new()
+        } else {
+            session.enable_retry_buffering();
+            let mut captured = Vec::new();
+            loop {
+                match session.read_request_body().await? {
+                    None => break,
+                    Some(chunk) => {
+                        let next_len = captured.len().saturating_add(chunk.len());
+                        captured.extend_from_slice(&chunk);
+                        if next_len > max_body {
+                            too_large = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if session.retry_buffer_truncated() {
+                ctx.pre_read_replay = Some(captured.clone());
+            }
+            captured
+        };
+        if too_large {
+            return self
+                .icap_request_failure(
+                    session,
+                    ctx,
+                    &cfg,
+                    "request body exceeds ICAP max_body_bytes",
+                )
+                .await;
+        }
+        let req_msg = crate::icap::request_message_from_header(session.req_header(), body);
+        let response =
+            match crate::icap::exchange_icap(&cfg, IcapMethod::Reqmod, &req_msg, None).await {
+                Ok(response) => response,
+                Err(err) => {
+                    return self
+                        .icap_request_failure(session, ctx, &cfg, &err.to_string())
+                        .await;
+                }
+            };
+        let outcome = match crate::icap::interpret_reqmod_response(response) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                return self
+                    .icap_request_failure(session, ctx, &cfg, &err.to_string())
+                    .await;
+            }
+        };
+        match outcome {
+            IcapOutcome::Allow => Ok(false),
+            IcapOutcome::ReplaceRequest(modified) => {
+                if modified.body != req_msg.body {
+                    return self
+                        .icap_request_failure(
+                            session,
+                            ctx,
+                            &cfg,
+                            "ICAP request body modification is not supported yet",
+                        )
+                        .await;
+                }
+                let header = session.req_header_mut();
+                if let Ok(method) = modified.method.parse::<pingora::http::Method>() {
+                    header.set_method(method);
+                }
+                if !modified.target.is_empty() {
+                    let _ = header.set_raw_path(modified.target.as_bytes());
+                }
+                let existing_names: Vec<String> = header
+                    .headers
+                    .iter()
+                    .map(|(name, _)| name.as_str().to_string())
+                    .collect();
+                let mut seen = std::collections::HashSet::new();
+                for name in existing_names {
+                    if seen.insert(name.to_ascii_lowercase()) {
+                        header.remove_header(name.as_str());
+                    }
+                }
+                for (name, value) in modified.headers {
+                    let _ = header.insert_header(name, value.as_str());
+                }
+                Ok(false)
+            }
+            IcapOutcome::ReplaceResponse(response) => {
+                let status = if (200..=599).contains(&response.status) {
+                    response.status
+                } else {
+                    403
+                };
+                if let Err(err) =
+                    write_http_message_response(session, &response, &ctx.request_id).await
+                {
+                    tracing::debug!(error = %err, request_id = %ctx.request_id, "failed to write ICAP block response");
+                }
+                log_blocked(
+                    &ctx.request_id,
+                    ctx.client_ip,
+                    "icap",
+                    ctx.risk_score,
+                    &ctx.matched_rules,
+                );
+                ctx.blocked = true;
+                ctx.log_action = LogAction::Block;
+                ctx.log_reason = "icap";
+                ctx.block_status = Some(status);
+                ctx.block_reason = Some("icap");
+                Ok(true)
+            }
+        }
+    }
 }
 
 fn unix_now_secs() -> i64 {
@@ -329,6 +502,25 @@ fn unix_now_secs() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
         .unwrap_or(0)
+}
+
+fn apply_connection_pool_options(peer: &mut HttpPeer, settings: &ConnectionPoolSettings) {
+    peer.options.idle_timeout = settings
+        .idle_timeout_secs
+        .map(std::time::Duration::from_secs);
+    if let Some(idle_secs) = settings.tcp_keepalive_idle_secs {
+        let interval_secs = settings
+            .tcp_keepalive_interval_secs
+            .unwrap_or_else(|| idle_secs.max(1));
+        let count = settings.tcp_keepalive_count.unwrap_or(3) as usize;
+        peer.options.tcp_keepalive = Some(pingora::protocols::TcpKeepalive {
+            idle: std::time::Duration::from_secs(idle_secs),
+            interval: std::time::Duration::from_secs(interval_secs),
+            count,
+            #[cfg(target_os = "linux")]
+            user_timeout: std::time::Duration::ZERO,
+        });
+    }
 }
 
 /// Returns the request host from the `Host` header, falling back to the URI
@@ -425,6 +617,64 @@ async fn write_block_response(
             .await?;
         session
             .write_response_body(Some(Bytes::from(body)), true)
+            .await
+    }
+}
+
+fn response_head_bytes(header: &ResponseHeader) -> Vec<u8> {
+    let mut out = format!(
+        "HTTP/1.1 {} {}\r\n",
+        header.status.as_u16(),
+        header.status.canonical_reason().unwrap_or("")
+    );
+    for (name, value) in header.headers.iter() {
+        let value = value.to_str().unwrap_or("");
+        out.push_str(name.as_str());
+        out.push_str(": ");
+        out.push_str(value);
+        out.push_str("\r\n");
+    }
+    out.push_str("\r\n");
+    out.into_bytes()
+}
+
+async fn write_http_message_response(
+    session: &mut Session,
+    message: &crate::icap::HttpMessage,
+    request_id: &str,
+) -> Result<()> {
+    let status = if (200..=599).contains(&message.status) {
+        message.status
+    } else {
+        403
+    };
+    let is_head = session
+        .req_header()
+        .method
+        .as_str()
+        .eq_ignore_ascii_case("HEAD");
+    let mut header = ResponseHeader::build(status, None)?;
+    header.insert_header("X-Request-Id", request_id)?;
+    for (name, value) in &message.headers {
+        if name.eq_ignore_ascii_case("connection")
+            || name.eq_ignore_ascii_case("transfer-encoding")
+            || name.eq_ignore_ascii_case("content-length")
+        {
+            continue;
+        }
+        let _ = header.insert_header(name.clone(), value.as_str());
+    }
+    header.insert_header("Content-Length", message.body.len().to_string())?;
+    header.insert_header("Cache-Control", "no-store")?;
+    session.set_keepalive(None);
+    if is_head {
+        session.write_response_header(Box::new(header), true).await
+    } else {
+        session
+            .write_response_header(Box::new(header), false)
+            .await?;
+        session
+            .write_response_body(Some(Bytes::from(message.body.clone())), true)
             .await
     }
 }
@@ -635,7 +885,11 @@ impl ProxyHttp for RwafProxy {
             body_is_form_urlencoded: false,
             body_inspect_buf: Vec::new(),
             pre_read_replay: None,
+            waf_pre_read_capture: None,
             body_inspected: false,
+            icap_response_active: false,
+            icap_response_buffer: Vec::new(),
+            icap_response_head: None,
             block_status: None,
             block_reason: None,
             response_hide_5xx: false,
@@ -1015,6 +1269,7 @@ impl ProxyHttp for RwafProxy {
                     }
 
                     ctx.body_inspected = true;
+                    ctx.waf_pre_read_capture = Some(pre_buf.clone());
                     if !pre_buf.is_empty() {
                         let scan_len = pre_buf.len().min(inspect_limit);
                         let body_verdict = self.active_waf(ctx).inspect_body(
@@ -1149,7 +1404,7 @@ impl ProxyHttp for RwafProxy {
                 return Ok(true);
             }
         }
-        Ok(false)
+        self.apply_icap_reqmod(session, ctx, allowlisted).await
     }
 
     async fn request_body_filter(
@@ -1369,7 +1624,9 @@ impl ProxyHttp for RwafProxy {
             ctx.selected_upstream = None;
             let tls = *scheme == UpstreamScheme::Https;
             let sni = if tls { host.clone() } else { String::new() };
-            let peer = HttpPeer::new((host.as_str(), *port), tls, sni);
+            let mut peer = HttpPeer::new((host.as_str(), *port), tls, sni);
+            let pool_cfg = self.engine.connection_pool();
+            apply_connection_pool_options(&mut peer, &pool_cfg);
             return Ok(Box::new(peer));
         }
         if let Some(route) = &ctx.host_route {
@@ -1400,10 +1657,14 @@ impl ProxyHttp for RwafProxy {
                     peer.client_cert_key = Some(Arc::clone(cert_key));
                 }
             }
+            let pool_cfg = self.engine.connection_pool();
+            apply_connection_pool_options(&mut peer, &pool_cfg);
             return Ok(Box::new(peer));
         }
         ctx.selected_upstream = None;
-        let peer = HttpPeer::new(self.web_upstream, false, String::new());
+        let mut peer = HttpPeer::new(self.web_upstream, false, String::new());
+        let pool_cfg = self.engine.connection_pool();
+        apply_connection_pool_options(&mut peer, &pool_cfg);
         Ok(Box::new(peer))
     }
 
@@ -1459,11 +1720,13 @@ impl ProxyHttp for RwafProxy {
         Self::CTX: Send + Sync,
     {
         let cfg = self.engine.response_inspection();
-        if !cfg.enabled {
+        let icap_cfg = self.icap.client_settings();
+        let icap_respmod = icap_cfg.enabled && icap_cfg.response_modification;
+        if !cfg.enabled && !icap_respmod {
             return Ok(());
         }
         let status = upstream_response.status.as_u16();
-        if cfg.hide_upstream_errors && status >= 500 {
+        if cfg.enabled && cfg.hide_upstream_errors && status >= 500 {
             let accept = session
                 .req_header()
                 .headers
@@ -1495,7 +1758,8 @@ impl ProxyHttp for RwafProxy {
             upstream_response.insert_header("cache-control", "no-store")?;
             return Ok(());
         }
-        if cfg.inspect_body_leaks
+        if cfg.enabled
+            && cfg.inspect_body_leaks
             && status != 204
             && status != 304
             && !ctx.method.eq_ignore_ascii_case("HEAD")
@@ -1546,12 +1810,32 @@ impl ProxyHttp for RwafProxy {
                 }
             }
         }
+        if icap_respmod
+            && !ctx.response_hide_5xx
+            && status != 204
+            && status != 304
+            && !(100..200).contains(&status)
+            && !ctx.method.eq_ignore_ascii_case("HEAD")
+        {
+            let encoding = upstream_response
+                .headers
+                .get("content-encoding")
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("identity"));
+            if encoding.is_none() {
+                ctx.icap_response_head = Some(response_head_bytes(upstream_response));
+                ctx.icap_response_active = true;
+                ctx.icap_response_buffer.clear();
+                upstream_response.remove_header("content-length");
+            }
+        }
         Ok(())
     }
 
     fn response_body_filter(
         &self,
-        _session: &mut Session,
+        session: &mut Session,
         body: &mut Option<Bytes>,
         end_of_stream: bool,
         ctx: &mut Self::CTX,
@@ -1561,6 +1845,131 @@ impl ProxyHttp for RwafProxy {
     {
         if ctx.response_hide_5xx {
             *body = ctx.response_override_body.take();
+            return Ok(None);
+        }
+        if ctx.icap_response_active {
+            let cfg = self.icap.client_settings();
+            let max = usize::try_from(cfg.max_body_bytes).unwrap_or(usize::MAX);
+            let incoming = body.take().map(|bytes| bytes.to_vec()).unwrap_or_default();
+            if ctx
+                .icap_response_buffer
+                .len()
+                .saturating_add(incoming.len())
+                > max
+            {
+                ctx.icap_response_active = false;
+                if cfg.fail_open {
+                    let mut output = std::mem::take(&mut ctx.icap_response_buffer);
+                    output.extend_from_slice(&incoming);
+                    ctx.icap_response_head = None;
+                    *body = if output.is_empty() {
+                        None
+                    } else {
+                        Some(Bytes::from(output))
+                    };
+                    return Ok(None);
+                }
+                ctx.icap_response_head = None;
+                ctx.icap_response_buffer.clear();
+                ctx.log_action = LogAction::Block;
+                ctx.log_reason = "icap_unavailable";
+                let (error_body, _) = build_block_response(
+                    503,
+                    "icap_unavailable",
+                    &ctx.request_id,
+                    crate::response::ResponseFormat::Html,
+                );
+                *body = Some(Bytes::from(error_body));
+                return Ok(None);
+            }
+            ctx.icap_response_buffer.extend_from_slice(&incoming);
+            if !end_of_stream {
+                *body = None;
+                return Ok(None);
+            }
+            let original_body = std::mem::take(&mut ctx.icap_response_buffer);
+            let head = ctx.icap_response_head.take().unwrap_or_default();
+            let mut final_body = original_body.clone();
+            let req_msg =
+                crate::icap::request_message_from_header(session.req_header(), Vec::new());
+            let resp_msg = if !head.is_empty() {
+                crate::icap::HttpMessage::parse_head(&head, false, original_body.clone()).ok()
+            } else {
+                None
+            };
+            let outcome = match resp_msg {
+                Some(resp_msg) => {
+                    match crate::icap::exchange_icap_blocking(
+                        &cfg,
+                        IcapMethod::Respmod,
+                        &req_msg,
+                        Some(&resp_msg),
+                    ) {
+                        Ok(message) => crate::icap::interpret_respmod_response(message),
+                        Err(err) => Err(err),
+                    }
+                }
+                None => Err(crate::icap::IcapError::Invalid(
+                    "missing response headers for ICAP RESPMOD".to_string(),
+                )),
+            };
+            match outcome {
+                Ok(IcapOutcome::Allow) => {}
+                Ok(IcapOutcome::ReplaceResponse(modified)) => {
+                    final_body = modified.body;
+                    if ctx.log_action == LogAction::Allow {
+                        ctx.log_action = LogAction::Monitor;
+                    }
+                    if ctx.log_reason == "allow" {
+                        ctx.log_reason = "icap_response";
+                    }
+                }
+                Ok(IcapOutcome::ReplaceRequest(_)) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        request_id = %ctx.request_id,
+                        error = %err,
+                        fail_open = cfg.fail_open,
+                        "ICAP response inspection failed"
+                    );
+                    if !cfg.fail_open {
+                        ctx.log_action = LogAction::Block;
+                        ctx.log_reason = "icap_unavailable";
+                        let (error_body, _) = build_block_response(
+                            503,
+                            "icap_unavailable",
+                            &ctx.request_id,
+                            crate::response::ResponseFormat::Html,
+                        );
+                        final_body = error_body.into_bytes();
+                    }
+                }
+            }
+            if ctx.response_inspect_active && !ctx.response_inspect_finished {
+                let inspect_cfg = self.engine.response_inspection();
+                let max_inspect =
+                    usize::try_from(inspect_cfg.max_inspect_bytes).unwrap_or(usize::MAX);
+                let mask = inspect_cfg.mode == ResponseInspectMode::Mask;
+                let limit = final_body.len().min(max_inspect);
+                if limit > 0 {
+                    let mut prefix = final_body[..limit].to_vec();
+                    let ids = inspect_response_body_leaks(&mut prefix, mask);
+                    if !ids.is_empty() {
+                        self.record_response_leaks(ctx, &ids);
+                        final_body[..limit].copy_from_slice(&prefix);
+                    }
+                }
+            }
+            ctx.response_inspect_active = false;
+            ctx.response_inspect_finished = false;
+            ctx.response_inspect_buffer.clear();
+            ctx.response_decode = None;
+            ctx.icap_response_active = false;
+            *body = if final_body.is_empty() {
+                None
+            } else {
+                Some(Bytes::from(final_body))
+            };
             return Ok(None);
         }
         if !ctx.response_inspect_active && ctx.response_decode.is_none() {
@@ -1680,6 +2089,7 @@ impl ProxyHttp for RwafProxy {
         };
         let _ = self.logs.record(entry.clone());
         self.alerts.observe(&entry);
+        self.syslog.send_request_log(&entry);
         if ctx.blocked {
             return;
         }
@@ -1728,6 +2138,8 @@ mod tests {
             Arc::new(crate::alerts::AlertManager::new(
                 &crate::state::AlertingSettings::default(),
             )),
+            Arc::new(crate::syslog::SyslogSink::new()),
+            Arc::new(crate::icap::IcapService::new()),
             "127.0.0.1:9001".parse().unwrap(),
         )
     }

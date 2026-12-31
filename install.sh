@@ -7,7 +7,7 @@
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 #   sh install.sh                           # or run directly as root; elevates via sudo automatically
-#   ./install.sh --version v0.12.5           # pin a release tag
+#   ./install.sh --version v0.12.6           # pin a release tag
 #   ./install.sh --no-systemd --prefix ...  # local install without a service
 #   ./install.sh --help
 set -eu

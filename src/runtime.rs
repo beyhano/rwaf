@@ -5,12 +5,14 @@ use crate::certs::{CertStore, CertsError};
 use crate::challenges::AcmeChallenges;
 use crate::config::{AcmeConfig, GeoIpConfig};
 use crate::geoip::{DynamicGeoIp, GeoIpDb, GeoIpError};
+use crate::icap::IcapService;
 use crate::js_challenge::JsChallengeEngine;
 use crate::logs::{DEFAULT_RING_CAPACITY, LogStore};
 use crate::ratelimit::{DynamicGuard, GuardError, TrafficGuard};
 use crate::routes::{RouteBuildError, RouteTable};
 use crate::state::{AcmeSettings, AppState, IpEntry, StateError};
 use crate::store::{StateStore, StoreError};
+use crate::syslog::SyslogSink;
 use crate::waf::{WafEngine, WafError};
 use arc_swap::ArcSwap;
 use std::fmt;
@@ -157,6 +159,8 @@ pub struct Runtime {
     pub alerts: Arc<AlertManager>,
     pub challenges: Arc<AcmeChallenges>,
     pub store: Arc<dyn StateStore>,
+    pub syslog: Arc<SyslogSink>,
+    pub icap: Arc<IcapService>,
     pub ip_feed_refresh_lock: tokio::sync::Mutex<()>,
     write_lock: Mutex<()>,
 }
@@ -186,6 +190,24 @@ impl Runtime {
         acme: Option<AcmeConfig>,
         geoip_config: Option<GeoIpConfig>,
         logs: Option<Arc<LogStore>>,
+    ) -> Result<Self, RuntimeError> {
+        Self::load_with_options_and_syslog(
+            store,
+            acme,
+            geoip_config,
+            logs,
+            Arc::new(SyslogSink::new()),
+        )
+    }
+
+    /// Same as [`Runtime::load_with_options`] while sharing the process-wide
+    /// syslog sink used by the tracing tee writer.
+    pub fn load_with_options_and_syslog(
+        store: Box<dyn StateStore>,
+        acme: Option<AcmeConfig>,
+        geoip_config: Option<GeoIpConfig>,
+        logs: Option<Arc<LogStore>>,
+        syslog: Arc<SyslogSink>,
     ) -> Result<Self, RuntimeError> {
         let loaded = store.load()?;
         let mut state = loaded.unwrap_or_default();
@@ -228,6 +250,9 @@ impl Runtime {
         let logs = logs.unwrap_or_else(|| LogStore::in_memory(DEFAULT_RING_CAPACITY));
         let alerts = Arc::new(AlertManager::new(&state.settings.alerting));
         let store: Arc<dyn StateStore> = Arc::from(store);
+        syslog.apply_settings(&state.settings.syslog);
+        let icap = Arc::new(IcapService::new());
+        icap.apply_settings(&state.settings.icap);
 
         Ok(Self {
             state: Arc::new(ArcSwap::from_pointee(state)),
@@ -241,6 +266,8 @@ impl Runtime {
             alerts,
             challenges: Arc::new(AcmeChallenges::new()),
             store,
+            syslog,
+            icap,
             ip_feed_refresh_lock: tokio::sync::Mutex::new(()),
             write_lock: Mutex::new(()),
         })
@@ -353,6 +380,8 @@ impl Runtime {
         self.js_challenge
             .apply_settings(&new_state.settings.challenge);
         self.alerts.apply_settings(&new_state.settings.alerting);
+        self.syslog.apply_settings(&new_state.settings.syslog);
+        self.icap.apply_settings(&new_state.settings.icap);
         self.state.store(Arc::new(new_state));
         Ok(())
     }
@@ -564,6 +593,9 @@ mod tests {
                 honeypot: crate::state::HoneypotSettings::default(),
                 response_inspection: crate::state::ResponseInspectionSettings::default(),
                 alerting: crate::state::AlertingSettings::default(),
+                syslog: crate::state::SyslogSettings::default(),
+                icap: crate::state::IcapSettings::default(),
+                connection_pool: crate::state::ConnectionPoolSettings::default(),
             },
             acme_account: None,
             acme: None,

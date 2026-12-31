@@ -190,6 +190,7 @@ struct RuleSet {
     request_headers: Arc<RequestHeadersSettings>,
     honeypot: Arc<HoneypotSettings>,
     response_inspection: Arc<ResponseInspectionSettings>,
+    connection_pool: Arc<crate::state::ConnectionPoolSettings>,
     prefilter: AhoCorasick,
     prefilter_rules: Vec<RuleSpec>,
     deep: regex::RegexSet,
@@ -209,6 +210,7 @@ impl RuleSet {
         request_headers: Arc<RequestHeadersSettings>,
         honeypot: Arc<HoneypotSettings>,
         response_inspection: Arc<ResponseInspectionSettings>,
+        connection_pool: Arc<crate::state::ConnectionPoolSettings>,
     ) -> Result<Self, WafError> {
         if threshold == 0 {
             return Err(WafError::Invalid(
@@ -263,6 +265,7 @@ impl RuleSet {
             request_headers,
             honeypot,
             response_inspection,
+            connection_pool,
             prefilter,
             prefilter_rules,
             deep,
@@ -354,6 +357,9 @@ pub fn effective_host_settings(global: &WafSettings, policy: &HostWafPolicy) -> 
         honeypot: global.honeypot.clone(),
         response_inspection: global.response_inspection.clone(),
         alerting: global.alerting.clone(),
+        syslog: global.syslog.clone(),
+        icap: global.icap.clone(),
+        connection_pool: global.connection_pool.clone(),
     }
 }
 
@@ -389,6 +395,7 @@ fn build_rule_set(settings: &WafSettings) -> Result<RuleSet, WafError> {
         Arc::new(settings.request_headers.clone()),
         Arc::new(settings.honeypot.clone()),
         Arc::new(settings.response_inspection.clone()),
+        Arc::new(settings.connection_pool.clone()),
     )
 }
 
@@ -421,6 +428,7 @@ impl WafEngine {
             Arc::new(RequestHeadersSettings::default()),
             Arc::new(HoneypotSettings::default()),
             Arc::new(ResponseInspectionSettings::default()),
+            Arc::new(crate::state::ConnectionPoolSettings::default()),
         )?;
         Ok(Self {
             rules: ArcSwap::from_pointee(set),
@@ -464,6 +472,10 @@ impl WafEngine {
 
     pub fn response_inspection(&self) -> Arc<ResponseInspectionSettings> {
         Arc::clone(&self.rules.load().response_inspection)
+    }
+
+    pub fn connection_pool(&self) -> Arc<crate::state::ConnectionPoolSettings> {
+        Arc::clone(&self.rules.load().connection_pool)
     }
 
     /// Evaluates whether a request body should be inspected under the active
@@ -524,6 +536,7 @@ impl WafEngine {
             Arc::clone(&current.request_headers),
             Arc::clone(&current.honeypot),
             Arc::clone(&current.response_inspection),
+            Arc::clone(&current.connection_pool),
         )?;
         self.rules.store(Arc::new(set));
         Ok(())
@@ -722,6 +735,9 @@ mod tests {
             honeypot: HoneypotSettings::default(),
             response_inspection: ResponseInspectionSettings::default(),
             alerting: crate::state::AlertingSettings::default(),
+            syslog: crate::state::SyslogSettings::default(),
+            icap: crate::state::IcapSettings::default(),
+            connection_pool: crate::state::ConnectionPoolSettings::default(),
         }
     }
 

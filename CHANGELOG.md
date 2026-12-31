@@ -4,6 +4,69 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.12.6] - 2026-12-31
+
+### Added
+
+- **Optional built-in syslog forwarding:** new persisted `settings.syslog`
+  (disabled by default) with host, port, protocol (`udp`, `tcp`, `tls`),
+  format (`rfc5424` with JSON message or raw `json` line), facility, app name,
+  application/request log toggles and TLS `insecure_skip_verify`. Existing
+  stdout/file logs, Admin Logs, `logs.redb`, exports, and alerts are unchanged;
+  syslog is an additional asynchronous bounded worker. Live settings changes
+  apply without restart; syslog failures never block requests. Admin Settings
+  UI section with TR/DE localization added.
+- Unit tests for syslog formatting, UTC timestamp formatting, UDP/TCP delivery,
+  worker forwarding, and state validation; live E2E coverage for UDP/TCP/TLS,
+  live protocol/format switches, request-log toggle, disable, and existing log
+  store preservation.
+
+- **ICAP client (REQMOD/RESPMOD, initial general support):** new persisted
+  `settings.icap.client` (disabled by default) with host/port, REQMOD/RESPMOD
+  service paths, per-direction toggles, timeout, max body bytes, and
+  fail-open/fail-closed policy. Proxy REQMOD buffers request body/headers,
+  supports `204` allow, request header/method/target modifications, and
+  encapsulated HTTP block responses; RESPMOD buffers response bodies and
+  applies replacement bodies from `200` responses while preserving existing
+  response leak inspection. Initial limitations: request body replacement and
+  ICAP-modified response status/headers are not applied yet; RESPMOD currently
+  uses a synchronous exchange in the response body filter.
+- **Built-in ICAP server:** optional `config.json` `icap.listen` starts an
+  ICAP listener handling `OPTIONS` (`Methods: REQMOD, RESPMOD`), `REQMOD`
+  (WAF inspection returning `204` or an encapsulated `403` block response), and
+  `RESPMOD` (response leak masking returning the modified response or `204`).
+- **Admin API/UI:** Settings → ICAP client section with validation and TR/DE
+  localization; server listener documented via bootstrap config.
+- Unit tests for protocol round-trips, 204 parsing, server REQMOD block/allow,
+  server RESPMOD masking, and state validation; E2E coverage for both built-in
+  server and client (modification, body replay, block response, response body
+  replacement, fail-open/closed, disable).
+
+- **Dedicated admin pages for traffic features:** split the growing Settings /
+  host modal UI into separate pages — **Load Balancing**, **Health Checks**,
+  **Connection Pooling**, and **Rate Limiting** — with their own nav entries.
+  Load Balancing/Health Checks read live upstream state from the new
+  `GET /api/routing/status` endpoint and edit default pool upstreams/timeouts
+  or health probes per host; Settings and the host modal no longer show the
+  moved fields. All existing fields remain in the host update API/persistence.
+- **Connection pool settings:** persisted `settings.connection_pool`
+  (`idle_timeout_secs`, `tcp_keepalive_idle_secs`,
+  `tcp_keepalive_interval_secs`, `tcp_keepalive_count`) applied globally to
+  Pingora `HttpPeer` upstream options (connection pooling/reuse stays built in);
+  validated and exposed in the new Connection Pooling page.
+- **Rate Limiting page:** per-client-IP and per-path/URI rate limit form moved
+  out of Settings into its own page while preserving the same `rate_limit`
+  settings contract.
+- **Routing status API:** `GET /api/routing/status` returns enabled host pools,
+  endpoints with live healthy flags, timeouts, path-route pools and health
+  check configuration.
+- Unit validation test for connection pool settings and E2E coverage for
+  routing status, connection pool settings, rate-limit settings and dedicated
+  host update payloads.
+
+- Version bumped to `0.12.6` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.12.5] - 2026-12-31
 
 ### Added

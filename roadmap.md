@@ -1,6 +1,6 @@
 # rwaf Roadmap
 
-Status as of v0.12.5 (2026-12-31).
+Status as of v0.12.6 (2026-12-31).
 
 ## Completed
 
@@ -96,6 +96,27 @@ Status as of v0.12.5 (2026-12-31).
   installer documentation copies.
 - [x] Dependency license audit (`cargo metadata --locked`, 364 packages, no
   missing license, no mandatory copyleft); CI passed; release `v0.11.1`.
+
+## Completed in v0.12.6 — optional syslog forwarding
+
+- [x] Added optional `settings.syslog` (UDP/TCP/TLS, RFC5424/JSON, facility,
+  app name, app/request log toggles, TLS insecure option), async worker with
+  tracing tee and request-log hook, Admin UI TR/DE, unit tests and live E2E.
+
+## Completed in v0.12.6 — dedicated traffic pages + connection pool settings
+
+- [x] Split admin UI into dedicated Load Balancing, Health Checks, Connection
+  Pooling and Rate Limiting pages; added `GET /api/routing/status` and
+  persisted `connection_pool` tuning (idle timeout + TCP keepalive) applied to
+  Pingora upstream peers; tests and E2E.
+
+## Completed in v0.12.6 — ICAP client and server (initial REQMOD/RESPMOD)
+
+- [x] Added `settings.icap.client` REQMOD/RESPMOD client integration (allow,
+  block response, request header/method/target modification, response body
+  replacement, fail-open/closed, body limits), built-in ICAP server via
+  `config.json` `icap.listen` (OPTIONS/REQMOD WAF/RESPMOD leak masking), Admin
+  Settings UI TR/DE, unit tests and live E2E. Initial limitations documented.
 
 ## Completed in v0.12.5 — remote IP threat feeds
 

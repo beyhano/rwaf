@@ -702,6 +702,176 @@ pub enum CertStatus {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SyslogProtocol {
+    #[default]
+    Udp,
+    Tcp,
+    Tls,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyslogFormat {
+    #[default]
+    Rfc5424,
+    Json,
+}
+
+pub const DEFAULT_SYSLOG_PORT: u16 = 514;
+pub const DEFAULT_SYSLOG_FACILITY: u8 = 16;
+pub const MAX_SYSLOG_FACILITY: u8 = 23;
+pub const MAX_SYSLOG_APP_NAME_LEN: usize = 48;
+
+fn default_syslog_host() -> String {
+    "127.0.0.1".to_string()
+}
+
+fn default_syslog_port() -> u16 {
+    DEFAULT_SYSLOG_PORT
+}
+
+fn default_syslog_facility() -> u8 {
+    DEFAULT_SYSLOG_FACILITY
+}
+
+fn default_syslog_app_name() -> String {
+    "rwaf".to_string()
+}
+
+/// Optional built-in syslog forwarding. Existing stdout/file logs, UI logs,
+/// and exports are always kept; syslog is an additional sink.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyslogSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_syslog_host")]
+    pub host: String,
+    #[serde(default = "default_syslog_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub protocol: SyslogProtocol,
+    #[serde(default)]
+    pub format: SyslogFormat,
+    #[serde(default = "default_syslog_facility")]
+    pub facility: u8,
+    #[serde(default = "default_syslog_app_name")]
+    pub app_name: String,
+    #[serde(default = "default_true")]
+    pub send_app_logs: bool,
+    #[serde(default = "default_true")]
+    pub send_request_logs: bool,
+    #[serde(default)]
+    pub insecure_skip_verify: bool,
+}
+
+impl Default for SyslogSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: default_syslog_host(),
+            port: default_syslog_port(),
+            protocol: SyslogProtocol::default(),
+            format: SyslogFormat::default(),
+            facility: default_syslog_facility(),
+            app_name: default_syslog_app_name(),
+            send_app_logs: true,
+            send_request_logs: true,
+            insecure_skip_verify: false,
+        }
+    }
+}
+
+pub const DEFAULT_ICAP_PORT: u16 = 1344;
+pub const DEFAULT_ICAP_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_ICAP_MAX_BODY_BYTES: u64 = 4 * 1024 * 1024;
+pub const MAX_ICAP_TIMEOUT_MS: u64 = 60_000;
+pub const MAX_ICAP_BODY_BYTES: u64 = 64 * 1024 * 1024;
+
+fn default_icap_host() -> String {
+    "127.0.0.1".to_string()
+}
+fn default_icap_port() -> u16 {
+    DEFAULT_ICAP_PORT
+}
+fn default_icap_reqmod_path() -> String {
+    "/reqmod".to_string()
+}
+fn default_icap_respmod_path() -> String {
+    "/respmod".to_string()
+}
+fn default_icap_timeout_ms() -> u64 {
+    DEFAULT_ICAP_TIMEOUT_MS
+}
+fn default_icap_max_body_bytes() -> u64 {
+    DEFAULT_ICAP_MAX_BODY_BYTES
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IcapClientSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_icap_host")]
+    pub host: String,
+    #[serde(default = "default_icap_port")]
+    pub port: u16,
+    #[serde(default = "default_icap_reqmod_path")]
+    pub reqmod_path: String,
+    #[serde(default = "default_icap_respmod_path")]
+    pub respmod_path: String,
+    #[serde(default = "default_true")]
+    pub request_modification: bool,
+    #[serde(default = "default_true")]
+    pub response_modification: bool,
+    #[serde(default = "default_icap_timeout_ms")]
+    pub timeout_ms: u64,
+    #[serde(default = "default_icap_max_body_bytes")]
+    pub max_body_bytes: u64,
+    #[serde(default = "default_true")]
+    pub fail_open: bool,
+}
+
+impl Default for IcapClientSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: default_icap_host(),
+            port: default_icap_port(),
+            reqmod_path: default_icap_reqmod_path(),
+            respmod_path: default_icap_respmod_path(),
+            request_modification: true,
+            response_modification: true,
+            timeout_ms: default_icap_timeout_ms(),
+            max_body_bytes: default_icap_max_body_bytes(),
+            fail_open: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IcapSettings {
+    #[serde(default)]
+    pub client: IcapClientSettings,
+}
+
+pub const MAX_CONNECTION_POOL_TIMEOUT_SECS: u64 = 86_400;
+pub const MAX_TCP_KEEPALIVE_COUNT: u32 = 100;
+
+/// Pingora upstream connection pool tuning (pooling/reuse is always enabled by
+/// Pingora; these settings tune idle reuse and TCP keepalive on upstream peers).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectionPoolSettings {
+    #[serde(default)]
+    pub idle_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub tcp_keepalive_idle_secs: Option<u64>,
+    #[serde(default)]
+    pub tcp_keepalive_interval_secs: Option<u64>,
+    #[serde(default)]
+    pub tcp_keepalive_count: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WafSettings {
     pub rate_limit: RateLimitSettings,
@@ -742,6 +912,12 @@ pub struct WafSettings {
     pub response_inspection: ResponseInspectionSettings,
     #[serde(default)]
     pub alerting: AlertingSettings,
+    #[serde(default)]
+    pub syslog: SyslogSettings,
+    #[serde(default)]
+    pub icap: IcapSettings,
+    #[serde(default)]
+    pub connection_pool: ConnectionPoolSettings,
 }
 
 impl Default for WafSettings {
@@ -767,6 +943,9 @@ impl Default for WafSettings {
             honeypot: HoneypotSettings::default(),
             response_inspection: ResponseInspectionSettings::default(),
             alerting: AlertingSettings::default(),
+            syslog: SyslogSettings::default(),
+            icap: IcapSettings::default(),
+            connection_pool: ConnectionPoolSettings::default(),
         }
     }
 }
@@ -812,6 +991,112 @@ impl std::error::Error for StateError {}
 /// whitespace, strips trailing dots, and lowercases the result.
 pub fn normalize_domain(input: &str) -> String {
     input.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
+fn validate_icap_settings(settings: &IcapSettings) -> Result<(), StateError> {
+    let client = &settings.client;
+    let host = client.host.trim();
+    if host.is_empty()
+        || host.len() > 255
+        || host.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(StateError::Invalid(
+            "icap.client.host must be a non-empty hostname or IP without whitespace".to_string(),
+        ));
+    }
+    if client.port == 0 {
+        return Err(StateError::Invalid(
+            "icap.client.port must be greater than 0".to_string(),
+        ));
+    }
+    for (name, path) in [
+        ("reqmod_path", &client.reqmod_path),
+        ("respmod_path", &client.respmod_path),
+    ] {
+        let path = path.trim();
+        if !path.starts_with('/')
+            || path.len() > 256
+            || path
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        {
+            return Err(StateError::Invalid(format!(
+                "icap.client.{name} must start with '/' and contain no whitespace"
+            )));
+        }
+    }
+    if !(100..=MAX_ICAP_TIMEOUT_MS).contains(&client.timeout_ms) {
+        return Err(StateError::Invalid(format!(
+            "icap.client.timeout_ms must be between 100 and {MAX_ICAP_TIMEOUT_MS}"
+        )));
+    }
+    if !(1024..=MAX_ICAP_BODY_BYTES).contains(&client.max_body_bytes) {
+        return Err(StateError::Invalid(format!(
+            "icap.client.max_body_bytes must be between 1024 and {MAX_ICAP_BODY_BYTES}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_connection_pool_settings(settings: &ConnectionPoolSettings) -> Result<(), StateError> {
+    for (name, value) in [
+        ("idle_timeout_secs", settings.idle_timeout_secs),
+        ("tcp_keepalive_idle_secs", settings.tcp_keepalive_idle_secs),
+        (
+            "tcp_keepalive_interval_secs",
+            settings.tcp_keepalive_interval_secs,
+        ),
+    ] {
+        if let Some(value) = value
+            && (value == 0 || value > MAX_CONNECTION_POOL_TIMEOUT_SECS)
+        {
+            return Err(StateError::Invalid(format!(
+                "connection_pool.{name} must be between 1 and {MAX_CONNECTION_POOL_TIMEOUT_SECS} seconds"
+            )));
+        }
+    }
+    if let Some(count) = settings.tcp_keepalive_count
+        && (count == 0 || count > MAX_TCP_KEEPALIVE_COUNT)
+    {
+        return Err(StateError::Invalid(format!(
+            "connection_pool.tcp_keepalive_count must be between 1 and {MAX_TCP_KEEPALIVE_COUNT}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_syslog_settings(settings: &SyslogSettings) -> Result<(), StateError> {
+    let host = settings.host.trim();
+    if host.is_empty()
+        || host.len() > 255
+        || host.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(StateError::Invalid(
+            "syslog.host must be a non-empty hostname or IP without whitespace".to_string(),
+        ));
+    }
+    if settings.port == 0 {
+        return Err(StateError::Invalid(
+            "syslog.port must be greater than 0".to_string(),
+        ));
+    }
+    if settings.facility > MAX_SYSLOG_FACILITY {
+        return Err(StateError::Invalid(format!(
+            "syslog.facility must be between 0 and {MAX_SYSLOG_FACILITY}"
+        )));
+    }
+    let app_name = settings.app_name.trim();
+    if app_name.is_empty()
+        || app_name.len() > MAX_SYSLOG_APP_NAME_LEN
+        || !app_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(StateError::Invalid(format!(
+            "syslog.app_name must be 1-{MAX_SYSLOG_APP_NAME_LEN} ASCII alphanumeric, '-', '_' or '.' characters"
+        )));
+    }
+    Ok(())
 }
 
 fn validate_acme_settings(settings: &AcmeSettings) -> Result<(), StateError> {
@@ -1495,6 +1780,9 @@ impl AppState {
                 )));
             }
         }
+        validate_syslog_settings(&settings.syslog)?;
+        validate_icap_settings(&settings.icap)?;
+        validate_connection_pool_settings(&settings.connection_pool)?;
         if settings.max_request_body_bytes == Some(0) {
             return Err(StateError::Invalid(
                 "max_request_body_bytes must be greater than 0 when set".to_string(),
@@ -1710,6 +1998,9 @@ mod tests {
                 honeypot: HoneypotSettings::default(),
                 response_inspection: ResponseInspectionSettings::default(),
                 alerting: AlertingSettings::default(),
+                syslog: SyslogSettings::default(),
+                icap: IcapSettings::default(),
+                connection_pool: ConnectionPoolSettings::default(),
             },
             acme_account: None,
             acme: None,
@@ -2673,6 +2964,79 @@ mod tests {
             tls_bad_sni.validate(),
             Err(StateError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn validates_connection_pool_settings() {
+        let mut state = valid_state();
+        state.settings.connection_pool = ConnectionPoolSettings {
+            idle_timeout_secs: Some(60),
+            tcp_keepalive_idle_secs: Some(30),
+            tcp_keepalive_interval_secs: Some(10),
+            tcp_keepalive_count: Some(3),
+        };
+        assert!(state.validate().is_ok());
+        for mutate in [
+            (|c: &mut ConnectionPoolSettings| c.idle_timeout_secs = Some(0))
+                as fn(&mut ConnectionPoolSettings),
+            |c| c.idle_timeout_secs = Some(86_401),
+            |c| c.tcp_keepalive_idle_secs = Some(0),
+            |c| c.tcp_keepalive_interval_secs = Some(86_401),
+            |c| c.tcp_keepalive_count = Some(0),
+            |c| c.tcp_keepalive_count = Some(101),
+        ] {
+            let mut bad = valid_state();
+            mutate(&mut bad.settings.connection_pool);
+            assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
+        }
+    }
+
+    #[test]
+    fn validates_icap_settings() {
+        let mut state = valid_state();
+        assert_eq!(state.settings.icap, IcapSettings::default());
+        state.settings.icap.client.enabled = true;
+        assert!(state.validate().is_ok());
+
+        let bad_cases: Vec<fn(&mut IcapClientSettings)> = vec![
+            |c| c.host = "  ".to_string(),
+            |c| c.host = "bad host".to_string(),
+            |c| c.port = 0,
+            |c| c.reqmod_path = "reqmod".to_string(),
+            |c| c.respmod_path = "/bad path".to_string(),
+            |c| c.timeout_ms = 99,
+            |c| c.timeout_ms = 60_001,
+            |c| c.max_body_bytes = 1023,
+            |c| c.max_body_bytes = 64 * 1024 * 1024 + 1,
+        ];
+        for mutate in bad_cases {
+            let mut bad = valid_state();
+            mutate(&mut bad.settings.icap.client);
+            assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
+        }
+    }
+
+    #[test]
+    fn validates_syslog_settings() {
+        let mut state = valid_state();
+        assert_eq!(state.settings.syslog, SyslogSettings::default());
+        state.settings.syslog.enabled = true;
+        assert!(state.validate().is_ok());
+
+        let bad_cases: Vec<fn(&mut SyslogSettings)> = vec![
+            |s| s.host = "  ".to_string(),
+            |s| s.host = "bad host".to_string(),
+            |s| s.port = 0,
+            |s| s.facility = 24,
+            |s| s.app_name.clear(),
+            |s| s.app_name = "bad app".to_string(),
+            |s| s.app_name = "x".repeat(49),
+        ];
+        for mutate in bad_cases {
+            let mut bad = valid_state();
+            mutate(&mut bad.settings.syslog);
+            assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
+        }
     }
 
     #[test]

@@ -43,7 +43,20 @@ all run in the same process, and the admin frontend is embedded into the binary.
   `X-Request-Id`), log analytics (`/api/logs` with 60-minute buckets and top
   IP/rule/path/reason breakdowns), CSV/JSON log export, webhook/Telegram
   alerting (block burst, watched reasons, new attacker IP) with alert history
-  and test endpoint.
+  and test endpoint, plus optional built-in syslog forwarding (UDP/TCP/TLS,
+  RFC5424 or raw JSON, application and/or request logs) alongside all existing
+  logging sinks.
+- **ICAP client and server (initial general REQMOD/RESPMOD):** the proxy can
+  send requests (`REQMOD`) and responses (`RESPMOD`) to an external ICAP server
+  with configurable host/port/service paths, timeout, body limit and
+  fail-open/fail-closed policy. REQMOD supports allow (`204`), request
+  header/method/target modifications, and encapsulated HTTP block responses;
+  RESPMOD supports response-body replacement on `200` responses. The built-in
+  ICAP server listener (`config.json` `icap.listen`) answers `OPTIONS`,
+  `REQMOD` (WAF inspection → `204` or encapsulated `403`), and `RESPMOD`
+  (response leak masking) using the live WAF settings. Initial pass limitations:
+  request body replacement and ICAP-modified response status/headers are not
+  applied yet.
 - **Nginx Proxy Manager-like management:** Proxy Hosts CRUD (domain → upstream
   HTTP/HTTPS, multi-upstream round-robin failover with passive retry, active TCP
   or HTTP health checks and per-host timeouts, path-based routing to separate
@@ -104,7 +117,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.12.5`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.12.6`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -119,7 +132,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.12.5` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.12.6` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -189,14 +202,28 @@ On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
      rules, top blocked paths, reason breakdown); CSV/JSON export; quick row
      actions to block/allow an IP or exclude a path from body inspection;
      pagination and clear.
-   - **Settings** — rate limit (per-IP and per-URI), anomaly threshold, CIDR
+   - **Load Balancing** — dedicated page listing every host's upstream pools
+     (default + path routes), round-robin/failover endpoints with live health
+     badges, and per-host pool timeout/extra-upstream editing.
+   - **Health Checks** — dedicated page showing live endpoint health and
+     per-host interval/TCP-or-HTTP probe configuration.
+   - **Connection Pooling** — dedicated page for Pingora's built-in upstream
+     connection reuse settings (pool idle timeout, TCP keepalive idle/interval/
+     count); values apply globally to upstream peers.
+   - **Rate Limiting** — dedicated page for fast per-client-IP and per-path
+     (client IP + host + path) GCRA limits, separate from WAF/settings.
+   - **Settings** — anomaly threshold, CIDR
      allowlist/blocklist/trusted proxies, periodic **IP feeds** (Spamhaus DROP
      or plain IP/CIDR lists with refresh interval, status, manual refresh and
      allowlist override), rule mode/builtin categories/body
      inspection, WAF custom rules, request header cleanup, honeypot routing,
      response protection (5xx hiding + body leak masking/monitoring), ACME
      account settings (email/directory URL), GeoIP
-     country rules, JS challenge policy, and response security headers.
+     country rules, JS challenge policy, response security headers, alerting,
+     and optional **Syslog** forwarding (host/port, UDP/TCP/TLS, RFC5424 or raw
+     JSON, facility, app name, application/request log toggles), plus **ICAP**
+     client settings (server host/port, REQMOD/RESPMOD paths and toggles,
+     timeout, max body, fail-open).
 
 Language: the admin UI supports Türkçe / English / Deutsch via the selector on
 the login screen and masthead (`localStorage` key `rwaf.lang`; initial language
@@ -221,12 +248,16 @@ environment variable):
   "admin": { "listen": "0.0.0.0:9090" },
   "storage": { "backend": "json", "path": "data/state.json" },
   "geoip": null,
-  "logs": null
+  "logs": null,
+  "icap": null
 }
 ```
 
 - `http_listen` / `https.listen` — public edge listeners (at least one required).
   `https` uses the dynamic SNI resolver; there are no static cert/key paths.
+- `icap.listen` — optional bind address for the built-in ICAP server
+  (e.g. `127.0.0.1:1344`); `null`/omitted disables the listener. ICAP client
+  settings are managed live in **Settings → ICAP**.
 - `web.listen` — bind address for the embedded Axum default server (e.g.
   `0.0.0.0:9001` to expose it on all interfaces, or `127.0.0.1:9001` for local only).
 - `admin.listen` — separate admin listener (login + CSRF protected). Binding
@@ -294,8 +325,11 @@ sync with any config schema change (see `AGENTS.md`).
   (`/api/v2` over `/api`; `/apiv2` does not match `/api`); unmatched paths use
   the host's default upstream pool.
 - **Upstream pools & failover:** default and path pools select endpoints
-  round-robin, prefer healthy endpoints, retry the next untried endpoint on
-  connect failure (`fail_to_connect`), and run background health probes
+  round-robin, prefer healthy endpoints, and retry the next untried endpoint on
+  connect failure (`fail_to_connect`). Pingora's upstream connection pooling is
+  always active and can be tuned globally via **Connection Pooling**
+  (`connection_pool` idle timeout and TCP keepalive settings). Live pool/health
+  status is exposed at `GET /api/routing/status`. Background health probes run
   (`health_check_interval_secs`, default 10s when multiple upstreams exist).
   Optional per-host `health_check_http` (`path` for example `/healthz`,
   optional `expected_status` default 200–399, optional `host` header) sends an
@@ -451,7 +485,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.12.5    # pin a release
+sh ./install.sh --version v0.12.6    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -478,7 +512,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.12.5
+.\install.ps1 -Version v0.12.6
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -517,7 +551,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.12.5 && git push origin v0.12.5`.
+- Create a release: `git tag v0.12.6 && git push origin v0.12.6`.
 
 ## Troubleshooting
 
