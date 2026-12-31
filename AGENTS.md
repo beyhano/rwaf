@@ -98,9 +98,11 @@ Single process, single binary:
    - ACME HTTP-01 challenge path `/.well-known/acme-challenge/<token>` is
      intercepted before blacklist/rate-limit/WAF and answered directly from the
      shared `AcmeChallenges` map (unknown tokens return `404`).
-   - Client IP blocklist and GCRA rate limiting via `DynamicGuard` (`dashmap` +
-     `governor`, no `Mutex<HashMap>`); blocklist → `403 Forbidden`; rate limit →
-     `429 Too Many Requests` (before upstream).
+   - Client IP blocklist, periodic remote IP threat feeds (`spamhaus_drop` /
+     `plain`, cached last-good lists, `ip_feed` 403 reason, allowlist
+     precedence), and GCRA rate limiting via `DynamicGuard` (`dashmap` +
+     `governor`, no `Mutex<HashMap>`); blocklist/feed → `403 Forbidden`; rate
+     limit → `429 Too Many Requests` (before upstream).
    - Anti-bypass normalization: repeated percent-decoding of URL path, query and
      header values (max 3 rounds), query `+` → space; borrowed fast path when no
      decoding applies.
@@ -187,8 +189,9 @@ Single process, single binary:
 7. **Startup order** — initialize JSON tracing → load config (`RWAF_CONFIG` env or
    `./config.json`) → open state store → `Runtime::load` (state defaults/validate,
    build routes/certs/WAF/guard) → build proxy → start embedded web server → start
-   admin server → spawn ACME renewal, health-check, state-file watcher and
-   `SIGHUP` reload tasks on the background runtime → start Pingora server
+   admin server → spawn ACME renewal, IP feed refresh, health-check,
+   state-file watcher and `SIGHUP` reload tasks on the background runtime → start
+   Pingora server
    (HTTP/HTTPS listeners) → `run_forever`. Startup failures return/log structured
    errors, not panics. When `RWAF_MANAGED=1` (installer service units) a
    successful admin-UI self-update triggers a graceful Pingora shutdown through
@@ -219,7 +222,8 @@ Bootstrap-only schema (`serde(deny_unknown_fields)`):
 - Validation: at least one of `http_listen`/`https` is required, `storage.path`
   non-empty, ACME email/directory URL non-empty when set.
 - **WAF/rate-limit/header/honeypot settings are no longer in config.** Threshold,
-  rules, rate limits, CIDR allow/block/trusted proxies, WAF mode/rule/body
+  rules, rate limits, CIDR allow/block/trusted proxies, remote IP feeds
+  (`ip_feeds` + cached last-good entries), WAF mode/rule/body
   inspection, request header cleanup, honeypot, GeoIP country rules, JS challenge
   policy, response security headers, path-routed hosts, and backend TLS/mTLS
   live in persisted `AppState` and are edited via the admin UI/API; defaults
@@ -255,6 +259,7 @@ items.
 | `src/challenges.rs` | In-memory ACME HTTP-01 challenge token map |
 | `src/routes.rs` | `RouteTable` from enabled proxy hosts, path-route longest-prefix matching, upstream pools (round-robin/failover), TCP/HTTP(S) health check loop, pool TLS/mTLS |
 | `src/runtime.rs` | `Runtime` snapshot, live `apply` pipeline (validate → build → persist → swap routes/certs/WAF/guard/alerts), `acme_config` live state reader, `reload_from_store`, state-file watcher and SIGHUP reload loops |
+| `src/feeds.rs` | Remote IP threat feed parsing (`spamhaus_drop`/`plain`), conditional HTTPS fetch, last-good cache status, manual/background refresh loop and live guard updates |
 | `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, ACME settings API, logs/analytics/export API, alert history/test API, embedded SPA assets |
 | `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
 | `src/update.rs` | Version constant usage, GitHub release check, platform asset mapping, archive binary extraction, atomic binary replacement (self-update), `restarting` result flag |
@@ -265,7 +270,7 @@ items.
 | `src/alerts.rs` | `AlertManager`: block-burst/watched-reason/new-IP alert rules, webhook + Telegram async delivery, cooldown/history, test alerts |
 | `src/normalize.rs` | Percent-decoding, query `+` decoding, repeated-decode anti-bypass, borrowed fast path |
 | `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
-| `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), IP blocklist, `DynamicGuard` live swap |
+| `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), sorted-range IP allow/block/feed sets, `DynamicGuard` live swap |
 | `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, WAF/GeoIP/JS challenge/honeypot routing, upstream_peer pool selection, upstream_request_filter header hygiene, response_filter security headers, upstream 5xx hiding, fail_to_proxy custom error pages, response_body_filter compressed leak masking, UUID `X-Request-Id`, structured logs |
 | `src/web.rs` | Embedded Axum default router + server lifecycle (bind errors surfaced cleanly) |
 | `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`) with Türkçe/English/Deutsch i18n, compiled in via `include_str!` |

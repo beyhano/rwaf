@@ -586,7 +586,31 @@
       "Skip backend TLS verification (insecure)": "Backend TLS doğrulamasını atla (güvensiz)",
       "Disables backend certificate and hostname checks. Prefer Backend CA when possible.": "Backend sertifika ve hostname kontrollerini devre dışı bırakır. Mümkünse Backend CA kullanın.",
       "Total": "Toplam",
-      "Chart legend": "Grafik açıklaması"
+      "Chart legend": "Grafik açıklaması",
+      "IP feeds": "IP akışları",
+      "Add IP feed": "IP akışı ekle",
+      "No IP feeds configured.": "Yapılandırılmış IP akışı yok.",
+      "Periodic IP/CIDR blocklists fetched in the background. The allowlist always overrides feed entries.": "Arka planda periyodik olarak çekilen IP/CIDR engel listeleri. İzin listesi akış kayıtlarını her zaman ezer.",
+      "Name": "Ad",
+      "Feed name": "Akış adı",
+      "Feed URL": "Akış URL'si",
+      "Format": "Biçim",
+      "Refresh (hours)": "Yenileme (saat)",
+      "Enabled": "Etkin",
+      "Refresh now": "Şimdi yenile",
+      "Refreshing…": "Yenileniyor…",
+      "Spamhaus DROP": "Spamhaus DROP",
+      "Plain IP/CIDR list": "Düz IP/CIDR listesi",
+      "Save settings before refreshing this feed.": "Bu akışı yenilemeden önce ayarları kaydedin.",
+      "IP feed refresh completed.": "IP akışı yenilemesi tamamlandı.",
+      "Failed to refresh IP feed.": "IP akışı yenilenemedi.",
+      "{count} entries": "{count} kayıt",
+      "Last success": "Son başarı",
+      "Active": "Etkin",
+      "Not active yet": "Henüz etkin değil",
+      "IP feed name is required.": "IP akışı adı zorunludur.",
+      "IP feed URL must start with http:// or https:// and contain no whitespace.": "IP akışı URL'si http:// veya https:// ile başlamalı ve boşluk içermemelidir.",
+      "IP feed refresh hours must be an integer between 1 and 168.": "IP akışı yenileme saati 1 ile 168 arasında bir tam sayı olmalıdır."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -1155,7 +1179,31 @@
       "Skip backend TLS verification (insecure)": "Backend-TLS-Prüfung überspringen (unsicher)",
       "Disables backend certificate and hostname checks. Prefer Backend CA when possible.": "Deaktiviert Zertifikat- und Hostname-Prüfung des Backends. Wenn möglich, lieber Backend-CA verwenden.",
       "Total": "Gesamt",
-      "Chart legend": "Diagrammlegende"
+      "Chart legend": "Diagrammlegende",
+      "IP feeds": "IP-Feeds",
+      "Add IP feed": "IP-Feed hinzufügen",
+      "No IP feeds configured.": "Keine IP-Feeds konfiguriert.",
+      "Periodic IP/CIDR blocklists fetched in the background. The allowlist always overrides feed entries.": "Regelmäßig im Hintergrund abgerufene IP/CIDR-Sperrlisten. Die Erlaubnisliste überschreibt Feed-Einträge immer.",
+      "Name": "Name",
+      "Feed name": "Feed-Name",
+      "Feed URL": "Feed-URL",
+      "Format": "Format",
+      "Refresh (hours)": "Aktualisierung (Stunden)",
+      "Enabled": "Aktiviert",
+      "Refresh now": "Jetzt aktualisieren",
+      "Refreshing…": "Wird aktualisiert…",
+      "Spamhaus DROP": "Spamhaus DROP",
+      "Plain IP/CIDR list": "Einfache IP/CIDR-Liste",
+      "Save settings before refreshing this feed.": "Bitte speichern Sie die Einstellungen, bevor Sie diesen Feed aktualisieren.",
+      "IP feed refresh completed.": "IP-Feed-Aktualisierung abgeschlossen.",
+      "Failed to refresh IP feed.": "IP-Feed konnte nicht aktualisiert werden.",
+      "{count} entries": "{count} Einträge",
+      "Last success": "Letzter Erfolg",
+      "Active": "Aktiv",
+      "Not active yet": "Noch nicht aktiv",
+      "IP feed name is required.": "IP-Feed-Name ist erforderlich.",
+      "IP feed URL must start with http:// or https:// and contain no whitespace.": "Die IP-Feed-URL muss mit http:// oder https:// beginnen und darf keine Leerzeichen enthalten.",
+      "IP feed refresh hours must be an integer between 1 and 168.": "Die Aktualisierungsstunden des IP-Feeds müssen eine Ganzzahl zwischen 1 und 168 sein."
     }
   };
 
@@ -5000,7 +5048,7 @@
 
   /* ---------- Settings ---------- */
 
-  function buildSettingsForm(settings, acme) {
+  function buildSettingsForm(settings, acme, feedStatuses) {
     const rate = settings && settings.rate_limit ? settings.rate_limit : {};
     const form = el("form", { class: "panel settings-form", novalidate: true });
     form.appendChild(
@@ -5175,6 +5223,216 @@
       )
     );
     body.appendChild(trafficSection);
+
+    const feedEntries = [];
+    const feedStatusById = new Map();
+    for (const status of Array.isArray(feedStatuses) ? feedStatuses : []) {
+      if (status && status.id) feedStatusById.set(status.id, status);
+    }
+    const savedFeedIds = new Set(
+      (Array.isArray(settings && settings.ip_feeds) ? settings.ip_feeds : [])
+        .map((feed) => feed && feed.id)
+        .filter(Boolean)
+    );
+    const feedList = el("div", { class: "feed-list" });
+    const feedEmpty = el("p", { class: "muted", text: "No IP feeds configured." });
+
+    function makeFeedId() {
+      return `feed-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    function formatFeedTime(unix) {
+      if (!unix) return "—";
+      const locale = state.lang === "tr" ? "tr-TR" : state.lang === "de" ? "de-DE" : "en-US";
+      return new Date(unix * 1000).toLocaleString(locale);
+    }
+
+    function renderFeedStatus(node, status) {
+      if (!status) {
+        node.textContent = t("No data yet.");
+        node.className = "feed-status muted";
+        node.title = "";
+        return;
+      }
+      const parts = [tf("{count} entries", { count: status.entry_count || 0 })];
+      if (!status.enabled) {
+        parts.push(t("Disabled"));
+      } else if (status.active) {
+        parts.push(t("Active"));
+      } else {
+        parts.push(t("Not active yet"));
+      }
+      if (status.last_success_unix) {
+        parts.push(`${t("Last success")}: ${formatFeedTime(status.last_success_unix)}`);
+      }
+      if (status.last_error) {
+        parts.push(`${t("Last error")}: ${status.last_error}`);
+      }
+      node.textContent = parts.join(" · ");
+      node.className = status.last_error ? "feed-status feed-status-error" : "feed-status";
+      node.title = status.last_error || "";
+    }
+
+    function updateAllFeedStatuses() {
+      for (const entry of feedEntries) {
+        renderFeedStatus(entry.statusNode, feedStatusById.get(entry.id));
+      }
+    }
+
+    function refreshFeedEmpty() {
+      const hasAny = feedEntries.length > 0;
+      if (hasAny && feedEmpty.parentNode) feedEmpty.remove();
+      if (!hasAny && !feedEmpty.parentNode) feedList.appendChild(feedEmpty);
+    }
+
+    function addFeedRow(feed) {
+      const data = feed || {};
+      const entry = {
+        id: typeof data.id === "string" && data.id ? data.id : makeFeedId(),
+      };
+      const nameInput = el("input", {
+        type: "text",
+        spellcheck: false,
+        placeholder: "Spamhaus DROP",
+        "aria-label": "Feed name",
+      });
+      nameInput.value = typeof data.name === "string" ? data.name : "";
+      const urlInput = el("input", {
+        type: "url",
+        spellcheck: false,
+        placeholder: "https://www.spamhaus.org/drop/drop.txt",
+        "aria-label": "Feed URL",
+      });
+      urlInput.value = typeof data.url === "string" ? data.url : "";
+      const formatSelect = el(
+        "select",
+        { "aria-label": "Format" },
+        el("option", { value: "spamhaus_drop", text: "Spamhaus DROP" }),
+        el("option", { value: "plain", text: "Plain IP/CIDR list" })
+      );
+      formatSelect.value = data.format === "plain" ? "plain" : "spamhaus_drop";
+      const refreshInput = el("input", {
+        type: "number",
+        min: "1",
+        max: "168",
+        step: "1",
+        placeholder: "6",
+        "aria-label": "Refresh (hours)",
+      });
+      refreshInput.value = String(data.refresh_hours != null ? data.refresh_hours : 6);
+      const enabledCheckbox = el("input", { type: "checkbox" });
+      enabledCheckbox.checked = data.enabled !== false;
+      const statusNode = el("div", { class: "feed-status muted" });
+      const refreshBtn = el("button", {
+        type: "button",
+        class: "btn btn-small",
+        text: "Refresh now",
+      });
+      const removeBtn = el("button", {
+        type: "button",
+        class: "btn btn-small btn-danger-ghost",
+        text: "Remove",
+      });
+      const row = el(
+        "div",
+        { class: "feed-row" },
+        el(
+          "div",
+          { class: "feed-row-grid" },
+          field("Name", nameInput),
+          field("Feed URL", urlInput),
+          field("Format", formatSelect),
+          field("Refresh (hours)", refreshInput)
+        ),
+        el(
+          "div",
+          { class: "feed-row-meta" },
+          checkboxField("Enabled", enabledCheckbox),
+          el("div", { class: "feed-row-actions" }, refreshBtn, removeBtn)
+        ),
+        statusNode
+      );
+      Object.assign(entry, {
+        row,
+        nameInput,
+        urlInput,
+        formatSelect,
+        refreshInput,
+        enabledCheckbox,
+        statusNode,
+        refreshBtn,
+      });
+      refreshBtn.addEventListener("click", async () => {
+        if (!savedFeedIds.has(entry.id)) {
+          toast("Save settings before refreshing this feed.", "error");
+          return;
+        }
+        setPending(refreshBtn, true, "Refreshing…", "Refresh now");
+        try {
+          const result = await api("/api/ip-feeds/refresh", {
+            method: "POST",
+            body: { id: entry.id },
+          });
+          const statuses = result && Array.isArray(result.feeds) ? result.feeds : [];
+          feedStatusById.clear();
+          for (const status of statuses) {
+            if (status && status.id) feedStatusById.set(status.id, status);
+          }
+          updateAllFeedStatuses();
+          toast("IP feed refresh completed.", "ok");
+        } catch (err) {
+          if (err.status !== 401) toast(err.message || "Failed to refresh IP feed.", "error");
+        } finally {
+          setPending(refreshBtn, false, "Refreshing…", "Refresh now");
+        }
+      });
+      removeBtn.addEventListener("click", () => {
+        const idx = feedEntries.indexOf(entry);
+        if (idx >= 0) feedEntries.splice(idx, 1);
+        row.remove();
+        refreshFeedEmpty();
+      });
+      feedEntries.push(entry);
+      feedList.appendChild(row);
+      refreshFeedEmpty();
+      renderFeedStatus(statusNode, feedStatusById.get(entry.id));
+    }
+
+    const addFeedBtn = el("button", {
+      type: "button",
+      class: "btn btn-small",
+      text: "Add IP feed",
+    });
+    addFeedBtn.addEventListener("click", () => {
+      addFeedRow({
+        id: makeFeedId(),
+        name: "",
+        url: "",
+        format: "spamhaus_drop",
+        enabled: true,
+        refresh_hours: 6,
+      });
+    });
+    const ipFeedsSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-feeds-title" },
+      el(
+        "div",
+        { class: "section-head" },
+        el("h3", { id: "set-feeds-title", text: "IP feeds" }),
+        addFeedBtn
+      ),
+      el("p", {
+        class: "hint",
+        text: "Periodic IP/CIDR blocklists fetched in the background. The allowlist always overrides feed entries.",
+      }),
+      feedList
+    );
+    for (const feed of Array.isArray(settings && settings.ip_feeds) ? settings.ip_feeds : []) {
+      addFeedRow(feed);
+    }
+    refreshFeedEmpty();
+    body.appendChild(ipFeedsSection);
 
     const secHdr = settings && settings.security_headers ? settings.security_headers : {};
     const secEnabledCheckbox = el("input", { id: "set-sec-enabled", type: "checkbox" });
@@ -6209,6 +6467,42 @@
           return;
         }
       }
+      const ipFeeds = [];
+      for (const entry of feedEntries) {
+        const name = entry.nameInput.value.trim();
+        const url = entry.urlInput.value.trim();
+        const refreshRaw = entry.refreshInput.value.trim();
+        const refreshHours = Number(refreshRaw === "" ? "6" : refreshRaw);
+        if (!name) {
+          setFieldError(errorNode, "IP feed name is required.");
+          entry.nameInput.focus();
+          return;
+        }
+        if (!/^https?:\/\/\S+$/.test(url) || /[\r\n]/.test(url)) {
+          setFieldError(
+            errorNode,
+            "IP feed URL must start with http:// or https:// and contain no whitespace."
+          );
+          entry.urlInput.focus();
+          return;
+        }
+        if (!Number.isInteger(refreshHours) || refreshHours < 1 || refreshHours > 168) {
+          setFieldError(
+            errorNode,
+            "IP feed refresh hours must be an integer between 1 and 168."
+          );
+          entry.refreshInput.focus();
+          return;
+        }
+        ipFeeds.push({
+          id: entry.id,
+          name: name,
+          url: url,
+          format: entry.formatSelect.value === "plain" ? "plain" : "spamhaus_drop",
+          enabled: entry.enabledCheckbox.checked,
+          refresh_hours: refreshHours,
+        });
+      }
       const payload = {
         rate_limit: {
           requests_per_second: rps,
@@ -6219,6 +6513,7 @@
         blacklist_ips: splitLines(blacklistInput.value),
         allowlist_ips: splitLines(allowlistInput.value),
         trusted_proxies: splitLines(trustedProxiesInput.value),
+        ip_feeds: ipFeeds,
         threshold: threshold,
         rules: rules,
         mode: modeSelect.value === "monitor" ? "monitor" : "block",
@@ -6295,6 +6590,8 @@
             directory_url: acmeDirectory || null,
           },
         });
+        savedFeedIds.clear();
+        for (const feed of ipFeeds) savedFeedIds.add(feed.id);
         successNode.textContent = t("Settings saved and applied live.");
         successNode.hidden = false;
         toast("Settings saved and applied.", "ok");
@@ -6318,10 +6615,16 @@
 
     let settings;
     let acme;
+    let feedStatus;
     try {
-      const results = await Promise.all([api("/api/settings"), api("/api/acme/settings")]);
+      const results = await Promise.all([
+        api("/api/settings"),
+        api("/api/acme/settings"),
+        api("/api/ip-feeds/status"),
+      ]);
       settings = results[0];
       acme = results[1];
+      feedStatus = results[2];
     } catch (err) {
       if (seq !== state.renderSeq || err.status === 401) return;
       clear(body);
@@ -6331,7 +6634,13 @@
     if (seq !== state.renderSeq) return;
     state.settings = settings;
     clear(body);
-    body.appendChild(buildSettingsForm(settings, acme));
+    body.appendChild(
+      buildSettingsForm(
+        settings,
+        acme,
+        feedStatus && Array.isArray(feedStatus.feeds) ? feedStatus.feeds : []
+      )
+    );
   }
 
   /* ---------- Boot ---------- */

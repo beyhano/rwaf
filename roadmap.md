@@ -1,6 +1,6 @@
 # rwaf Roadmap
 
-Status as of v0.12.4 (2026-12-31).
+Status as of v0.12.5 (2026-12-31).
 
 ## Completed
 
@@ -96,6 +96,12 @@ Status as of v0.12.4 (2026-12-31).
   installer documentation copies.
 - [x] Dependency license audit (`cargo metadata --locked`, 364 packages, no
   missing license, no mandatory copyleft); CI passed; release `v0.11.1`.
+
+## Completed in v0.12.5 — remote IP threat feeds
+
+- [x] Added periodic `ip_feeds` (Spamhaus DROP + plain), conditional fetch and
+  last-good cache, allowlist precedence, `ip_feed` block reason, admin API/UI,
+  optimized sorted-range `IpSet`, unit tests and live E2E.
 
 ## Completed in v0.12.4 — insecure_skip_verify upstream TLS option
 

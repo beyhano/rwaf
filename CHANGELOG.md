@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.12.5] - 2026-12-31
+
+### Added
+
+- **Remote IP threat feeds:** `settings.ip_feeds` admin configuration for
+  Spamhaus DROP-style (`CIDR ; SBL...`) and plain IP/CIDR lists with per-feed
+  name, URL, format, enabled flag and refresh interval (1–168 hours). Background
+  refresh loop uses conditional `ETag`/`Last-Modified` requests, keeps the last
+  good cached list on fetch/parse errors, stores cache/status in state (never in
+  manual `blacklist_ips`), and applies updated lists atomically via
+  `DynamicGuard`. Allowlist always overrides feed entries; feed blocks log
+  `reason: "ip_feed"` with a dedicated block page message.
+- **Admin API/UI:** `GET /api/ip-feeds/status`, `POST /api/ip-feeds/refresh`
+  (all due feeds or one id), Settings → IP feeds editor with status counts/times/
+  errors, manual refresh action, and TR/DE localization.
+- **Faster IP matching:** `IpSet` now uses sorted merged range sets with
+  O(log n) binary-search lookup for both exact addresses and CIDR ranges,
+  keeping thousands of feed entries cheap per request.
+- Unit tests for feed parsing/conditional fetch/due logic, state validation and
+  cache pruning, guard precedence/config matching, large range sets, plus live
+  E2E coverage for refresh, 304, failure preservation, allowlist override,
+  disable/remove and plain format.
+- Version bumped to `0.12.5` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, and `roadmap.md`.
+
 ## [0.12.4] - 2026-12-31
 
 ### Changed

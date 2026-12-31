@@ -36,6 +36,7 @@ pub enum TrafficDecision {
     Allow,
     Allowlist,
     Blacklist,
+    IpFeedBlocked,
     RateLimit,
     UriRateLimit,
 }
@@ -48,6 +49,7 @@ pub fn pre_waf_decision(guard: &DynamicGuard, client_ip: Option<IpAddr>) -> Traf
         TrafficVerdict::Allow => TrafficDecision::Allow,
         TrafficVerdict::Allowlisted => TrafficDecision::Allowlist,
         TrafficVerdict::Blacklisted => TrafficDecision::Blacklist,
+        TrafficVerdict::FeedBlocked => TrafficDecision::IpFeedBlocked,
         TrafficVerdict::RateLimited => TrafficDecision::RateLimit,
         TrafficVerdict::UriRateLimited => TrafficDecision::UriRateLimit,
     }
@@ -66,6 +68,7 @@ pub fn pre_waf_request_decision(
         TrafficVerdict::Allow => TrafficDecision::Allow,
         TrafficVerdict::Allowlisted => TrafficDecision::Allowlist,
         TrafficVerdict::Blacklisted => TrafficDecision::Blacklist,
+        TrafficVerdict::FeedBlocked => TrafficDecision::IpFeedBlocked,
         TrafficVerdict::RateLimited => TrafficDecision::RateLimit,
         TrafficVerdict::UriRateLimited => TrafficDecision::UriRateLimit,
     }
@@ -713,6 +716,15 @@ impl ProxyHttp for RwafProxy {
                     ctx.log_reason = "blacklist";
                     ctx.block_status = Some(403);
                     write_block_response(session, 403, "blacklist", &ctx.request_id).await?;
+                    return Ok(true);
+                }
+                TrafficDecision::IpFeedBlocked => {
+                    log_blocked(&ctx.request_id, client_ip, "ip_feed", 0, &[]);
+                    ctx.blocked = true;
+                    ctx.log_action = LogAction::Block;
+                    ctx.log_reason = "ip_feed";
+                    ctx.block_status = Some(403);
+                    write_block_response(session, 403, "ip_feed", &ctx.request_id).await?;
                     return Ok(true);
                 }
                 TrafficDecision::RateLimit => {

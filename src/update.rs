@@ -114,7 +114,7 @@ pub fn asset_for_current_platform() -> Result<AssetSpec, UpdateError> {
 }
 
 #[allow(deprecated)]
-fn install_crypto_provider() {
+pub(crate) fn install_crypto_provider() {
     // rustls 0.23.49 deprecates the ring default provider constructor in favor
     // of post-quantum providers, but ring remains the project's pure-Rust
     // provider and this is still the only public constructor for it.

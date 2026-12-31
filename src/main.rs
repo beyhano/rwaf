@@ -167,6 +167,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             format!("background runtime init failed: {err}")
         })?;
     let _acme_handle = background_runtime.spawn(rwaf::acme::renewal_loop(Arc::clone(&runtime)));
+    let _feeds_handle = background_runtime.spawn(rwaf::feeds::refresh_loop(Arc::clone(&runtime)));
     let _hc_handle =
         background_runtime.spawn(rwaf::routes::health_check_loop(Arc::clone(&runtime.routes)));
     let _state_watch_handle = background_runtime.spawn(rwaf::runtime::state_file_watch_loop(

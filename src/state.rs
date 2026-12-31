@@ -120,6 +120,68 @@ pub struct AppState {
     pub acme_account: Option<String>,
     #[serde(default)]
     pub challenge_secret: Option<String>,
+    #[serde(default)]
+    pub ip_feed_cache: Vec<IpFeedCacheEntry>,
+}
+
+/// Supported remote IP feed formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IpFeedFormat {
+    /// Spamhaus DROP style: `CIDR ; SBL...` lines, `;` comments, blank lines.
+    SpamhausDrop,
+    /// Plain one-IP/CIDR-per-line lists with `#` or `;` comments.
+    #[default]
+    Plain,
+}
+
+pub const DEFAULT_IP_FEED_REFRESH_HOURS: u64 = 6;
+pub const MIN_IP_FEED_REFRESH_HOURS: u64 = 1;
+pub const MAX_IP_FEED_REFRESH_HOURS: u64 = 168;
+pub const MAX_IP_FEEDS: usize = 16;
+
+fn default_ip_feed_refresh_hours() -> u64 {
+    DEFAULT_IP_FEED_REFRESH_HOURS
+}
+
+/// Admin-configured remote IP threat feed (for example Spamhaus DROP).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IpFeedConfig {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub format: IpFeedFormat,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_ip_feed_refresh_hours")]
+    pub refresh_hours: u64,
+}
+
+/// Last known persisted state for a configured IP feed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IpFeedCacheEntry {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub format: IpFeedFormat,
+    #[serde(default)]
+    pub entries: Vec<IpEntry>,
+    #[serde(default)]
+    pub etag: Option<String>,
+    #[serde(default)]
+    pub last_modified: Option<String>,
+    #[serde(default)]
+    pub last_attempt_unix: Option<i64>,
+    #[serde(default)]
+    pub last_success_unix: Option<i64>,
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -649,6 +711,8 @@ pub struct WafSettings {
     pub allowlist_ips: Vec<IpEntry>,
     #[serde(default)]
     pub trusted_proxies: Vec<IpEntry>,
+    #[serde(default)]
+    pub ip_feeds: Vec<IpFeedConfig>,
     pub threshold: u32,
     #[serde(default)]
     pub rules: Vec<RuleConfig>,
@@ -687,6 +751,7 @@ impl Default for WafSettings {
             blacklist_ips: Vec::new(),
             allowlist_ips: Vec::new(),
             trusted_proxies: Vec::new(),
+            ip_feeds: Vec::new(),
             threshold: 5,
             rules: Vec::new(),
             mode: WafMode::Block,
@@ -1075,6 +1140,18 @@ fn validate_rules(rules: &[RuleConfig], context: &str) -> Result<(), StateError>
 }
 
 impl AppState {
+    /// Removes cached feed entries that no longer match a configured feed
+    /// (removed entries, or changed URL/format). Disabled feeds keep their
+    /// cache so re-enabling applies the last good list immediately.
+    pub fn prune_ip_feed_cache(&mut self) {
+        let feeds = &self.settings.ip_feeds;
+        self.ip_feed_cache.retain(|cache| {
+            feeds.iter().any(|feed| {
+                feed.id == cache.id && feed.url == cache.url && feed.format == cache.format
+            })
+        });
+    }
+
     pub fn validate(&self) -> Result<(), StateError> {
         if let Some(admin) = &self.admin {
             if admin.username.trim().is_empty() {
@@ -1368,6 +1445,56 @@ impl AppState {
                 "threshold must be greater than 0".to_string(),
             ));
         }
+        if settings.ip_feeds.len() > MAX_IP_FEEDS {
+            return Err(StateError::Invalid(format!(
+                "settings.ip_feeds must not contain more than {MAX_IP_FEEDS} feeds"
+            )));
+        }
+        let mut feed_ids = HashSet::new();
+        for feed in &settings.ip_feeds {
+            let id = feed.id.trim();
+            if id.is_empty()
+                || id.len() > 64
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            {
+                return Err(StateError::Invalid(
+                    "settings.ip_feeds[].id must be 1-64 ASCII alphanumeric, '-' or '_' characters"
+                        .to_string(),
+                ));
+            }
+            if !feed_ids.insert(id.to_string()) {
+                return Err(StateError::Invalid(format!(
+                    "duplicate settings.ip_feeds id '{id}'"
+                )));
+            }
+            let name = feed.name.trim();
+            if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+                return Err(StateError::Invalid(format!(
+                    "settings.ip_feeds '{id}' name must be 1-128 characters without control characters"
+                )));
+            }
+            let url = feed.url.trim();
+            if url.is_empty()
+                || url.len() > 2048
+                || url
+                    .bytes()
+                    .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+                || !(url.starts_with("https://") || url.starts_with("http://"))
+            {
+                return Err(StateError::Invalid(format!(
+                    "settings.ip_feeds '{id}' url must be an http:// or https:// URL without whitespace"
+                )));
+            }
+            if !(MIN_IP_FEED_REFRESH_HOURS..=MAX_IP_FEED_REFRESH_HOURS)
+                .contains(&feed.refresh_hours)
+            {
+                return Err(StateError::Invalid(format!(
+                    "settings.ip_feeds '{id}' refresh_hours must be between {MIN_IP_FEED_REFRESH_HOURS} and {MAX_IP_FEED_REFRESH_HOURS}"
+                )));
+            }
+        }
         if settings.max_request_body_bytes == Some(0) {
             return Err(StateError::Invalid(
                 "max_request_body_bytes must be greater than 0 when set".to_string(),
@@ -1567,6 +1694,7 @@ mod tests {
                 blacklist_ips: vec!["10.0.0.1".parse::<IpEntry>().unwrap()],
                 allowlist_ips: Vec::new(),
                 trusted_proxies: Vec::new(),
+                ip_feeds: Vec::new(),
                 threshold: 7,
                 rules: vec![valid_rule("r1")],
                 mode: WafMode::Block,
@@ -1586,6 +1714,7 @@ mod tests {
             acme_account: None,
             acme: None,
             challenge_secret: None,
+            ip_feed_cache: Vec::new(),
         }
     }
 
@@ -2544,5 +2673,67 @@ mod tests {
             tls_bad_sni.validate(),
             Err(StateError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn validates_ip_feed_settings_and_cache_pruning() {
+        let feed = |id: &str, url: &str| IpFeedConfig {
+            id: id.to_string(),
+            name: "Spamhaus DROP".to_string(),
+            url: url.to_string(),
+            format: IpFeedFormat::SpamhausDrop,
+            enabled: true,
+            refresh_hours: 6,
+        };
+        let mut state = valid_state();
+        state.settings.ip_feeds = vec![feed("spamhaus", "https://www.spamhaus.org/drop/drop.txt")];
+        assert!(state.validate().is_ok());
+
+        let mut cache = IpFeedCacheEntry {
+            id: "spamhaus".to_string(),
+            url: "https://www.spamhaus.org/drop/drop.txt".to_string(),
+            format: IpFeedFormat::SpamhausDrop,
+            entries: vec!["203.0.113.0/24".parse().unwrap()],
+            etag: None,
+            last_modified: None,
+            last_attempt_unix: Some(1),
+            last_success_unix: Some(1),
+            last_error: None,
+        };
+        state.ip_feed_cache = vec![cache.clone()];
+        state.prune_ip_feed_cache();
+        assert_eq!(state.ip_feed_cache.len(), 1);
+        cache.id = "other".to_string();
+        state.ip_feed_cache = vec![cache];
+        state.prune_ip_feed_cache();
+        assert!(state.ip_feed_cache.is_empty());
+
+        type StateMutator = Box<dyn Fn(&mut AppState)>;
+        let bad_cases: Vec<StateMutator> = vec![
+            Box::new(|s| s.settings.ip_feeds[0].id.clear()),
+            Box::new(|s| s.settings.ip_feeds[0].id = "bad id".to_string()),
+            Box::new(move |s| {
+                s.settings
+                    .ip_feeds
+                    .push(feed("spamhaus", "https://example.test/feed.txt"))
+            }),
+            Box::new(|s| s.settings.ip_feeds[0].name = "  ".to_string()),
+            Box::new(|s| s.settings.ip_feeds[0].url = "ftp://example.test/feed.txt".to_string()),
+            Box::new(|s| s.settings.ip_feeds[0].url = "https://example.test/a b".to_string()),
+            Box::new(|s| s.settings.ip_feeds[0].refresh_hours = 0),
+            Box::new(|s| s.settings.ip_feeds[0].refresh_hours = 169),
+            Box::new(move |s| {
+                s.settings.ip_feeds = (0..17)
+                    .map(|i| feed(&format!("feed-{i}"), "https://example.test/feed.txt"))
+                    .collect();
+            }),
+        ];
+        for mutate in bad_cases {
+            let mut bad = valid_state();
+            bad.settings.ip_feeds =
+                vec![feed("spamhaus", "https://www.spamhaus.org/drop/drop.txt")];
+            mutate(&mut bad);
+            assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
+        }
     }
 }

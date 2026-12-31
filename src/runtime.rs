@@ -9,7 +9,7 @@ use crate::js_challenge::JsChallengeEngine;
 use crate::logs::{DEFAULT_RING_CAPACITY, LogStore};
 use crate::ratelimit::{DynamicGuard, GuardError, TrafficGuard};
 use crate::routes::{RouteBuildError, RouteTable};
-use crate::state::{AcmeSettings, AppState, StateError, WafSettings};
+use crate::state::{AcmeSettings, AppState, IpEntry, StateError};
 use crate::store::{StateStore, StoreError};
 use crate::waf::{WafEngine, WafError};
 use arc_swap::ArcSwap;
@@ -21,17 +21,33 @@ use std::time::Duration;
 /// Poll interval for detecting external edits to the persisted state file.
 pub const STATE_WATCH_INTERVAL_SECS: u64 = 2;
 
-/// Builds a [`TrafficGuard`] from persisted WAF settings. When `burst_size` is
-/// unset, the burst equals `requests_per_second`.
-pub fn build_guard(settings: &WafSettings) -> Result<TrafficGuard, GuardError> {
+/// Builds a [`TrafficGuard`] from persisted state: manual settings lists plus
+/// entries from the last good cache of every enabled IP feed whose cached
+/// source URL/format still matches its current configuration. When
+/// `burst_size` is unset, the burst equals `requests_per_second`.
+pub fn build_guard(state: &AppState) -> Result<TrafficGuard, GuardError> {
+    let settings = &state.settings;
     let requests_per_second = settings.rate_limit.requests_per_second;
     let burst_size = settings
         .rate_limit
         .burst_size
         .unwrap_or(requests_per_second);
-    TrafficGuard::with_config(
+    let mut feed_entries: Vec<IpEntry> = Vec::new();
+    for cache in &state.ip_feed_cache {
+        let matches_config = settings.ip_feeds.iter().any(|feed| {
+            feed.enabled
+                && feed.id == cache.id
+                && feed.url == cache.url
+                && feed.format == cache.format
+        });
+        if matches_config {
+            feed_entries.extend(cache.entries.iter().copied());
+        }
+    }
+    TrafficGuard::with_config_and_feeds(
         &settings.allowlist_ips,
         &settings.blacklist_ips,
+        &feed_entries,
         &settings.trusted_proxies,
         requests_per_second,
         burst_size,
@@ -141,6 +157,7 @@ pub struct Runtime {
     pub alerts: Arc<AlertManager>,
     pub challenges: Arc<AcmeChallenges>,
     pub store: Arc<dyn StateStore>,
+    pub ip_feed_refresh_lock: tokio::sync::Mutex<()>,
     write_lock: Mutex<()>,
 }
 
@@ -200,7 +217,7 @@ impl Runtime {
         let routes = RouteTable::try_from_state(&state)?;
         let certs = CertStore::from_state(&state)?;
         let waf = WafEngine::from_settings(&state.settings)?;
-        let guard = build_guard(&state.settings)?;
+        let guard = build_guard(&state)?;
         let geoip_db = match geoip_config {
             Some(cfg) => GeoIpDb::open_file(&cfg.db_path)?,
             None => GeoIpDb::empty(),
@@ -224,6 +241,7 @@ impl Runtime {
             alerts,
             challenges: Arc::new(AcmeChallenges::new()),
             store,
+            ip_feed_refresh_lock: tokio::sync::Mutex::new(()),
             write_lock: Mutex::new(()),
         })
     }
@@ -315,7 +333,7 @@ impl Runtime {
         // Compile the rule set up front so invalid regex rules fail before the
         // state is persisted; the live engine is updated after persistence.
         WafEngine::from_settings(&new_state.settings)?;
-        let guard = build_guard(&new_state.settings)?;
+        let guard = build_guard(&new_state)?;
 
         if persist {
             self.store.save(&new_state)?;
@@ -415,8 +433,9 @@ mod tests {
     use crate::ratelimit::TrafficVerdict;
     use crate::state::{
         AcmeSettings, AdminAccount, CertSource, CertStatus, CertificateRecord,
-        DEFAULT_BODY_INSPECTION_LIMIT_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES, ProxyHost,
-        RateLimitSettings, SecurityHeadersSettings, UpstreamScheme, WafMode,
+        DEFAULT_BODY_INSPECTION_LIMIT_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES, IpFeedCacheEntry,
+        IpFeedConfig, IpFeedFormat, ProxyHost, RateLimitSettings, SecurityHeadersSettings,
+        UpstreamScheme, WafMode, WafSettings,
     };
     use crate::store::JsonStore;
     use pingora::http::RequestHeader;
@@ -522,6 +541,7 @@ mod tests {
                 blacklist_ips: vec!["10.0.0.5".parse().expect("parse blacklist ip")],
                 allowlist_ips: Vec::new(),
                 trusted_proxies: Vec::new(),
+                ip_feeds: Vec::new(),
                 threshold: 6,
                 rules: vec![RuleConfig {
                     id: "custom-secret".to_string(),
@@ -548,6 +568,7 @@ mod tests {
             acme_account: None,
             acme: None,
             challenge_secret: None,
+            ip_feed_cache: Vec::new(),
         }
     }
 
@@ -727,6 +748,73 @@ mod tests {
     }
 
     #[test]
+    fn guard_applies_feed_cache_with_allowlist_precedence_and_config_matching() {
+        let dir = TempDir::new("feed-guard");
+        let path = dir.join("state.json");
+        let runtime = load_runtime(&path);
+        let mut state = baseline_state();
+        state.settings.ip_feeds = vec![IpFeedConfig {
+            id: "spamhaus".to_string(),
+            name: "Spamhaus DROP".to_string(),
+            url: "https://www.spamhaus.org/drop/drop.txt".to_string(),
+            format: IpFeedFormat::SpamhausDrop,
+            enabled: true,
+            refresh_hours: 6,
+        }];
+        state.settings.allowlist_ips = vec!["203.0.113.9".parse().expect("parse allow ip")];
+        state.ip_feed_cache = vec![IpFeedCacheEntry {
+            id: "spamhaus".to_string(),
+            url: "https://www.spamhaus.org/drop/drop.txt".to_string(),
+            format: IpFeedFormat::SpamhausDrop,
+            entries: vec!["203.0.113.0/24".parse().expect("parse feed cidr")],
+            etag: None,
+            last_modified: None,
+            last_attempt_unix: Some(1),
+            last_success_unix: Some(1),
+            last_error: None,
+        }];
+        runtime.apply(state.clone()).expect("apply feed state");
+        assert_eq!(
+            runtime
+                .guard
+                .check("203.0.113.5".parse().expect("parse ip")),
+            TrafficVerdict::FeedBlocked
+        );
+        assert_eq!(
+            runtime
+                .guard
+                .check("203.0.113.9".parse().expect("parse ip")),
+            TrafficVerdict::Allowlisted
+        );
+        assert_eq!(
+            runtime
+                .guard
+                .check("198.51.100.1".parse().expect("parse ip")),
+            TrafficVerdict::Allow
+        );
+
+        let mut disabled = state.clone();
+        disabled.settings.ip_feeds[0].enabled = false;
+        runtime.apply(disabled).expect("apply disabled feed");
+        assert_eq!(
+            runtime
+                .guard
+                .check("203.0.113.5".parse().expect("parse ip")),
+            TrafficVerdict::Allow
+        );
+
+        let mut changed_url = state;
+        changed_url.settings.ip_feeds[0].url = "https://example.test/other.txt".to_string();
+        runtime.apply(changed_url).expect("apply changed url");
+        assert_eq!(
+            runtime
+                .guard
+                .check("203.0.113.5".parse().expect("parse ip")),
+            TrafficVerdict::Allow
+        );
+    }
+
+    #[test]
     fn load_existing_persisted_state_builds_matching_components() {
         let dir = TempDir::new("load-existing");
         let path = dir.join("state.json");
@@ -761,6 +849,7 @@ mod tests {
             acme_account: None,
             acme: None,
             challenge_secret: None,
+            ip_feed_cache: Vec::new(),
         };
         JsonStore::new(&path)
             .save(&persisted)

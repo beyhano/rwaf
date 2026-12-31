@@ -330,6 +330,7 @@ mod tests {
                 blacklist_ips: vec!["10.0.0.5".parse().unwrap()],
                 allowlist_ips: Vec::new(),
                 trusted_proxies: Vec::new(),
+                ip_feeds: Vec::new(),
                 threshold: 6,
                 rules: vec![RuleConfig {
                     id: "r1".to_string(),
@@ -356,6 +357,7 @@ mod tests {
             acme_account: Some("{\"account\":\"secret\"}".to_string()),
             acme: None,
             challenge_secret: None,
+            ip_feed_cache: Vec::new(),
         }
     }
 

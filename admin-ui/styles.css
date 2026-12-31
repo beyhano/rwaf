@@ -1488,7 +1488,8 @@ input[type="checkbox"] {
 
   .form-grid,
   .form-grid-3,
-  .form-grid-upstream {
+  .form-grid-upstream,
+  .feed-row-grid {
     grid-template-columns: 1fr;
   }
 
@@ -1623,6 +1624,56 @@ input[type="checkbox"] {
 
 .log-analytics:empty {
   display: none;
+}
+
+.feed-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.feed-row {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.feed-row-grid {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(220px, 2fr) minmax(130px, 1fr) minmax(90px, 0.6fr);
+  gap: var(--space-3);
+  align-items: start;
+  min-width: 0;
+}
+
+.feed-row-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.feed-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.feed-status {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.feed-status-error {
+  color: var(--danger);
 }
 
 .analytics-grid {
@@ -1831,6 +1882,12 @@ input[type="checkbox"] {
 
 .alert-result-error {
   color: #ff8a8a;
+}
+
+@media (max-width: 900px) {
+  .feed-row-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 640px) {

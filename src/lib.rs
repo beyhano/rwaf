@@ -10,6 +10,7 @@ pub mod alerts;
 pub mod certs;
 pub mod challenges;
 pub mod config;
+pub mod feeds;
 pub mod geoip;
 pub mod js_challenge;
 pub mod logs;

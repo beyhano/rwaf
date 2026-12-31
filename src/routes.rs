@@ -681,6 +681,7 @@ mod tests {
             acme_account: None,
             acme: None,
             challenge_secret: None,
+            ip_feed_cache: Vec::new(),
         }
     }
 

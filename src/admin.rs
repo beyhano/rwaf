@@ -3,6 +3,7 @@
 use crate::certs::{
     CertsError, build_certified_key, domain_covered, parse_cert_domains, parse_cert_expiry,
 };
+use crate::feeds;
 use crate::logs::{LogAction, LogQuery, entries_to_csv};
 use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
@@ -1320,10 +1321,56 @@ async fn update_settings(
         .mutate(move |current| {
             let mut next = current.clone();
             next.settings = settings_for_mutation;
+            next.prune_ip_feed_cache();
             Ok(next)
         })
         .map_err(map_runtime_error)?;
     Ok(Json(settings))
+}
+
+async fn get_ip_feed_status(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&state, &headers)?;
+    let snapshot = state.runtime.state.load();
+    Ok(Json(json!({ "feeds": feeds::feed_statuses(&snapshot) })))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct IpFeedRefreshRequest {
+    #[serde(default)]
+    id: Option<String>,
+}
+
+async fn refresh_ip_feeds(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Result<Json<IpFeedRefreshRequest>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let request = parse_json(payload)?;
+    let feed_id = request
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    if let Some(id) = feed_id.as_deref() {
+        let configured = state
+            .runtime
+            .state
+            .load()
+            .settings
+            .ip_feeds
+            .iter()
+            .any(|feed| feed.id == id);
+        if !configured {
+            return Err(ApiError::not_found(format!("unknown IP feed '{id}'")));
+        }
+    }
+    let statuses = feeds::refresh_feeds(Arc::clone(&state.runtime), feed_id).await;
+    Ok(Json(json!({ "feeds": statuses })))
 }
 
 const INDEX_HTML: &str = include_str!("../admin-ui/index.html");
@@ -1377,6 +1424,8 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
             "/api/acme/settings",
             get(get_acme_settings).put(update_acme_settings),
         )
+        .route("/api/ip-feeds/status", get(get_ip_feed_status))
+        .route("/api/ip-feeds/refresh", post(refresh_ip_feeds))
         .route("/api/logs", get(get_logs).delete(clear_logs))
         .route("/api/logs/export", get(export_logs))
         .route("/api/alerts/history", get(alert_history))
@@ -3137,6 +3186,7 @@ mod tests {
             "blacklist_ips": ["127.0.0.1", "10.0.0.0/8"],
             "allowlist_ips": ["192.168.1.0/24"],
             "trusted_proxies": ["10.1.0.1"],
+            "ip_feeds": [],
             "threshold": 9,
             "rules": [{
                 "id": "custom-secret",

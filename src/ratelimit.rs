@@ -2,7 +2,7 @@
 // Copyright 2026 Beyhan Oğur
 use crate::state::IpEntry;
 use arc_swap::ArcSwap;
-use ipnet::{IpNet, Ipv4Net, Ipv6Net};
+use ipnet::IpNet;
 use pingora_limits::rate::{PROPORTIONAL_RATE_ESTIMATE_CALC_FN, Rate};
 use std::collections::HashSet;
 use std::fmt;
@@ -16,6 +16,7 @@ pub enum TrafficVerdict {
     Allow,
     Allowlisted,
     Blacklisted,
+    FeedBlocked,
     RateLimited,
     UriRateLimited,
 }
@@ -47,56 +48,81 @@ impl fmt::Display for GuardError {
 
 impl std::error::Error for GuardError {}
 
-/// Fast immutable IP/CIDR set: O(1) hash lookup for host addresses, followed
-/// by compact prefix matching for IPv4/IPv6 CIDR networks.
+/// Sorted disjoint inclusive ranges with O(log n) binary-search lookup.
+/// Large threat feeds (thousands of CIDRs) therefore stay cheap per request.
+#[derive(Debug, Clone, Default)]
+struct RangeSet<T> {
+    ranges: Vec<(T, T)>,
+}
+
+impl<T: Ord + Copy> RangeSet<T> {
+    fn from_ranges(mut ranges: Vec<(T, T)>) -> Self {
+        ranges.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut merged: Vec<(T, T)> = Vec::with_capacity(ranges.len());
+        for (start, end) in ranges {
+            if let Some(last) = merged.last_mut()
+                && start <= last.1
+            {
+                if end > last.1 {
+                    last.1 = end;
+                }
+                continue;
+            }
+            merged.push((start, end));
+        }
+        Self { ranges: merged }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
+    }
+
+    fn contains(&self, value: T) -> bool {
+        let idx = self.ranges.partition_point(|(start, _)| *start <= value);
+        if idx == 0 {
+            return false;
+        }
+        let (_, end) = self.ranges[idx - 1];
+        value <= end
+    }
+}
+
+/// Fast immutable IP/CIDR set backed by sorted range sets: O(log n) lookup
+/// for both exact addresses and CIDR networks.
 #[derive(Debug, Default)]
 pub struct IpSet {
-    exact: HashSet<IpAddr>,
-    v4_nets: Vec<Ipv4Net>,
-    v6_nets: Vec<Ipv6Net>,
+    v4: RangeSet<u32>,
+    v6: RangeSet<u128>,
 }
 
 impl IpSet {
     pub fn from_entries(entries: &[IpEntry]) -> Self {
-        let mut exact = HashSet::new();
-        let mut v4_nets: Vec<Ipv4Net> = Vec::new();
-        let mut v6_nets: Vec<Ipv6Net> = Vec::new();
+        let mut v4: Vec<(u32, u32)> = Vec::new();
+        let mut v6: Vec<(u128, u128)> = Vec::new();
         for entry in entries {
-            if entry.is_host() {
-                exact.insert(entry.as_net().addr());
-                continue;
-            }
             match entry.as_net() {
                 IpNet::V4(net) => {
-                    if !v4_nets.contains(&net) {
-                        v4_nets.push(net);
-                    }
+                    v4.push((u32::from(net.network()), u32::from(net.broadcast())));
                 }
                 IpNet::V6(net) => {
-                    if !v6_nets.contains(&net) {
-                        v6_nets.push(net);
-                    }
+                    v6.push((u128::from(net.network()), u128::from(net.broadcast())));
                 }
             }
         }
         Self {
-            exact,
-            v4_nets,
-            v6_nets,
+            v4: RangeSet::from_ranges(v4),
+            v6: RangeSet::from_ranges(v6),
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.exact.is_empty() && self.v4_nets.is_empty() && self.v6_nets.is_empty()
+        self.v4.is_empty() && self.v6.is_empty()
     }
 
     pub fn contains(&self, ip: IpAddr) -> bool {
-        if self.exact.contains(&ip) {
-            return true;
-        }
         match ip {
-            IpAddr::V4(addr) => self.v4_nets.iter().any(|net| net.contains(&addr)),
-            IpAddr::V6(addr) => self.v6_nets.iter().any(|net| net.contains(&addr)),
+            IpAddr::V4(addr) => self.v4.contains(u32::from(addr)),
+            IpAddr::V6(addr) => self.v6.contains(u128::from(addr)),
         }
     }
 }
@@ -133,6 +159,7 @@ impl CmsQuota {
 pub struct TrafficGuard {
     allowlist: IpSet,
     blacklist: IpSet,
+    feed_blacklist: IpSet,
     trusted_proxies: IpSet,
     ip_limiter: CmsQuota,
     uri_limiter: Option<CmsQuota>,
@@ -165,6 +192,31 @@ impl TrafficGuard {
         uri_requests_per_second: Option<u32>,
         uri_burst_size: Option<u32>,
     ) -> Result<Self, GuardError> {
+        Self::with_config_and_feeds(
+            allowlist,
+            blacklist,
+            &[],
+            trusted_proxies,
+            requests_per_second,
+            burst_size,
+            uri_requests_per_second,
+            uri_burst_size,
+        )
+    }
+
+    /// Builds a guard with separate feed-sourced block entries. Allowlist
+    /// entries override manual blacklist, feed entries, and rate limits.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_config_and_feeds(
+        allowlist: &[IpEntry],
+        blacklist: &[IpEntry],
+        feed_blacklist: &[IpEntry],
+        trusted_proxies: &[IpEntry],
+        requests_per_second: u32,
+        burst_size: u32,
+        uri_requests_per_second: Option<u32>,
+        uri_burst_size: Option<u32>,
+    ) -> Result<Self, GuardError> {
         if requests_per_second == 0 {
             return Err(GuardError::ZeroRate);
         }
@@ -181,6 +233,7 @@ impl TrafficGuard {
         Ok(Self {
             allowlist: IpSet::from_entries(allowlist),
             blacklist: IpSet::from_entries(blacklist),
+            feed_blacklist: IpSet::from_entries(feed_blacklist),
             trusted_proxies: IpSet::from_entries(trusted_proxies),
             ip_limiter: CmsQuota::new(requests_per_second, burst_size),
             uri_limiter,
@@ -235,6 +288,9 @@ impl TrafficGuard {
         if self.blacklist.contains(ip) {
             return TrafficVerdict::Blacklisted;
         }
+        if self.feed_blacklist.contains(ip) {
+            return TrafficVerdict::FeedBlocked;
+        }
         if !self.ip_limiter.check(&ip) {
             return TrafficVerdict::RateLimited;
         }
@@ -247,6 +303,9 @@ impl TrafficGuard {
         }
         if self.blacklist.contains(ip) {
             return TrafficVerdict::Blacklisted;
+        }
+        if self.feed_blacklist.contains(ip) {
+            return TrafficVerdict::FeedBlocked;
         }
         if !self.ip_limiter.check(&ip) {
             return TrafficVerdict::RateLimited;
@@ -502,6 +561,61 @@ mod tests {
 
         dynamic.replace(TrafficGuard::new(HashSet::new(), 100, 100).unwrap());
         assert_eq!(dynamic.check(client), TrafficVerdict::Allow);
+    }
+
+    #[test]
+    fn range_set_handles_large_feeds_and_precedence() {
+        let entries: Vec<IpEntry> = (0..5000u32)
+            .map(|i| {
+                let a = 10 + (i / 256);
+                let b = i % 256;
+                format!("{a}.{b}.0.0/16").parse().expect("parse cidr")
+            })
+            .chain(["198.51.100.0/24".parse().expect("parse cidr")])
+            .collect();
+        let guard = TrafficGuard::with_config_and_feeds(
+            &["198.51.100.7".parse().expect("parse allow")],
+            &[],
+            &entries,
+            &[],
+            100,
+            100,
+            None,
+            None,
+        )
+        .expect("build guard");
+        assert_eq!(
+            guard.check("198.51.100.7".parse().expect("parse ip")),
+            TrafficVerdict::Allowlisted
+        );
+        assert_eq!(
+            guard.check("198.51.100.8".parse().expect("parse ip")),
+            TrafficVerdict::FeedBlocked
+        );
+        assert_eq!(
+            guard.check("10.0.0.1".parse().expect("parse ip")),
+            TrafficVerdict::FeedBlocked
+        );
+        assert_eq!(
+            guard.check("192.0.2.1".parse().expect("parse ip")),
+            TrafficVerdict::Allow
+        );
+    }
+
+    #[test]
+    fn ip_set_merges_overlapping_and_adjacent_ranges() {
+        let entries = vec![
+            "10.0.0.0/8".parse::<IpEntry>().unwrap(),
+            "10.0.0.0/16".parse::<IpEntry>().unwrap(),
+            "10.0.0.5".parse::<IpEntry>().unwrap(),
+            "2001:db8::/32".parse::<IpEntry>().unwrap(),
+            "::/0".parse::<IpEntry>().unwrap(),
+        ];
+        let set = IpSet::from_entries(&entries);
+        assert!(set.contains("10.255.255.255".parse().unwrap()));
+        assert!(set.contains("2001:db8::1".parse().unwrap()));
+        assert!(set.contains("2001:4860::1".parse().unwrap()));
+        assert!(!set.contains("192.0.2.1".parse().unwrap()));
     }
 
     #[test]
