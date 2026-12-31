@@ -4,6 +4,57 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.13.0] - 2026-12-31
+
+### Added
+
+- **Honeypot trap paths and auto-blacklist:** `HoneypotSettings.trap_paths`
+  (default `/.env`, `/wp-login.php`, `/.git/config`, `/xmlrpc.php`) silently
+  route matching requests to the decoy upstream with reason `honeypot_trap`.
+  Optional `auto_blacklist` adds the client IP to an in-memory runtime ban
+  (`blacklist_ttl_secs`, default 3600, `null` = until restart; max 30 days);
+  banned clients receive `403` reason `honeypot_ban` and allowlisted IPs stay
+  exempt. Admin Settings gains trap path, auto-blacklist, and TTL controls.
+- **Normalization hardening:** baseline scan variants now also cover path dot
+  resolution and slash collapsing (`//`, `/./`, `/../`), null-byte removal, HTML
+  entity decoding, IIS-style `%uXXXX` decoding, JS escape decoding, comment
+  obfuscation variants (`/**/`), fullwidth/zero-width/homoglyph folding, and
+  whitespace collapsing, while retaining the original decoded field scan.
+- **Compressed request body inspection:** request bodies with
+  `Content-Encoding: gzip`/`x-gzip`, `br`, or `deflate` are decompressed
+  (bounded by the body inspection limit) before WAF rule and CRS rule scanning;
+  truncated captures are decoded best-effort, while completed malformed
+  streams fail closed with `400` reason `invalid_content_encoding`. The original
+  compressed body is still forwarded unmodified.
+- **Upstream HTTP/2 (gRPC/h2c) and WebSocket pass-through:** per-host and
+  per-path `upstream_http2` enables strict HTTP/2 (ALPN `h2` over TLS; h2c prior
+  knowledge for cleartext gRPC upstreams) with Settings/host/path/Load Balancing
+  UI controls and routing-status reporting. HTTP/1.1 WebSocket upgrades pass
+  through the proxy (verified end-to-end). Default remains HTTP/1.1.
+- **OWASP CRS subset importer and transformation pipeline:** `POST
+  /api/crs/import` parses single (non-chained) ModSecurity/CRS `SecRule`
+  directives with common variables/operators, CRS transforms, severity-based
+  anomaly scores, `paranoia-level` metadata, and `crs_id`; unsupported
+  constructs (chains, `@detectSQLi`/`@detectXSS`, unknown variables/transforms,
+  actions such as `ctl`/`skip`) are reported in `skipped` diagnostics. Rules
+  support per-rule transformation pipelines (`lowercase`, `url_decode`,
+  `url_decode_uni`, `html_entity_decode`, `remove_nulls`, `replace_nulls`,
+  `compress_whitespace`, `remove_whitespace`, `trim`, `normalize_path`,
+  `remove_comments`, `replace_comments`, `remove_comments_char`, `js_decode`).
+  New `paranoia_level` setting (1–4, default 1) and per-host policy override
+  filter imported/custom rules; Settings UI gets paranoia controls, per-rule PL
+  and transforms columns, and a CRS import panel with skipped-line reporting.
+- **Weighted load balancing:** smooth weighted round-robin for default and
+  path-route upstream pools. `ProxyHost.upstream_weight` and
+  `PathRoute.upstream_weight` (1–1000, default 1) weight the primary endpoint;
+  `UpstreamTarget.weight` weights each extra upstream. Load Balancing page edits
+  the primary weight and accepts `host:port@weight` lines, shows `×weight` on
+  endpoint badges, and routing status includes endpoint weights. State
+  validation, unit tests for weighted distribution/health fallback, and E2E
+  coverage added.
+
+- Version bumped to `0.13.0` across `Cargo.toml`, `Cargo.lock`, `README.md`, `install.sh`, and `roadmap.md`.
+
 ## [0.12.6] - 2026-12-31
 
 ### Added

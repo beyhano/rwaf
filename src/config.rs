@@ -98,6 +98,28 @@ pub struct RuleConfig {
     pub target: RuleTarget,
     pub pattern: String,
     pub score: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paranoia_level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transforms: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crs_id: Option<u32>,
+}
+
+impl Default for RuleConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            category: String::new(),
+            kind: RuleKind::Literal,
+            target: RuleTarget::Any,
+            pattern: String::new(),
+            score: 0,
+            paranoia_level: None,
+            transforms: Vec::new(),
+            crs_id: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

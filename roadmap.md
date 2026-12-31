@@ -1,6 +1,6 @@
 # rwaf Roadmap
 
-Status as of v0.12.6 (2026-12-31).
+Status as of v0.13.0 (2026-12-31).
 
 ## Completed
 
@@ -96,6 +96,30 @@ Status as of v0.12.6 (2026-12-31).
   installer documentation copies.
 - [x] Dependency license audit (`cargo metadata --locked`, 364 packages, no
   missing license, no mandatory copyleft); CI passed; release `v0.11.1`.
+
+## Completed in v0.13.0 — normalization, compressed request bodies, HTTP/2 upstreams
+
+- [x] Hardened baseline normalization variants (dot/slash resolution, null
+  bytes, HTML entities, `%uXXXX`/JS escapes, SQL comments, fullwidth/zero-width
+  confusables).
+- [x] Compressed request body WAF inspection (`gzip`/`x-gzip`, `br`, `deflate`)
+  with bounded decoding and fail-closed malformed streams.
+- [x] Optional strict HTTP/2 upstreams (gRPC/h2c) per host/path with Admin UI +
+  routing status; WebSocket upgrade pass-through verified end-to-end.
+
+## Completed in v0.13.0 — honeypot traps, CRS importer, rule transforms
+
+- [x] Honeypot trap paths with `honeypot_trap` routing and optional in-memory
+  auto-blacklist (`honeypot_ban`, TTL configurable, allowlist precedence).
+- [x] Rule transformation pipeline and paranoia levels (1–4 global + per-domain).
+- [x] Bounded OWASP CRS `SecRule` importer (`POST /api/crs/import`) with explicit
+  skipped-construct diagnostics and Settings UI import panel.
+
+## Completed in v0.13.0 — weighted load balancing
+
+- [x] Added smooth weighted round-robin with primary/path/extra upstream weights
+  (1–1000), LB page weight editing and `host:port@weight` syntax, routing status
+  weights, validation, unit tests and E2E.
 
 ## Completed in v0.12.6 — optional syslog forwarding
 

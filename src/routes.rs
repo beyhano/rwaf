@@ -12,7 +12,7 @@ use arc_swap::ArcSwap;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -26,14 +26,16 @@ const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct UpstreamEndpoint {
     pub host: String,
     pub port: u16,
+    pub weight: u32,
     healthy: AtomicBool,
 }
 
 impl UpstreamEndpoint {
-    pub fn new(host: String, port: u16) -> Self {
+    pub fn new(host: String, port: u16, weight: u32) -> Self {
         Self {
             host,
             port,
+            weight: weight.max(1),
             healthy: AtomicBool::new(true),
         }
     }
@@ -88,12 +90,13 @@ impl From<CertsError> for RouteBuildError {
 pub struct UpstreamPool {
     pub scheme: UpstreamScheme,
     pub upstreams: Vec<UpstreamEndpoint>,
-    next_upstream: AtomicUsize,
+    weighted_state: std::sync::Mutex<Vec<i64>>,
     pub connect_timeout: Duration,
     pub read_timeout: Duration,
     pub write_timeout: Duration,
     pub upstream_tls: Option<CompiledUpstreamTls>,
     pub health_tls: Option<Arc<rustls::ClientConfig>>,
+    pub upstream_http2: bool,
 }
 
 impl UpstreamPool {
@@ -102,17 +105,27 @@ impl UpstreamPool {
         scheme: UpstreamScheme,
         primary_host: &str,
         primary_port: u16,
+        primary_weight: u32,
         extra_upstreams: &[UpstreamTarget],
         connect_timeout_ms: Option<u64>,
         read_timeout_ms: Option<u64>,
         write_timeout_ms: Option<u64>,
         tls_cfg: Option<&UpstreamTlsConfig>,
         strict: bool,
+        upstream_http2: bool,
     ) -> Result<Self, RouteBuildError> {
         let mut upstreams = Vec::with_capacity(1 + extra_upstreams.len());
-        upstreams.push(UpstreamEndpoint::new(primary_host.to_owned(), primary_port));
+        upstreams.push(UpstreamEndpoint::new(
+            primary_host.to_owned(),
+            primary_port,
+            primary_weight,
+        ));
         for extra in extra_upstreams {
-            upstreams.push(UpstreamEndpoint::new(extra.host.clone(), extra.port));
+            upstreams.push(UpstreamEndpoint::new(
+                extra.host.clone(),
+                extra.port,
+                extra.weight,
+            ));
         }
         let upstream_tls = match (tls_cfg, strict) {
             (Some(cfg), true) => Some(compile_upstream_tls(cfg)?),
@@ -129,8 +142,8 @@ impl UpstreamPool {
         };
         Ok(Self {
             scheme,
+            weighted_state: std::sync::Mutex::new(vec![0; upstreams.len()]),
             upstreams,
-            next_upstream: AtomicUsize::new(0),
             connect_timeout: Duration::from_millis(
                 connect_timeout_ms.unwrap_or(DEFAULT_CONNECT_TIMEOUT_MS),
             ),
@@ -140,27 +153,55 @@ impl UpstreamPool {
             ),
             upstream_tls,
             health_tls,
+            upstream_http2,
         })
     }
 
-    /// Selects an upstream endpoint using round-robin order, preferring
-    /// healthy endpoints that have not already been tried for this request.
+    /// Selects an upstream endpoint using smooth weighted round-robin,
+    /// preferring healthy endpoints that have not already been tried for this
+    /// request. Equal weights behave as plain round-robin.
     pub fn select_upstream(&self, exclude: &[usize]) -> (usize, &UpstreamEndpoint) {
         let len = self.upstreams.len();
-        let start = self.next_upstream.fetch_add(1, Ordering::Relaxed) % len;
-        for offset in 0..len {
-            let idx = (start + offset) % len;
-            if !exclude.contains(&idx) && self.upstreams[idx].is_healthy() {
-                return (idx, &self.upstreams[idx]);
+        if len == 0 {
+            // Defensive: pools are always built with at least the primary target.
+            return (0, &self.upstreams[0]);
+        }
+        let mut candidates: Vec<usize> = (0..len)
+            .filter(|idx| !exclude.contains(idx) && self.upstreams[*idx].is_healthy())
+            .collect();
+        if candidates.is_empty() {
+            candidates = (0..len).filter(|idx| !exclude.contains(idx)).collect();
+        }
+        if candidates.is_empty() {
+            return (0, &self.upstreams[0]);
+        }
+        if candidates.len() == 1 {
+            let idx = candidates[0];
+            return (idx, &self.upstreams[idx]);
+        }
+        let total: i64 = candidates
+            .iter()
+            .map(|idx| i64::from(self.upstreams[*idx].weight.max(1)))
+            .sum();
+        let mut state = self
+            .weighted_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.len() != len {
+            state.resize(len, 0);
+        }
+        let mut best_idx = candidates[0];
+        let mut best_value = i64::MIN;
+        for idx in &candidates {
+            let weight = i64::from(self.upstreams[*idx].weight.max(1));
+            state[*idx] = state[*idx].saturating_add(weight);
+            if state[*idx] > best_value {
+                best_value = state[*idx];
+                best_idx = *idx;
             }
         }
-        for offset in 0..len {
-            let idx = (start + offset) % len;
-            if !exclude.contains(&idx) {
-                return (idx, &self.upstreams[idx]);
-            }
-        }
-        (0, &self.upstreams[0])
+        state[best_idx] = state[best_idx].saturating_sub(total);
+        (best_idx, &self.upstreams[best_idx])
     }
 
     pub fn has_untried_upstream(&self, exclude: &[usize]) -> bool {
@@ -318,12 +359,14 @@ impl RouteTable {
                 host.scheme,
                 &host.upstream_host,
                 host.upstream_port,
+                host.upstream_weight,
                 &host.extra_upstreams,
                 host.connect_timeout_ms,
                 host.read_timeout_ms,
                 host.write_timeout_ms,
                 host.upstream_tls.as_ref(),
                 strict,
+                host.upstream_http2,
             )?;
             let mut path_routes = Vec::with_capacity(host.path_routes.len());
             for pr in &host.path_routes {
@@ -331,12 +374,14 @@ impl RouteTable {
                     pr.scheme,
                     &pr.upstream_host,
                     pr.upstream_port,
+                    pr.upstream_weight,
                     &pr.extra_upstreams,
                     pr.connect_timeout_ms,
                     pr.read_timeout_ms,
                     pr.write_timeout_ms,
                     pr.upstream_tls.as_ref(),
                     strict,
+                    pr.upstream_http2,
                 )?;
                 path_routes.push(CompiledPathRoute {
                     path_prefix: normalize_path_prefix(&pr.path_prefix),
@@ -646,6 +691,8 @@ mod tests {
             scheme,
             upstream_host: upstream_host.to_string(),
             upstream_port,
+            upstream_weight: 1,
+            upstream_http2: false,
             extra_upstreams: Vec::new(),
             connect_timeout_ms: None,
             read_timeout_ms: None,
@@ -853,6 +900,7 @@ mod tests {
         h.extra_upstreams = vec![UpstreamTarget {
             host: "10.0.0.2".to_string(),
             port: 8081,
+            weight: 1,
         }];
         h.connect_timeout_ms = Some(1500);
         h.read_timeout_ms = Some(10000);
@@ -895,6 +943,41 @@ mod tests {
 
         route.mark_healthy(0);
         assert!(route.default_pool.upstreams[0].is_healthy());
+    }
+
+    #[test]
+    fn weighted_upstream_selection_respects_weights_and_health() {
+        let mut h = host(
+            "host-weighted",
+            &["weighted.example.com"],
+            UpstreamScheme::Http,
+            "10.0.0.1",
+            8080,
+            true,
+        );
+        h.upstream_weight = 3;
+        h.extra_upstreams = vec![UpstreamTarget {
+            host: "10.0.0.2".to_string(),
+            port: 8081,
+            weight: 1,
+        }];
+        let table = RouteTable::from_state(&state_with(vec![h]));
+        let route = table.lookup("weighted.example.com").expect("route exists");
+        let mut counts = [0usize; 2];
+        for _ in 0..40 {
+            let (idx, _) = route.select_upstream(&[]);
+            counts[idx] += 1;
+        }
+        assert_eq!(counts, [30, 10]);
+
+        route.mark_unhealthy(0);
+        let mut extra_only = [0usize; 2];
+        for _ in 0..5 {
+            let (idx, _) = route.select_upstream(&[]);
+            extra_only[idx] += 1;
+        }
+        assert_eq!(extra_only, [0, 5]);
+        route.mark_healthy(0);
     }
 
     #[test]
@@ -951,6 +1034,7 @@ mod tests {
                 target: crate::config::RuleTarget::Any,
                 pattern: "(".to_string(),
                 score: 5,
+                ..Default::default()
             }],
             ..Default::default()
         });
@@ -973,6 +1057,8 @@ mod tests {
                 scheme: UpstreamScheme::Http,
                 upstream_host: "127.0.0.1".to_string(),
                 upstream_port: 9001,
+                upstream_weight: 1,
+                upstream_http2: false,
                 extra_upstreams: Vec::new(),
                 connect_timeout_ms: None,
                 read_timeout_ms: None,
@@ -984,6 +1070,8 @@ mod tests {
                 scheme: UpstreamScheme::Http,
                 upstream_host: "127.0.0.1".to_string(),
                 upstream_port: 9002,
+                upstream_weight: 1,
+                upstream_http2: false,
                 extra_upstreams: Vec::new(),
                 connect_timeout_ms: None,
                 read_timeout_ms: None,
@@ -995,6 +1083,8 @@ mod tests {
                 scheme: UpstreamScheme::Http,
                 upstream_host: "127.0.0.1".to_string(),
                 upstream_port: 9003,
+                upstream_weight: 1,
+                upstream_http2: false,
                 extra_upstreams: Vec::new(),
                 connect_timeout_ms: None,
                 read_timeout_ms: None,

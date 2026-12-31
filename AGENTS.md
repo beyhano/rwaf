@@ -105,7 +105,14 @@ Single process, single binary:
      limit → `429 Too Many Requests` (before upstream).
    - Anti-bypass normalization: repeated percent-decoding of URL path, query and
      header values (max 3 rounds), query `+` → space; borrowed fast path when no
-     decoding applies.
+     decoding applies. Baseline scan variants add path dot-segment/slash
+     normalization, null-byte removal, HTML entity decoding, `%uXXXX`/JS escape
+     decoding, comment obfuscation variants, fullwidth/zero-width/homoglyph
+     folding and whitespace collapsing for every scanned field.
+   - Request body inspection also decompresses `Content-Encoding: gzip`/
+     `x-gzip`, `br`, and `deflate` bodies bounded by the inspection limit;
+     truncated captures decode best-effort, completed malformed streams return
+     `400` reason `invalid_content_encoding`. The forwarded body is unchanged.
    - Host routing: `Host` header lookup in `RouteTable` (port stripped, exact
      case-insensitive match) selects the upstream host and per-host WAF toggle;
      per-host `path_routes` select the longest segment-boundary prefix pool
@@ -113,12 +120,24 @@ Single process, single binary:
    - Rule engine: `aho-corasick` O(n) prefilter for signatures/forbidden
      user-agents/simple payloads; linear-time `regex` (`RegexSet`) deep analysis
      for SQLi/RCE/XSS/LFI; per-rule anomaly scoring; block when score ≥ threshold.
+     Rules may declare per-rule transformation pipelines (`normalize::Transform`),
+     paranoia levels (`paranoia_level` 1–4 global with per-domain override), and
+     CRS metadata (`crs_id`); `src/crs.rs` parses bounded OWASP CRS `SecRule`
+     subsets via `POST /api/crs/import` and reports skipped constructs.
      WAF settings and per-domain `waf_policy` engines are reloaded live.
    - Honeypot: when enabled, WAF-blocked (or score ≥ `honeypot.score_threshold`)
      requests are silently routed to the decoy upstream with
-     `X-Rwaf-Honeypot: 1` and logged as `action: "honeypot"`.
+     `X-Rwaf-Honeypot: 1` and logged as `action: "honeypot"`. `honeypot.trap_paths`
+     route matching paths with reason `honeypot_trap`; optional `auto_blacklist`
+     adds the client IP to a `DynamicGuard` in-memory ban (`blacklist_ttl_secs`,
+     default 3600, `null` = until restart) and banned clients get `403` reason
+     `honeypot_ban` (allowlist takes precedence).
    - Upstream selection (`upstream_peer`): selected default/path pool picks a
-     round-robin healthy endpoint, applies per-pool timeouts, Pingora connection
+     smooth weighted round-robin healthy endpoint (`ProxyHost.upstream_weight` /
+     `PathRoute.upstream_weight` and `UpstreamTarget.weight`, 1–1000), applies
+     optional strict HTTP/2 upstream (`ProxyHost.upstream_http2` /
+     `PathRoute.upstream_http2`: ALPN h2 over TLS, h2c for cleartext gRPC; default
+     HTTP/1.1), per-pool timeouts, Pingora connection
      pool tuning (`settings.connection_pool`: idle timeout and TCP keepalive),
      and configures
      HTTPS with optional SNI, custom CA, mTLS client cert/key, and explicit
@@ -271,7 +290,7 @@ items.
 | `src/lib.rs` | Crate root, `#![forbid(unsafe_code)]`, module declarations |
 | `src/main.rs` | `#![forbid(unsafe_code)]`, tracing JSON init, config load, store/runtime init, web + admin server start, background runtime tasks (ACME renewal, health checks, state-file watcher, SIGHUP reload), Pingora server + HTTP/HTTPS dynamic SNI listeners |
 | `src/config.rs` | Bootstrap JSON config (`serde`, `deny_unknown_fields`), validation, `ConfigError` |
-| `src/state.rs` | Persisted `AppState` model (admin, hosts with enabled/path routes/upstream TLS/HTTP health check, certificates, WAF/request-header/honeypot/GeoIP/challenge/security/response-inspection/alerting settings, ACME account settings/credentials), defaults, validation |
+| `src/state.rs` | Persisted `AppState` model (admin, hosts with enabled/path routes/upstream weight/HTTP2/TLS/HTTP health check, certificates, WAF/request-header/honeypot/GeoIP/challenge/security/response-inspection/alerting settings, ACME account settings/credentials), defaults, validation |
 | `src/store.rs` | `StateStore` trait, JSON and redb backends, atomic writes, `0600` permissions, `open_store` |
 | `src/certs.rs` | PEM parsing, expiry parsing, `CertStore`, `DynamicCertResolver`, upstream CA/mTLS client key compilation, rustls client config for HTTPS health probes |
 | `src/challenges.rs` | In-memory ACME HTTP-01 challenge token map |
@@ -286,9 +305,10 @@ items.
 | `src/geoip.rs` | Optional MaxMind `.mmdb` GeoIP country evaluation and live swap |
 | `src/js_challenge.rs` | Stateless HMAC-SHA256 JS proof-of-work challenge tokens/cookies |
 | `src/logs.rs` | Ring-buffer + `logs.redb` request log store, queries/stats, request-id search, incremental analytics, CSV export, async batched writer |
-| `src/response.rs` | Negotiated block and sanitized 5xx/proxy error pages, request header sanitization, response security headers, response leak detection/masking, gzip/br/deflate streaming decoders |
+| `src/response.rs` | Negotiated block and sanitized 5xx/proxy error pages, request header sanitization, response security headers, response leak detection/masking, gzip/br/deflate streaming decoders and bounded one-shot request body decompression |
 | `src/alerts.rs` | `AlertManager`: block-burst/watched-reason/new-IP alert rules, webhook + Telegram async delivery, cooldown/history, test alerts |
-| `src/normalize.rs` | Percent-decoding, query `+` decoding, repeated-decode anti-bypass, borrowed fast path |
+| `src/normalize.rs` | Percent-decoding, query `+` decoding, repeated-decode anti-bypass, borrowed fast path, rule-scoped transformation pipeline (`Transform`, `apply_transforms`) |
+| `src/crs.rs` | Bounded OWASP CRS / ModSecurity `SecRule` subset importer with per-line skipped diagnostics and metadata mapping |
 | `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
 | `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), sorted-range IP allow/block/feed sets, `DynamicGuard` live swap |
 | `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, WAF/GeoIP/JS challenge/honeypot routing, upstream_peer pool selection, upstream_request_filter header hygiene, response_filter security headers, upstream 5xx hiding, fail_to_proxy custom error pages, response_body_filter compressed leak masking, UUID `X-Request-Id`, structured logs |

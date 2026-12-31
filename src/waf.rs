@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Beyhan Oğur
 use crate::config::{RuleConfig, RuleKind as ConfigRuleKind, RuleTarget};
-use crate::normalize;
+use crate::normalize::{self, Transform};
 use crate::state::{
     BodyInspectionMode, BodyInspectionSettings, DEFAULT_BODY_INSPECTION_LIMIT_BYTES,
-    DEFAULT_MAX_REQUEST_BODY_BYTES, HoneypotSettings, HostWafPolicy, RequestHeadersSettings,
-    ResponseInspectionSettings, RuleMode, SecurityHeadersSettings, WafMode, WafSettings,
+    DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_PARANOIA_LEVEL, HoneypotSettings, HostWafPolicy,
+    MAX_PARANOIA_LEVEL, RequestHeadersSettings, ResponseInspectionSettings, RuleMode,
+    SecurityHeadersSettings, WafMode, WafSettings,
 };
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use arc_swap::ArcSwap;
@@ -28,6 +29,9 @@ pub struct RuleSpec {
     pub target: RuleTarget,
     pub pattern: String,
     pub score: u32,
+    pub paranoia_level: u8,
+    pub transforms: Vec<Transform>,
+    pub crs_id: Option<u32>,
 }
 
 impl RuleSpec {
@@ -39,6 +43,9 @@ impl RuleSpec {
             target: RuleTarget::Any,
             pattern: pattern.to_owned(),
             score,
+            paranoia_level: DEFAULT_PARANOIA_LEVEL,
+            transforms: Vec::new(),
+            crs_id: None,
         }
     }
 
@@ -50,6 +57,9 @@ impl RuleSpec {
             target: RuleTarget::Any,
             pattern: pattern.to_owned(),
             score,
+            paranoia_level: DEFAULT_PARANOIA_LEVEL,
+            transforms: Vec::new(),
+            crs_id: None,
         }
     }
 
@@ -57,22 +67,56 @@ impl RuleSpec {
         self.target = target;
         self
     }
-}
 
-impl From<&RuleConfig> for RuleSpec {
-    fn from(cfg: &RuleConfig) -> Self {
+    pub fn with_paranoia_level(mut self, paranoia_level: u8) -> Self {
+        self.paranoia_level = paranoia_level.clamp(1, MAX_PARANOIA_LEVEL);
+        self
+    }
+
+    pub fn with_transforms(mut self, transforms: Vec<Transform>) -> Self {
+        self.transforms = transforms;
+        self
+    }
+
+    pub fn with_crs_id(mut self, crs_id: u32) -> Self {
+        self.crs_id = Some(crs_id);
+        self
+    }
+
+    pub fn try_from_config(cfg: &RuleConfig) -> Result<Self, WafError> {
         let kind = match cfg.kind {
             ConfigRuleKind::Literal => RuleKind::Literal,
             ConfigRuleKind::Regex => RuleKind::Regex,
         };
-        Self {
+        let mut transforms = Vec::new();
+        for raw in &cfg.transforms {
+            match Transform::parse_strict(raw) {
+                Ok(Some(transform)) => transforms.push(transform),
+                Ok(None) => {}
+                Err(reason) => {
+                    return Err(WafError::Invalid(format!("rule '{}' {reason}", cfg.id)));
+                }
+            }
+        }
+        Ok(Self {
             id: Arc::from(cfg.id.as_str()),
             category: Arc::from(cfg.category.as_str()),
             kind,
             target: cfg.target,
             pattern: cfg.pattern.clone(),
             score: cfg.score,
-        }
+            paranoia_level: cfg.paranoia_level.unwrap_or(DEFAULT_PARANOIA_LEVEL),
+            transforms,
+            crs_id: cfg.crs_id,
+        })
+    }
+}
+
+impl TryFrom<&RuleConfig> for RuleSpec {
+    type Error = WafError;
+
+    fn try_from(cfg: &RuleConfig) -> Result<Self, Self::Error> {
+        Self::try_from_config(cfg)
     }
 }
 
@@ -180,8 +224,53 @@ impl std::error::Error for WafError {
     }
 }
 
+struct RuleGroup {
+    transforms: Vec<Transform>,
+    prefilter: AhoCorasick,
+    prefilter_rules: Vec<RuleSpec>,
+    deep: regex::RegexSet,
+    deep_rules: Vec<RuleSpec>,
+}
+
+impl RuleGroup {
+    fn build(transforms: Vec<Transform>, rules: Vec<RuleSpec>) -> Result<Self, WafError> {
+        let mut literal_patterns: Vec<&str> = Vec::new();
+        let mut regex_patterns: Vec<&str> = Vec::new();
+        for rule in &rules {
+            match rule.kind {
+                RuleKind::Literal => literal_patterns.push(rule.pattern.as_str()),
+                RuleKind::Regex => regex_patterns.push(rule.pattern.as_str()),
+            }
+        }
+        let prefilter = AhoCorasickBuilder::new()
+            .ascii_case_insensitive(true)
+            .build(&literal_patterns)
+            .map_err(WafError::AhoCorasick)?;
+        let deep = RegexSetBuilder::new(regex_patterns.iter().copied())
+            .case_insensitive(true)
+            .build()
+            .map_err(WafError::Regex)?;
+        let mut prefilter_rules: Vec<RuleSpec> = Vec::new();
+        let mut deep_rules: Vec<RuleSpec> = Vec::new();
+        for rule in rules {
+            match rule.kind {
+                RuleKind::Literal => prefilter_rules.push(rule),
+                RuleKind::Regex => deep_rules.push(rule),
+            }
+        }
+        Ok(Self {
+            transforms,
+            prefilter,
+            prefilter_rules,
+            deep,
+            deep_rules,
+        })
+    }
+}
+
 struct RuleSet {
     threshold: u32,
+    paranoia_level: u8,
     mode: WafMode,
     max_request_body_bytes: Option<u64>,
     body_inspection_limit_bytes: Option<u64>,
@@ -191,16 +280,14 @@ struct RuleSet {
     honeypot: Arc<HoneypotSettings>,
     response_inspection: Arc<ResponseInspectionSettings>,
     connection_pool: Arc<crate::state::ConnectionPoolSettings>,
-    prefilter: AhoCorasick,
-    prefilter_rules: Vec<RuleSpec>,
-    deep: regex::RegexSet,
-    deep_rules: Vec<RuleSpec>,
+    groups: Vec<RuleGroup>,
 }
 
 impl RuleSet {
     #[allow(clippy::too_many_arguments)]
     fn build(
         threshold: u32,
+        paranoia_level: u8,
         rules: &[RuleSpec],
         mode: WafMode,
         max_request_body_bytes: Option<u64>,
@@ -218,11 +305,7 @@ impl RuleSet {
             ));
         }
 
-        let mut literal_patterns: Vec<&str> = Vec::new();
-        let mut prefilter_rules: Vec<RuleSpec> = Vec::new();
-        let mut regex_patterns: Vec<&str> = Vec::new();
-        let mut deep_rules: Vec<RuleSpec> = Vec::new();
-
+        let mut grouped: Vec<(Vec<Transform>, Vec<RuleSpec>)> = vec![(Vec::new(), Vec::new())];
         for rule in rules {
             if rule.id.trim().is_empty() {
                 return Err(WafError::Invalid("rule id must not be empty".to_string()));
@@ -233,30 +316,26 @@ impl RuleSet {
                     rule.id
                 )));
             }
-            match rule.kind {
-                RuleKind::Literal => {
-                    literal_patterns.push(rule.pattern.as_str());
-                    prefilter_rules.push(rule.clone());
-                }
-                RuleKind::Regex => {
-                    regex_patterns.push(rule.pattern.as_str());
-                    deep_rules.push(rule.clone());
-                }
+            if rule.paranoia_level > paranoia_level {
+                continue;
+            }
+            if let Some((_, bucket)) = grouped
+                .iter_mut()
+                .find(|(transforms, _)| *transforms == rule.transforms)
+            {
+                bucket.push(rule.clone());
+            } else {
+                grouped.push((rule.transforms.clone(), vec![rule.clone()]));
             }
         }
-
-        let prefilter = AhoCorasickBuilder::new()
-            .ascii_case_insensitive(true)
-            .build(&literal_patterns)
-            .map_err(WafError::AhoCorasick)?;
-
-        let deep = RegexSetBuilder::new(regex_patterns.iter().copied())
-            .case_insensitive(true)
-            .build()
-            .map_err(WafError::Regex)?;
+        let mut groups = Vec::with_capacity(grouped.len());
+        for (transforms, group_rules) in grouped {
+            groups.push(RuleGroup::build(transforms, group_rules)?);
+        }
 
         Ok(Self {
             threshold,
+            paranoia_level,
             mode,
             max_request_body_bytes,
             body_inspection_limit_bytes,
@@ -266,10 +345,7 @@ impl RuleSet {
             honeypot,
             response_inspection,
             connection_pool,
-            prefilter,
-            prefilter_rules,
-            deep,
-            deep_rules,
+            groups,
         })
     }
 
@@ -289,18 +365,28 @@ impl RuleSet {
         if field.is_empty() {
             return;
         }
-        for found in self.prefilter.find_overlapping_iter(field) {
-            if let Some(rule) = self.prefilter_rules.get(found.pattern().as_usize())
-                && matches_target(rule.target, ctx)
-            {
-                Self::record(verdict, rule);
-            }
-        }
-        for index in self.deep.matches(field).iter() {
-            if let Some(rule) = self.deep_rules.get(index)
-                && matches_target(rule.target, ctx)
-            {
-                Self::record(verdict, rule);
+        let is_path = matches!(ctx, FieldContext::Path);
+        for variant in normalize::baseline_scan_variants(field, is_path) {
+            for group in &self.groups {
+                if group.prefilter_rules.is_empty() && group.deep_rules.is_empty() {
+                    continue;
+                }
+                let transformed = normalize::apply_transforms(variant.as_ref(), &group.transforms);
+                let scan_field = transformed.as_ref();
+                for found in group.prefilter.find_overlapping_iter(scan_field) {
+                    if let Some(rule) = group.prefilter_rules.get(found.pattern().as_usize())
+                        && matches_target(rule.target, ctx)
+                    {
+                        Self::record(verdict, rule);
+                    }
+                }
+                for index in group.deep.matches(scan_field).iter() {
+                    if let Some(rule) = group.deep_rules.get(index)
+                        && matches_target(rule.target, ctx)
+                    {
+                        Self::record(verdict, rule);
+                    }
+                }
             }
         }
     }
@@ -335,6 +421,7 @@ pub fn effective_host_settings(global: &WafSettings, policy: &HostWafPolicy) -> 
         trusted_proxies: global.trusted_proxies.clone(),
         ip_feeds: global.ip_feeds.clone(),
         threshold: policy.threshold.unwrap_or(global.threshold),
+        paranoia_level: policy.paranoia_level.unwrap_or(global.paranoia_level),
         rules,
         mode: policy.mode.unwrap_or(global.mode),
         max_request_body_bytes: global.max_request_body_bytes,
@@ -364,8 +451,13 @@ pub fn effective_host_settings(global: &WafSettings, policy: &HostWafPolicy) -> 
 }
 
 fn build_rule_set(settings: &WafSettings) -> Result<RuleSet, WafError> {
+    let configured_rules: Vec<RuleSpec> = settings
+        .rules
+        .iter()
+        .map(RuleSpec::try_from_config)
+        .collect::<Result<_, _>>()?;
     let rules = match settings.rule_mode {
-        RuleMode::CustomOnly => settings.rules.iter().map(RuleSpec::from).collect(),
+        RuleMode::CustomOnly => configured_rules,
         RuleMode::Auto => {
             let disabled: Vec<String> = settings
                 .disabled_builtin_categories
@@ -380,12 +472,13 @@ fn build_rule_set(settings: &WafSettings) -> Result<RuleSet, WafError> {
                     !cat_disabled && !overridden
                 })
                 .collect();
-            combined.extend(settings.rules.iter().map(RuleSpec::from));
+            combined.extend(configured_rules);
             combined
         }
     };
     RuleSet::build(
         settings.threshold,
+        settings.paranoia_level,
         &rules,
         settings.mode,
         settings.max_request_body_bytes,
@@ -408,9 +501,19 @@ impl fmt::Debug for WafEngine {
         let set = self.rules.load();
         f.debug_struct("WafEngine")
             .field("threshold", &set.threshold)
+            .field("paranoia_level", &set.paranoia_level)
             .field("mode", &set.mode)
-            .field("prefilter_rules", &set.prefilter_rules.len())
-            .field("deep_rules", &set.deep_rules.len())
+            .field(
+                "prefilter_rules",
+                &set.groups
+                    .iter()
+                    .map(|g| g.prefilter_rules.len())
+                    .sum::<usize>(),
+            )
+            .field(
+                "deep_rules",
+                &set.groups.iter().map(|g| g.deep_rules.len()).sum::<usize>(),
+            )
             .finish()
     }
 }
@@ -419,6 +522,7 @@ impl WafEngine {
     pub fn new(threshold: u32, rules: Vec<RuleSpec>) -> Result<Self, WafError> {
         let set = RuleSet::build(
             threshold,
+            MAX_PARANOIA_LEVEL,
             &rules,
             WafMode::Block,
             Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
@@ -527,6 +631,7 @@ impl WafEngine {
         let current = self.rules.load();
         let set = RuleSet::build(
             threshold,
+            current.paranoia_level,
             &rules,
             current.mode,
             current.max_request_body_bytes,
@@ -738,7 +843,60 @@ mod tests {
             syslog: crate::state::SyslogSettings::default(),
             icap: crate::state::IcapSettings::default(),
             connection_pool: crate::state::ConnectionPoolSettings::default(),
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn rule_transforms_and_paranoia_levels_apply_at_build_time() {
+        let rule = RuleConfig {
+            id: "crs-1".to_string(),
+            category: "xss".to_string(),
+            kind: ConfigRuleKind::Regex,
+            target: RuleTarget::Path,
+            pattern: r"^/<script>$".to_string(),
+            score: 5,
+            paranoia_level: Some(2),
+            transforms: vec!["html_entity_decode".to_string(), "lowercase".to_string()],
+            crs_id: Some(1),
+        };
+        let mut cfg = settings(5, vec![rule]);
+        cfg.rule_mode = RuleMode::CustomOnly;
+        cfg.paranoia_level = 1;
+        let pl1 = WafEngine::from_settings(&cfg).unwrap();
+        let encoded = get_request(b"/&lt;SCRIPT&gt;");
+        let verdict = pl1.inspect(&encoded);
+        assert!(!verdict.blocked);
+        assert!(verdict.matched.is_empty());
+
+        cfg.paranoia_level = 2;
+        let pl2 = WafEngine::from_settings(&cfg).unwrap();
+        let verdict = pl2.inspect(&encoded);
+        assert!(verdict.blocked, "{verdict:?}");
+        assert_eq!(verdict.matched[0].id.as_ref(), "crs-1");
+
+        let plain = get_request(b"/%3Cscript%3E");
+        assert!(pl2.inspect(&plain).blocked);
+        let unrelated = get_request(b"/safe");
+        assert!(!pl2.inspect(&unrelated).blocked);
+
+        // Unknown transforms must fail closed at build time.
+        let bad_rule = RuleConfig {
+            id: "bad-transform".to_string(),
+            category: "custom".to_string(),
+            kind: ConfigRuleKind::Literal,
+            target: RuleTarget::Any,
+            pattern: "x".to_string(),
+            score: 5,
+            paranoia_level: None,
+            transforms: vec!["not-a-transform".to_string()],
+            crs_id: None,
+        };
+        let bad_cfg = settings(5, vec![bad_rule]);
+        assert!(matches!(
+            WafEngine::from_settings(&bad_cfg),
+            Err(WafError::Invalid(_))
+        ));
     }
 
     #[test]
@@ -849,6 +1007,7 @@ mod tests {
                 target: RuleTarget::Any,
                 pattern: "top-secret".to_string(),
                 score: 9,
+                ..Default::default()
             }],
         );
         let waf = WafEngine::from_settings(&cfg).unwrap();
@@ -883,6 +1042,7 @@ mod tests {
                 target: RuleTarget::Any,
                 pattern: "(".to_string(),
                 score: 5,
+                ..Default::default()
             }],
         );
         assert!(matches!(
@@ -907,6 +1067,7 @@ mod tests {
                 target: RuleTarget::Any,
                 pattern: "top-secret".to_string(),
                 score: 6,
+                ..Default::default()
             }],
         );
         waf.apply_settings(&cfg).unwrap();
@@ -946,6 +1107,7 @@ mod tests {
                 target: RuleTarget::Any,
                 pattern: "(".to_string(),
                 score: 5,
+                ..Default::default()
             }],
         );
         assert!(matches!(waf.apply_settings(&bad), Err(WafError::Regex(_))));
@@ -1082,6 +1244,7 @@ mod tests {
                 target: RuleTarget::Any,
                 pattern: "<script".to_string(),
                 score: 5,
+                ..Default::default()
             }],
         );
         cfg.mode = WafMode::Monitor;
@@ -1198,6 +1361,7 @@ mod tests {
                     target: RuleTarget::Body,
                     pattern: r"union\s+select".to_string(),
                     score: 4,
+                    ..Default::default()
                 },
                 RuleConfig {
                     id: "hdr-flag".to_string(),
@@ -1206,6 +1370,7 @@ mod tests {
                     target: RuleTarget::Any,
                     pattern: "flagged".to_string(),
                     score: 3,
+                    ..Default::default()
                 },
             ],
         );
@@ -1289,6 +1454,7 @@ mod tests {
                 target: RuleTarget::Any,
                 pattern: "top-secret".to_string(),
                 score: 9,
+                ..Default::default()
             }],
         );
         let waf = WafEngine::from_settings(&cfg).unwrap();
@@ -1383,11 +1549,13 @@ mod tests {
                 target: RuleTarget::Any,
                 pattern: "g-bad".to_string(),
                 score: 5,
+                ..Default::default()
             }],
         );
         let policy = HostWafPolicy {
             mode: Some(WafMode::Monitor),
             threshold: Some(9),
+            paranoia_level: None,
             rule_mode: Some(RuleMode::Auto),
             disabled_builtin_categories: Some(vec!["xss".to_string()]),
             custom_rules: vec![RuleConfig {
@@ -1397,6 +1565,7 @@ mod tests {
                 target: RuleTarget::Any,
                 pattern: "h-bad".to_string(),
                 score: 9,
+                ..Default::default()
             }],
             body_inspection_limit_bytes: Some(1024),
             body_inspection: Some(BodyInspectionSettings {

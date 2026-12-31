@@ -227,6 +227,31 @@ impl Default for RequestHeadersSettings {
     }
 }
 
+pub const MIN_PARANOIA_LEVEL: u8 = 1;
+pub const MAX_PARANOIA_LEVEL: u8 = 4;
+pub const DEFAULT_PARANOIA_LEVEL: u8 = 1;
+
+fn default_paranoia_level() -> u8 {
+    DEFAULT_PARANOIA_LEVEL
+}
+
+pub const DEFAULT_HONEYPOT_BLACKLIST_TTL_SECS: u64 = 3600;
+pub const MAX_HONEYPOT_BLACKLIST_TTL_SECS: u64 = 2_592_000;
+pub const MAX_HONEYPOT_TRAP_PATHS: usize = 64;
+
+fn default_honeypot_trap_paths() -> Vec<String> {
+    vec![
+        "/.env".to_string(),
+        "/wp-login.php".to_string(),
+        "/.git/config".to_string(),
+        "/xmlrpc.php".to_string(),
+    ]
+}
+
+fn default_honeypot_blacklist_ttl_secs() -> Option<u64> {
+    Some(DEFAULT_HONEYPOT_BLACKLIST_TTL_SECS)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HoneypotSettings {
     #[serde(default)]
@@ -241,6 +266,12 @@ pub struct HoneypotSettings {
     pub score_threshold: Option<u32>,
     #[serde(default = "default_true")]
     pub route_blocked_waf: bool,
+    #[serde(default = "default_honeypot_trap_paths")]
+    pub trap_paths: Vec<String>,
+    #[serde(default)]
+    pub auto_blacklist: bool,
+    #[serde(default = "default_honeypot_blacklist_ttl_secs")]
+    pub blacklist_ttl_secs: Option<u64>,
 }
 
 impl Default for HoneypotSettings {
@@ -252,6 +283,9 @@ impl Default for HoneypotSettings {
             upstream_port: 0,
             score_threshold: None,
             route_blocked_waf: true,
+            trap_paths: default_honeypot_trap_paths(),
+            auto_blacklist: false,
+            blacklist_ttl_secs: default_honeypot_blacklist_ttl_secs(),
         }
     }
 }
@@ -307,6 +341,13 @@ pub fn normalize_path_prefix(raw: &str) -> String {
     }
 }
 
+pub const DEFAULT_UPSTREAM_WEIGHT: u32 = 1;
+pub const MAX_UPSTREAM_WEIGHT: u32 = 1000;
+
+pub fn default_upstream_weight() -> u32 {
+    DEFAULT_UPSTREAM_WEIGHT
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PathRoute {
     pub path_prefix: String,
@@ -314,6 +355,10 @@ pub struct PathRoute {
     pub scheme: UpstreamScheme,
     pub upstream_host: String,
     pub upstream_port: u16,
+    #[serde(default = "default_upstream_weight")]
+    pub upstream_weight: u32,
+    #[serde(default)]
+    pub upstream_http2: bool,
     #[serde(default)]
     pub extra_upstreams: Vec<UpstreamTarget>,
     #[serde(default)]
@@ -359,6 +404,8 @@ pub struct HostWafPolicy {
     pub mode: Option<WafMode>,
     #[serde(default)]
     pub threshold: Option<u32>,
+    #[serde(default)]
+    pub paranoia_level: Option<u8>,
     #[serde(default)]
     pub rule_mode: Option<RuleMode>,
     #[serde(default)]
@@ -433,6 +480,8 @@ pub fn normalize_country_code(raw: &str) -> Result<String, StateError> {
 pub struct UpstreamTarget {
     pub host: String,
     pub port: u16,
+    #[serde(default = "default_upstream_weight")]
+    pub weight: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -615,6 +664,10 @@ pub struct ProxyHost {
     pub scheme: UpstreamScheme,
     pub upstream_host: String,
     pub upstream_port: u16,
+    #[serde(default = "default_upstream_weight")]
+    pub upstream_weight: u32,
+    #[serde(default)]
+    pub upstream_http2: bool,
     #[serde(default)]
     pub extra_upstreams: Vec<UpstreamTarget>,
     #[serde(default)]
@@ -884,6 +937,8 @@ pub struct WafSettings {
     #[serde(default)]
     pub ip_feeds: Vec<IpFeedConfig>,
     pub threshold: u32,
+    #[serde(default = "default_paranoia_level")]
+    pub paranoia_level: u8,
     #[serde(default)]
     pub rules: Vec<RuleConfig>,
     #[serde(default)]
@@ -929,6 +984,7 @@ impl Default for WafSettings {
             trusted_proxies: Vec::new(),
             ip_feeds: Vec::new(),
             threshold: 5,
+            paranoia_level: DEFAULT_PARANOIA_LEVEL,
             rules: Vec::new(),
             mode: WafMode::Block,
             max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
@@ -1414,6 +1470,24 @@ fn validate_rules(rules: &[RuleConfig], context: &str) -> Result<(), StateError>
                 rule.id
             )));
         }
+        if let Some(level) = rule.paranoia_level
+            && !(MIN_PARANOIA_LEVEL..=MAX_PARANOIA_LEVEL).contains(&level)
+        {
+            return Err(StateError::Invalid(format!(
+                "{context} rule '{}' paranoia_level must be between {MIN_PARANOIA_LEVEL} and {MAX_PARANOIA_LEVEL}",
+                rule.id
+            )));
+        }
+        for transform in &rule.transforms {
+            if crate::normalize::Transform::parse_strict(transform).is_err()
+                || transform.trim().eq_ignore_ascii_case("none")
+            {
+                return Err(StateError::Invalid(format!(
+                    "{context} rule '{}' contains unknown transform '{transform}'",
+                    rule.id
+                )));
+            }
+        }
         if !rule_ids.insert(rule.id.clone()) {
             return Err(StateError::Invalid(format!(
                 "{context} duplicate rule id '{}'",
@@ -1536,6 +1610,12 @@ impl AppState {
                     host.id
                 )));
             }
+            if !(1..=MAX_UPSTREAM_WEIGHT).contains(&host.upstream_weight) {
+                return Err(StateError::Invalid(format!(
+                    "host '{}' upstream_weight must be between 1 and {MAX_UPSTREAM_WEIGHT}",
+                    host.id
+                )));
+            }
             for target in &host.extra_upstreams {
                 if target.host.trim().is_empty() {
                     return Err(StateError::Invalid(format!(
@@ -1546,6 +1626,12 @@ impl AppState {
                 if target.port == 0 {
                     return Err(StateError::Invalid(format!(
                         "host '{}' extra_upstreams port must be greater than 0",
+                        host.id
+                    )));
+                }
+                if !(1..=MAX_UPSTREAM_WEIGHT).contains(&target.weight) {
+                    return Err(StateError::Invalid(format!(
+                        "host '{}' extra_upstreams weight must be between 1 and {MAX_UPSTREAM_WEIGHT}",
                         host.id
                     )));
                 }
@@ -1612,6 +1698,13 @@ impl AppState {
                 if let Some(body_inspection) = &policy.body_inspection {
                     validate_body_inspection(body_inspection, &format!("{ctx}.body_inspection"))?;
                 }
+                if let Some(level) = policy.paranoia_level
+                    && !(MIN_PARANOIA_LEVEL..=MAX_PARANOIA_LEVEL).contains(&level)
+                {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx}.paranoia_level must be between {MIN_PARANOIA_LEVEL} and {MAX_PARANOIA_LEVEL}"
+                    )));
+                }
                 validate_rules(&policy.custom_rules, &ctx)?;
             }
             if let Some(tls) = &host.upstream_tls {
@@ -1643,11 +1736,21 @@ impl AppState {
                         "{ctx} upstream_port must be greater than 0"
                     )));
                 }
+                if !(1..=MAX_UPSTREAM_WEIGHT).contains(&route.upstream_weight) {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx} upstream_weight must be between 1 and {MAX_UPSTREAM_WEIGHT}"
+                    )));
+                }
                 for target in &route.extra_upstreams {
                     validate_upstream_host_value(&target.host, &format!("{ctx} extra_upstreams"))?;
                     if target.port == 0 {
                         return Err(StateError::Invalid(format!(
                             "{ctx} extra_upstreams port must be greater than 0"
+                        )));
+                    }
+                    if !(1..=MAX_UPSTREAM_WEIGHT).contains(&target.weight) {
+                        return Err(StateError::Invalid(format!(
+                            "{ctx} extra_upstreams weight must be between 1 and {MAX_UPSTREAM_WEIGHT}"
                         )));
                     }
                 }
@@ -1887,6 +1990,31 @@ impl AppState {
                 ));
             }
         }
+        if settings.honeypot.trap_paths.len() > MAX_HONEYPOT_TRAP_PATHS {
+            return Err(StateError::Invalid(format!(
+                "honeypot.trap_paths must not contain more than {MAX_HONEYPOT_TRAP_PATHS} paths"
+            )));
+        }
+        for path in &settings.honeypot.trap_paths {
+            let trimmed = path.trim();
+            if !trimmed.starts_with('/')
+                || trimmed.len() > 256
+                || trimmed
+                    .bytes()
+                    .any(|b| b.is_ascii_whitespace() || matches!(b, b'\r' | b'\n' | b'?' | b'#'))
+            {
+                return Err(StateError::Invalid(format!(
+                    "honeypot.trap_paths entry '{path}' must start with '/' and contain no whitespace, query, or fragment"
+                )));
+            }
+        }
+        if let Some(ttl) = settings.honeypot.blacklist_ttl_secs
+            && (ttl == 0 || ttl > MAX_HONEYPOT_BLACKLIST_TTL_SECS)
+        {
+            return Err(StateError::Invalid(format!(
+                "honeypot.blacklist_ttl_secs must be between 1 and {MAX_HONEYPOT_BLACKLIST_TTL_SECS}"
+            )));
+        }
         if !(MIN_RESPONSE_INSPECT_BYTES..=MAX_RESPONSE_INSPECT_BYTES)
             .contains(&settings.response_inspection.max_inspect_bytes)
         {
@@ -1906,6 +2034,11 @@ impl AppState {
             }
         }
         validate_alerting(&settings.alerting)?;
+        if !(MIN_PARANOIA_LEVEL..=MAX_PARANOIA_LEVEL).contains(&settings.paranoia_level) {
+            return Err(StateError::Invalid(format!(
+                "paranoia_level must be between {MIN_PARANOIA_LEVEL} and {MAX_PARANOIA_LEVEL}"
+            )));
+        }
         validate_builtin_categories(
             &settings.disabled_builtin_categories,
             "disabled_builtin_categories",
@@ -1930,6 +2063,7 @@ mod tests {
             target: crate::config::RuleTarget::Any,
             pattern: "<script".to_string(),
             score: 5,
+            ..Default::default()
         }
     }
 
@@ -1945,6 +2079,8 @@ mod tests {
                 scheme: UpstreamScheme::Https,
                 upstream_host: "127.0.0.1".to_string(),
                 upstream_port: 8443,
+                upstream_weight: 1,
+                upstream_http2: false,
                 extra_upstreams: Vec::new(),
                 connect_timeout_ms: None,
                 read_timeout_ms: None,
@@ -2001,6 +2137,7 @@ mod tests {
                 syslog: SyslogSettings::default(),
                 icap: IcapSettings::default(),
                 connection_pool: ConnectionPoolSettings::default(),
+                ..Default::default()
             },
             acme_account: None,
             acme: None,
@@ -2118,6 +2255,8 @@ mod tests {
             scheme: UpstreamScheme::Http,
             upstream_host: "127.0.0.1".to_string(),
             upstream_port: 8080,
+            upstream_weight: 1,
+            upstream_http2: false,
             extra_upstreams: Vec::new(),
             connect_timeout_ms: None,
             read_timeout_ms: None,
@@ -2259,6 +2398,7 @@ mod tests {
             target: crate::config::RuleTarget::Any,
             pattern: "<script".to_string(),
             score: 5,
+            ..Default::default()
         }];
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
 
@@ -2270,6 +2410,7 @@ mod tests {
             target: crate::config::RuleTarget::Any,
             pattern: "<script".to_string(),
             score: 5,
+            ..Default::default()
         }];
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
 
@@ -2281,6 +2422,7 @@ mod tests {
             target: crate::config::RuleTarget::Any,
             pattern: " ".to_string(),
             score: 5,
+            ..Default::default()
         }];
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
 
@@ -2292,6 +2434,7 @@ mod tests {
             target: crate::config::RuleTarget::Any,
             pattern: "<script".to_string(),
             score: 0,
+            ..Default::default()
         }];
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
 
@@ -2483,6 +2626,68 @@ mod tests {
     }
 
     #[test]
+    fn validates_paranoia_level_and_rule_transform_metadata() {
+        let mut ok = valid_state();
+        ok.settings.paranoia_level = MAX_PARANOIA_LEVEL;
+        ok.settings.rules = vec![RuleConfig {
+            id: "crs-1".to_string(),
+            category: "xss".to_string(),
+            kind: RuleKind::Regex,
+            target: crate::config::RuleTarget::Any,
+            pattern: "<script".to_string(),
+            score: 5,
+            paranoia_level: Some(2),
+            transforms: vec!["lowercase".to_string(), "html_entity_decode".to_string()],
+            crs_id: Some(1),
+        }];
+        ok.hosts[0].waf_policy = Some(HostWafPolicy {
+            paranoia_level: Some(3),
+            ..Default::default()
+        });
+        assert!(ok.validate().is_ok());
+
+        for bad_level in [0, MAX_PARANOIA_LEVEL + 1] {
+            let mut bad = valid_state();
+            bad.settings.paranoia_level = bad_level;
+            assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
+            let mut bad_rule = valid_state();
+            bad_rule.settings.rules = vec![RuleConfig {
+                id: "bad-pl".to_string(),
+                category: "xss".to_string(),
+                kind: RuleKind::Literal,
+                target: crate::config::RuleTarget::Any,
+                pattern: "<script".to_string(),
+                score: 5,
+                paranoia_level: Some(bad_level),
+                transforms: Vec::new(),
+                crs_id: None,
+            }];
+            assert!(matches!(bad_rule.validate(), Err(StateError::Invalid(_))));
+            let mut bad_policy = valid_state();
+            bad_policy.hosts[0].waf_policy = Some(HostWafPolicy {
+                paranoia_level: Some(bad_level),
+                ..Default::default()
+            });
+            assert!(matches!(bad_policy.validate(), Err(StateError::Invalid(_))));
+        }
+        for bad_transform in ["bogus", "none"] {
+            let mut bad = valid_state();
+            bad.settings.rules = vec![RuleConfig {
+                id: "bad-t".to_string(),
+                category: "xss".to_string(),
+                kind: RuleKind::Literal,
+                target: crate::config::RuleTarget::Any,
+                pattern: "<script".to_string(),
+                score: 5,
+                paranoia_level: None,
+                transforms: vec![bad_transform.to_string()],
+                crs_id: None,
+            }];
+            assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
+        }
+    }
+
+    #[test]
     fn validates_alerting_settings() {
         let mut enabled_no_channel = valid_state();
         enabled_no_channel.settings.alerting = AlertingSettings {
@@ -2611,6 +2816,7 @@ mod tests {
         state.hosts[0].extra_upstreams = vec![UpstreamTarget {
             host: "127.0.0.1".to_string(),
             port: 8444,
+            weight: 1,
         }];
         state.hosts[0].connect_timeout_ms = Some(2000);
         state.hosts[0].read_timeout_ms = Some(15000);
@@ -2622,6 +2828,7 @@ mod tests {
         bad_host.hosts[0].extra_upstreams = vec![UpstreamTarget {
             host: "  ".to_string(),
             port: 8444,
+            weight: 1,
         }];
         assert!(matches!(bad_host.validate(), Err(StateError::Invalid(_))));
 
@@ -2629,6 +2836,7 @@ mod tests {
         bad_port.hosts[0].extra_upstreams = vec![UpstreamTarget {
             host: "127.0.0.1".to_string(),
             port: 0,
+            weight: 1,
         }];
         assert!(matches!(bad_port.validate(), Err(StateError::Invalid(_))));
 
@@ -2762,6 +2970,7 @@ mod tests {
                 content_types: Vec::new(),
                 excluded_paths: vec!["/media".to_string()],
             }),
+            ..Default::default()
         });
         assert!(ok.validate().is_ok());
 
@@ -2823,6 +3032,12 @@ mod tests {
         assert!(legacy.request_headers.strip_spoofing_headers);
         assert!(!legacy.honeypot.enabled);
         assert!(legacy.honeypot.route_blocked_waf);
+        assert!(!legacy.honeypot.trap_paths.is_empty());
+        assert!(!legacy.honeypot.auto_blacklist);
+        assert_eq!(
+            legacy.honeypot.blacklist_ttl_secs,
+            Some(DEFAULT_HONEYPOT_BLACKLIST_TTL_SECS)
+        );
         assert!(legacy.response_inspection.enabled);
         assert!(legacy.response_inspection.hide_upstream_errors);
         assert!(legacy.response_inspection.inspect_body_leaks);
@@ -2893,6 +3108,38 @@ mod tests {
             Err(StateError::Invalid(_))
         ));
 
+        for bad_path in ["", ".env", "/bad path", "/x?y=1", "/x#frag"] {
+            let mut hp_bad_path = valid_state();
+            hp_bad_path.settings.honeypot.trap_paths = vec![bad_path.to_string()];
+            assert!(
+                matches!(hp_bad_path.validate(), Err(StateError::Invalid(_))),
+                "expected trap path '{bad_path}' to be rejected"
+            );
+        }
+        let mut hp_too_many = valid_state();
+        hp_too_many.settings.honeypot.trap_paths = (0..=MAX_HONEYPOT_TRAP_PATHS)
+            .map(|i| format!("/trap-{i}"))
+            .collect();
+        assert!(matches!(
+            hp_too_many.validate(),
+            Err(StateError::Invalid(_))
+        ));
+        for bad_ttl in [0, MAX_HONEYPOT_BLACKLIST_TTL_SECS + 1] {
+            let mut hp_bad_ttl = valid_state();
+            hp_bad_ttl.settings.honeypot.auto_blacklist = true;
+            hp_bad_ttl.settings.honeypot.blacklist_ttl_secs = Some(bad_ttl);
+            assert!(matches!(hp_bad_ttl.validate(), Err(StateError::Invalid(_))));
+        }
+        let mut hp_ok_traps = valid_state();
+        hp_ok_traps.settings.honeypot.enabled = true;
+        hp_ok_traps.settings.honeypot.upstream_host = "127.0.0.1".to_string();
+        hp_ok_traps.settings.honeypot.upstream_port = 9999;
+        hp_ok_traps.settings.honeypot.trap_paths =
+            vec!["/.env".to_string(), "/wp-login.php".to_string()];
+        hp_ok_traps.settings.honeypot.auto_blacklist = true;
+        hp_ok_traps.settings.honeypot.blacklist_ttl_secs = Some(60);
+        assert!(hp_ok_traps.validate().is_ok());
+
         // Response inspection validation.
         for bad_max in [
             0,
@@ -2917,6 +3164,8 @@ mod tests {
             scheme: UpstreamScheme::Http,
             upstream_host: "127.0.0.1".to_string(),
             upstream_port: 8081,
+            upstream_weight: 1,
+            upstream_http2: false,
             extra_upstreams: Vec::new(),
             connect_timeout_ms: None,
             read_timeout_ms: None,
@@ -2935,6 +3184,8 @@ mod tests {
                 scheme: UpstreamScheme::Http,
                 upstream_host: "127.0.0.1".to_string(),
                 upstream_port: 8081,
+                upstream_weight: 1,
+                upstream_http2: false,
                 extra_upstreams: Vec::new(),
                 connect_timeout_ms: None,
                 read_timeout_ms: None,

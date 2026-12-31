@@ -293,6 +293,8 @@ mod tests {
                 scheme: UpstreamScheme::Https,
                 upstream_host: "upstream.internal".to_string(),
                 upstream_port: 8443,
+                upstream_weight: 1,
+                upstream_http2: false,
                 extra_upstreams: Vec::new(),
                 connect_timeout_ms: None,
                 read_timeout_ms: None,
@@ -332,6 +334,7 @@ mod tests {
                 trusted_proxies: Vec::new(),
                 ip_feeds: Vec::new(),
                 threshold: 6,
+                paranoia_level: crate::state::DEFAULT_PARANOIA_LEVEL,
                 rules: vec![RuleConfig {
                     id: "r1".to_string(),
                     category: "xss".to_string(),
@@ -339,6 +342,7 @@ mod tests {
                     target: crate::config::RuleTarget::Body,
                     pattern: "<script".to_string(),
                     score: 5,
+                    ..Default::default()
                 }],
                 mode: WafMode::Monitor,
                 max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),

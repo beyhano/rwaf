@@ -11,12 +11,12 @@ use crate::js_challenge::{
 use crate::logs::{LogAction, LogEntry, LogStore};
 use crate::ratelimit::{DynamicGuard, TrafficVerdict};
 use crate::response::{
-    ResponseBodyDecoder, apply_security_headers, build_block_response,
-    build_upstream_error_response, inspect_response_body_leaks, negotiate_format,
-    parse_response_encoding, sanitize_upstream_request_headers,
+    ResponseBodyDecoder, ResponseEncoding, apply_security_headers, build_block_response,
+    build_upstream_error_response, decode_compressed_body, inspect_response_body_leaks,
+    negotiate_format, parse_response_encoding, sanitize_upstream_request_headers,
 };
 use crate::routes::{HostRoute, RouteTable};
-use crate::state::{ConnectionPoolSettings, ResponseInspectMode, UpstreamScheme};
+use crate::state::{ConnectionPoolSettings, HoneypotSettings, ResponseInspectMode, UpstreamScheme};
 use crate::syslog::SyslogSink;
 use crate::waf::{MatchedRule, WafEngine};
 use arc_swap::ArcSwap;
@@ -39,6 +39,7 @@ pub enum TrafficDecision {
     Allowlist,
     Blacklist,
     IpFeedBlocked,
+    HoneypotBan,
     RateLimit,
     UriRateLimit,
 }
@@ -52,6 +53,7 @@ pub fn pre_waf_decision(guard: &DynamicGuard, client_ip: Option<IpAddr>) -> Traf
         TrafficVerdict::Allowlisted => TrafficDecision::Allowlist,
         TrafficVerdict::Blacklisted => TrafficDecision::Blacklist,
         TrafficVerdict::FeedBlocked => TrafficDecision::IpFeedBlocked,
+        TrafficVerdict::TemporaryBanned => TrafficDecision::HoneypotBan,
         TrafficVerdict::RateLimited => TrafficDecision::RateLimit,
         TrafficVerdict::UriRateLimited => TrafficDecision::UriRateLimit,
     }
@@ -71,8 +73,45 @@ pub fn pre_waf_request_decision(
         TrafficVerdict::Allowlisted => TrafficDecision::Allowlist,
         TrafficVerdict::Blacklisted => TrafficDecision::Blacklist,
         TrafficVerdict::FeedBlocked => TrafficDecision::IpFeedBlocked,
+        TrafficVerdict::TemporaryBanned => TrafficDecision::HoneypotBan,
         TrafficVerdict::RateLimited => TrafficDecision::RateLimit,
         TrafficVerdict::UriRateLimited => TrafficDecision::UriRateLimit,
+    }
+}
+
+/// Returns `true` when a request path matches a configured honeypot trap path.
+/// Matching is case-insensitive, ignores trailing slashes, and accepts either
+/// an exact path or a segment-boundary suffix (e.g. trap `/.env` matches
+/// `/app/.env`).
+fn honeypot_trap_matches(path: &str, trap_paths: &[String]) -> bool {
+    let trimmed = path.trim_end_matches('/');
+    let normalized = if trimmed.is_empty() { "/" } else { trimmed };
+    let path_lower = normalized.to_ascii_lowercase();
+    trap_paths.iter().any(|trap| {
+        let trap_trimmed = trap.trim().trim_end_matches('/');
+        if trap_trimmed.is_empty() {
+            return false;
+        }
+        let trap_lower = trap_trimmed.to_ascii_lowercase();
+        path_lower == trap_lower || path_lower.ends_with(&trap_lower)
+    })
+}
+
+/// Applies honeypot auto-blacklisting for a client IP when enabled.
+fn maybe_auto_blacklist(
+    guard: &DynamicGuard,
+    honeypot: &HoneypotSettings,
+    client_ip: Option<IpAddr>,
+) {
+    if honeypot.auto_blacklist
+        && let Some(ip) = client_ip
+    {
+        guard.ban_temporarily(
+            ip,
+            honeypot
+                .blacklist_ttl_secs
+                .map(std::time::Duration::from_secs),
+        );
     }
 }
 
@@ -167,6 +206,7 @@ pub struct RequestCtx {
     pub waf_engine: Option<Arc<WafEngine>>,
     pub body_inspect_limit: Option<usize>,
     pub body_is_form_urlencoded: bool,
+    pub request_body_encoding: Option<ResponseEncoding>,
     pub body_inspect_buf: Vec<u8>,
     pub pre_read_replay: Option<Vec<u8>>,
     pub waf_pre_read_capture: Option<Vec<u8>>,
@@ -220,6 +260,27 @@ fn buffer_body_chunk(
     }
     let ready = end_of_stream || buf.len() >= limit;
     (ready, overflow)
+}
+
+/// Produces the byte slice scanned by request body inspection, decompressing
+/// supported `Content-Encoding` bodies (gzip/x-gzip, br, deflate) up to
+/// `limit` decoded bytes. Returns `Err(())` when a complete compressed body
+/// cannot be decoded.
+fn request_body_for_scan<'a>(
+    encoding: Option<ResponseEncoding>,
+    raw: &'a [u8],
+    limit: usize,
+    complete: bool,
+) -> Option<std::borrow::Cow<'a, [u8]>> {
+    match encoding {
+        None => {
+            let len = raw.len().min(limit);
+            Some(std::borrow::Cow::Borrowed(&raw[..len]))
+        }
+        Some(encoding) => {
+            decode_compressed_body(raw, encoding, limit, complete).map(std::borrow::Cow::Owned)
+        }
+    }
 }
 
 /// Returns the effective request body limit for a request: per-host override
@@ -883,6 +944,7 @@ impl ProxyHttp for RwafProxy {
             waf_engine: None,
             body_inspect_limit: None,
             body_is_form_urlencoded: false,
+            request_body_encoding: None,
             body_inspect_buf: Vec::new(),
             pre_read_replay: None,
             waf_pre_read_capture: None,
@@ -957,6 +1019,14 @@ impl ProxyHttp for RwafProxy {
             .and_then(|value| value.to_str().ok());
         let client_ip = self.guard.resolve_client_ip(peer_ip, xff, x_real_ip);
         ctx.client_ip = client_ip;
+        ctx.request_body_encoding = parse_response_encoding(
+            session
+                .req_header()
+                .headers
+                .get("content-encoding")
+                .and_then(|value| value.to_str().ok()),
+        )
+        .unwrap_or(None);
 
         let raw_host = request_host(session.req_header()).map(str::to_owned);
         ctx.original_host = raw_host.clone();
@@ -979,6 +1049,15 @@ impl ProxyHttp for RwafProxy {
                     ctx.log_reason = "ip_feed";
                     ctx.block_status = Some(403);
                     write_block_response(session, 403, "ip_feed", &ctx.request_id).await?;
+                    return Ok(true);
+                }
+                TrafficDecision::HoneypotBan => {
+                    log_blocked(&ctx.request_id, client_ip, "honeypot_ban", 0, &[]);
+                    ctx.blocked = true;
+                    ctx.log_action = LogAction::Block;
+                    ctx.log_reason = "honeypot_ban";
+                    ctx.block_status = Some(403);
+                    write_block_response(session, 403, "honeypot_ban", &ctx.request_id).await?;
                     return Ok(true);
                 }
                 TrafficDecision::RateLimit => {
@@ -1132,6 +1211,29 @@ impl ProxyHttp for RwafProxy {
         }
 
         let honeypot = self.engine.honeypot();
+        if !allowlisted
+            && honeypot.enabled
+            && honeypot_trap_matches(&req_path, &honeypot.trap_paths)
+        {
+            ctx.route_to_honeypot = true;
+            ctx.honeypot_target = Some((
+                honeypot.scheme,
+                honeypot.upstream_host.clone(),
+                honeypot.upstream_port,
+            ));
+            ctx.log_action = LogAction::Honeypot;
+            ctx.log_reason = "honeypot_trap";
+            maybe_auto_blacklist(&self.guard, &honeypot, client_ip);
+            let ip = client_ip_text(client_ip);
+            tracing::warn!(
+                request_id = %ctx.request_id,
+                client_ip = %ip,
+                reason = "honeypot_trap",
+                action = "honeypot",
+                auto_blacklisted = honeypot.auto_blacklist,
+                "request routed to honeypot by trap path"
+            );
+        }
         let waf_enabled = ctx
             .host_route
             .as_ref()
@@ -1142,7 +1244,7 @@ impl ProxyHttp for RwafProxy {
             .host_route
             .as_ref()
             .and_then(|route| route.waf_engine.clone());
-        if ctx.waf_active {
+        if ctx.waf_active && !ctx.route_to_honeypot {
             let content_type = session
                 .req_header()
                 .headers
@@ -1176,6 +1278,7 @@ impl ProxyHttp for RwafProxy {
                     ));
                     ctx.log_action = LogAction::Honeypot;
                     ctx.log_reason = "honeypot";
+                    maybe_auto_blacklist(&self.guard, &honeypot, client_ip);
                     let ip = client_ip_text(client_ip);
                     let rules = rule_ids_text(&ctx.matched_rules);
                     tracing::warn!(
@@ -1233,9 +1336,13 @@ impl ProxyHttp for RwafProxy {
                 if should_pre_read {
                     session.enable_retry_buffering();
                     let mut pre_buf: Vec<u8> = Vec::new();
+                    let mut pre_eof = false;
                     while pre_buf.len() < pre_read_limit {
                         match session.read_request_body().await? {
-                            None => break,
+                            None => {
+                                pre_eof = true;
+                                break;
+                            }
                             Some(chunk) => {
                                 let next_len =
                                     (pre_buf.len() as u64).saturating_add(chunk.len() as u64);
@@ -1271,9 +1378,37 @@ impl ProxyHttp for RwafProxy {
                     ctx.body_inspected = true;
                     ctx.waf_pre_read_capture = Some(pre_buf.clone());
                     if !pre_buf.is_empty() {
-                        let scan_len = pre_buf.len().min(inspect_limit);
+                        let scan_bytes = match request_body_for_scan(
+                            ctx.request_body_encoding,
+                            &pre_buf,
+                            inspect_limit,
+                            pre_eof,
+                        ) {
+                            Some(bytes) => bytes,
+                            None => {
+                                log_blocked(
+                                    &ctx.request_id,
+                                    client_ip,
+                                    "invalid_content_encoding",
+                                    ctx.risk_score,
+                                    &ctx.matched_rules,
+                                );
+                                ctx.blocked = true;
+                                ctx.log_action = LogAction::Block;
+                                ctx.log_reason = "invalid_content_encoding";
+                                ctx.block_status = Some(400);
+                                write_block_response(
+                                    session,
+                                    400,
+                                    "invalid_content_encoding",
+                                    &ctx.request_id,
+                                )
+                                .await?;
+                                return Ok(true);
+                            }
+                        };
                         let body_verdict = self.active_waf(ctx).inspect_body(
-                            &pre_buf[..scan_len],
+                            scan_bytes.as_ref(),
                             ctx.body_is_form_urlencoded,
                             ctx.risk_score,
                             &ctx.matched_rules,
@@ -1290,6 +1425,7 @@ impl ProxyHttp for RwafProxy {
                                 ));
                                 ctx.log_action = LogAction::Honeypot;
                                 ctx.log_reason = "honeypot";
+                                maybe_auto_blacklist(&self.guard, &honeypot, client_ip);
                                 let ip = client_ip_text(client_ip);
                                 let rules = rule_ids_text(&ctx.matched_rules);
                                 tracing::warn!(
@@ -1355,6 +1491,7 @@ impl ProxyHttp for RwafProxy {
                 ));
                 ctx.log_action = LogAction::Honeypot;
                 ctx.log_reason = "honeypot";
+                maybe_auto_blacklist(&self.guard, &honeypot, client_ip);
                 let ip = client_ip_text(client_ip);
                 let rules = rule_ids_text(&ctx.matched_rules);
                 tracing::warn!(
@@ -1455,6 +1592,7 @@ impl ProxyHttp for RwafProxy {
             let incoming = body.take();
             let (ready, overflow) =
                 buffer_body_chunk(&mut ctx.body_inspect_buf, incoming, limit, end_of_stream);
+            let body_complete = end_of_stream && overflow.is_none();
             if !ready {
                 // Empty slice tells Pingora not to forward anything yet without signaling EOF.
                 *body = Some(Bytes::new());
@@ -1463,8 +1601,33 @@ impl ProxyHttp for RwafProxy {
 
             ctx.body_inspected = true;
             if !ctx.body_inspect_buf.is_empty() {
-                let verdict = self.active_waf(ctx).inspect_body(
+                let scan_bytes = match request_body_for_scan(
+                    ctx.request_body_encoding,
                     &ctx.body_inspect_buf,
+                    limit,
+                    body_complete,
+                ) {
+                    Some(bytes) => bytes,
+                    None => {
+                        ctx.body_inspect_buf.clear();
+                        *body = None;
+                        log_blocked(
+                            &ctx.request_id,
+                            ctx.client_ip,
+                            "invalid_content_encoding",
+                            ctx.risk_score,
+                            &ctx.matched_rules,
+                        );
+                        ctx.blocked = true;
+                        ctx.log_action = LogAction::Block;
+                        ctx.log_reason = "invalid_content_encoding";
+                        ctx.block_status = Some(400);
+                        ctx.block_reason = Some("invalid_content_encoding");
+                        return Err(Error::new(ErrorType::HTTPStatus(400)));
+                    }
+                };
+                let verdict = self.active_waf(ctx).inspect_body(
+                    scan_bytes.as_ref(),
                     ctx.body_is_form_urlencoded,
                     ctx.risk_score,
                     &ctx.matched_rules,
@@ -2300,6 +2463,24 @@ mod tests {
     }
 
     #[test]
+    fn honeypot_trap_path_matching_handles_case_and_suffixes() {
+        let traps = vec![
+            "/.env".to_string(),
+            "/wp-login.php".to_string(),
+            "/.git/config".to_string(),
+        ];
+        assert!(honeypot_trap_matches("/.env", &traps));
+        assert!(honeypot_trap_matches("/.ENV/", &traps));
+        assert!(honeypot_trap_matches("/app/.env", &traps));
+        assert!(honeypot_trap_matches("/WP-Login.php", &traps));
+        assert!(honeypot_trap_matches("/sub/.git/config", &traps));
+        assert!(!honeypot_trap_matches("/", &traps));
+        assert!(!honeypot_trap_matches("/app/env", &traps));
+        assert!(!honeypot_trap_matches("/.env/extra", &traps));
+        assert!(!honeypot_trap_matches("/login", &traps));
+    }
+
+    #[test]
     fn effective_max_body_bytes_prefers_host_override() {
         let engine = WafEngine::builtin(5).unwrap();
         assert_eq!(
@@ -2314,6 +2495,8 @@ mod tests {
                     scheme: UpstreamScheme::Http,
                     upstream_host: "127.0.0.1".to_string(),
                     upstream_port: 8080,
+                    upstream_weight: 1,
+                    upstream_http2: false,
                     extra_upstreams: Vec::new(),
                     connect_timeout_ms: None,
                     read_timeout_ms: None,
@@ -2335,6 +2518,8 @@ mod tests {
                     scheme: UpstreamScheme::Http,
                     upstream_host: "127.0.0.1".to_string(),
                     upstream_port: 8080,
+                    upstream_weight: 1,
+                    upstream_http2: false,
                     extra_upstreams: Vec::new(),
                     connect_timeout_ms: None,
                     read_timeout_ms: None,

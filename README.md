@@ -23,12 +23,20 @@ all run in the same process, and the admin frontend is embedded into the binary.
   `X-Forwarded-For` / `X-Real-IP` resolution, fixed-memory
   Count-Min Sketch rate limiting (`pingora-limits`) per IP and per URI
   (`ip + host + path`), request body size limits (`400`/`413`), anti-bypass
-  percent-decoding normalization, targeted `aho-corasick` prefilter +
+  multi-round percent-decoding normalization plus hardened scan variants
+  (path dot/slash normalization, null-byte removal, HTML entities, `%uXXXX`,
+  JS escapes, SQL comment obfuscation, fullwidth/zero-width/confusable folding),
+  compressed request body decoding (`gzip`/`x-gzip`, `br`, `deflate`) bounded
+  by the inspection limit with fail-closed malformed streams
+  (`400 invalid_content_encoding`), targeted `aho-corasick` prefilter +
   linear-time `regex` deep analysis (`path`, `query`, `headers`, `user_agent`,
   `referer`, `cookie`, `body`), bounded pre-upstream body inspection, anomaly
   scoring with threshold, `Auto` / `CustomOnly` rule modes with builtin
-  category toggles (`sqli`, `xss`, `lfi`, `rce`, `scanner`), `Auto` / `Custom` /
-  `Off` body inspection (`content_types`, `excluded_paths`), `Block` and
+  category toggles (`sqli`, `xss`, `lfi`, `rce`, `scanner`), per-rule
+  transformation pipelines, paranoia levels (`paranoia_level` 1–4 with
+  per-domain override), bounded OWASP CRS `SecRule` import (`POST
+  /api/crs/import`, unsupported constructs reported as skipped), `Auto` /
+  `Custom` / `Off` body inspection (`content_types`, `excluded_paths`), `Block` and
   `Monitor` modes, content-negotiated HTML/JSON block pages, response security
   header hardening (`response_filter`), response body leak masking/monitoring
   (`response_body_filter`, including gzip/br/deflate stream decoding) and
@@ -117,7 +125,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.12.6`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.13.0`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -132,7 +140,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.12.6` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.13.0` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -182,6 +190,7 @@ On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
 3. Use the screens:
    - **Dashboard** — host/certificate counts and certificates expiring within 30 days.
    - **Proxy Hosts** — add domain → upstream mappings (scheme/host/port,
+     optional **Upstream HTTP/2 (gRPC/h2c)** per host and per path route,
      additional failover upstreams, per-host connect/read/write timeouts,
      health-check interval with optional HTTP probe path/expected status/Host
      header, path-based routing pools, backend TLS/mTLS/SNI,
@@ -203,8 +212,9 @@ On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
      actions to block/allow an IP or exclude a path from body inspection;
      pagination and clear.
    - **Load Balancing** — dedicated page listing every host's upstream pools
-     (default + path routes), round-robin/failover endpoints with live health
-     badges, and per-host pool timeout/extra-upstream editing.
+     (default + path routes), **smooth weighted round-robin**/failover endpoints
+     with live health badges and weight labels, primary weight + additional
+     `host:port@weight` editing, and per-host pool timeout editing.
    - **Health Checks** — dedicated page showing live endpoint health and
      per-host interval/TCP-or-HTTP probe configuration.
    - **Connection Pooling** — dedicated page for Pingora's built-in upstream
@@ -324,9 +334,11 @@ sync with any config schema change (see `AGENTS.md`).
   optional `upstream_tls`. Longest matching prefix on a segment boundary wins
   (`/api/v2` over `/api`; `/apiv2` does not match `/api`); unmatched paths use
   the host's default upstream pool.
-- **Upstream pools & failover:** default and path pools select endpoints
-  round-robin, prefer healthy endpoints, and retry the next untried endpoint on
-  connect failure (`fail_to_connect`). Pingora's upstream connection pooling is
+- **Upstream pools & failover:** default and path pools select endpoints with
+  **smooth weighted round-robin** (`upstream_weight` for the primary target,
+  `weight` for each `extra_upstreams` entry; default `1`, range `1–1000`),
+  prefer healthy endpoints, and retry the next untried endpoint on connect
+  failure (`fail_to_connect`). Pingora's upstream connection pooling is
   always active and can be tuned globally via **Connection Pooling**
   (`connection_pool` idle timeout and TCP keepalive settings). Live pool/health
   status is exposed at `GET /api/routing/status`. Background health probes run
@@ -343,10 +355,21 @@ sync with any config schema change (see `AGENTS.md`).
   its HTTPS health probes). Prefer `ca_pem` when possible. Private keys are
   validated/compiled before save, never returned by the API (`has_client_key`),
   and preserved on update when the key input is left empty.
+- **Upstream protocol support:** HTTP/1.1 is the default. Enable
+  `upstream_http2` on a host or path route to force strict HTTP/2 upstream
+  connections (ALPN `h2` over TLS, h2c prior knowledge for cleartext gRPC).
+  HTTP/1.1 WebSocket upgrades (`Upgrade: websocket`) pass through the proxy to
+  the upstream; WAF body inspection does not inspect WebSocket frames after the
+  `101` upgrade.
 - **Honeypot routing:** with `settings.honeypot.enabled`, WAF-blocked requests
   (or requests reaching `score_threshold` when set) are silently forwarded to the
   configured decoy upstream instead of returning `403`; the backend receives
-  `X-Rwaf-Honeypot: 1` and logs record `action: "honeypot"`. Large streaming
+  `X-Rwaf-Honeypot: 1` and logs record `action: "honeypot"`. `trap_paths`
+  (default `/.env`, `/wp-login.php`, `/.git/config`, `/xmlrpc.php`) route
+  matching paths with reason `honeypot_trap`. Optional `auto_blacklist` adds a
+  triggering client IP to an in-memory ban for `blacklist_ttl_secs` (default
+  3600, `null` = until restart); banned clients get `403` reason `honeypot_ban`
+  and allowlisted IPs remain exempt. Large streaming
   bodies inspected after upstream selection still return `403` on a body WAF
   hit (pre-read body decisions up to the retry buffer can route to honeypot).
 - **Response protection:** `settings.response_inspection` controls outbound
@@ -485,7 +508,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.12.6    # pin a release
+sh ./install.sh --version v0.13.0    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -512,7 +535,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.12.6
+.\install.ps1 -Version v0.13.0
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -551,7 +574,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.12.6 && git push origin v0.12.6`.
+- Create a release: `git tag v0.13.0 && git push origin v0.13.0`.
 
 ## Troubleshooting
 

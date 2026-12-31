@@ -746,7 +746,45 @@
       "Save rate limits": "Hız sınırlarını kaydet",
       "Rate limit settings saved.": "Hız sınırlama ayarları kaydedildi.",
       "Failed to save rate limits.": "Hız sınırları kaydedilemedi.",
-      "WAF rule engine, IP access control, TLS, integrations and security settings. Changes apply live.": "WAF kural motoru, IP erişim kontrolü, TLS, entegrasyonlar ve güvenlik ayarları. Değişiklikler canlı uygulanır."
+      "WAF rule engine, IP access control, TLS, integrations and security settings. Changes apply live.": "WAF kural motoru, IP erişim kontrolü, TLS, entegrasyonlar ve güvenlik ayarları. Değişiklikler canlı uygulanır.",
+      "Weight for upstream '{line}' must be an integer between 1 and 1000.": "'{line}' upstream ağırlığı 1 ile 1000 arasında bir tam sayı olmalıdır.",
+      "Additional upstream '{line}' must be in host:port format with port 1–65535 (optional @weight).": "Ek upstream '{line}' host:port biçiminde olmalıdır (port 1–65535, isteğe bağlı @weight).",
+      "Additional upstreams (host:port@weight)": "Ek upstream'ler (host:port@weight)",
+      "Comma separated host:port or host:port@weight (weight 1–1000).": "Virgülle ayrılmış host:port veya host:port@weight (ağırlık 1–1000).",
+      "Weight": "Ağırlık",
+      "Primary upstream weight (1–1000).": "Birincil upstream ağırlığı (1–1000).",
+      "Path route upstream weight must be an integer between 1 and 1000.": "Path kuralı upstream ağırlığı 1 ile 1000 arasında bir tam sayı olmalıdır.",
+      "Requests use smooth weighted round-robin over healthy upstreams with failover to the next untried endpoint.": "İstekler sağlıklı upstream'ler üzerinde smooth ağırlıklı round-robin ile dağıtılır ve denenmemiş sonraki uç noktaya failover yapılır.",
+      "Primary weight": "Birincil ağırlık",
+      "Integer 1–1000 (default 1).": "1–1000 arası tam sayı (varsayılan 1).",
+      "One target per line: host:port or host:port@weight (weight 1–1000).": "Satır başına bir hedef: host:port veya host:port@weight (ağırlık 1–1000).",
+      "Primary weight must be an integer between 1 and 1000.": "Birincil ağırlık 1 ile 1000 arasında bir tam sayı olmalıdır.",
+      "weighted round-robin + failover": "ağırlıklı round-robin + failover",
+      "Trap paths (one per line)": "Tuzak yolları (satır başına bir)",
+      "Paths that are immediately routed to the honeypot when requested (for example /.env or /.git/config).": "İstendiğinde hemen honeypot'a yönlendirilen yollar (ör. /.env veya /.git/config).",
+      "Automatically blacklist honeypot hits": "Honeypot isabetlerini otomatik kara listeye al",
+      "Adds the client IP to an in-memory ban list when it triggers the honeypot.": "Honeypot'u tetikleyen istemci IP'sini bellekteki yasak listesine ekler.",
+      "Blacklist TTL (seconds)": "Kara liste TTL (saniye)",
+      "Leave empty for a permanent ban until restart (1–2592000 seconds when set).": "Kalıcı yasak (yeniden başlatmaya kadar) için boş bırakın (doluysa 1–2592000 saniye).",
+      "Honeypot trap paths must be at most 64 entries.": "Honeypot tuzak yolu en fazla 64 kayıt olabilir.",
+      "Honeypot trap path '{line}' must start with '/' and contain no whitespace, query, or fragment.": "Honeypot tuzak yolu '{line}' '/' ile başlamalı; boşluk, sorgu veya parça içermemelidir.",
+      "Honeypot blacklist TTL must be an integer between 1 and 2592000 seconds or left empty.": "Honeypot kara liste TTL değeri 1 ile 2592000 arasında bir tam sayı olmalı veya boş bırakılmalıdır.",
+      "Paranoia level": "Paranoya seviyesi",
+      "Higher levels enable stricter imported CRS rules (1–4).": "Yüksek seviyeler daha sıkı içe aktarılmış CRS kurallarını etkinleştirir (1–4).",
+      "Paranoia level must be an integer between 1 and 4.": "Paranoya seviyesi 1 ile 4 arasında bir tam sayı olmalıdır.",
+      "Rule row {row}: paranoia level must be between 1 and 4.": "Kural satırı {row}: paranoya seviyesi 1 ile 4 arasında olmalıdır.",
+      "PL": "PL",
+      "Transforms": "Dönüşümler",
+      "Import OWASP CRS rules": "OWASP CRS kurallarını içe aktar",
+      "CRS SecRule content": "CRS SecRule içeriği",
+      "Paste ModSecurity/CRS SecRule lines to import. Chained rules, @detectSQLi/@detectXSS, and unsupported variables are reported as skipped.": "İçe aktarmak için ModSecurity/CRS SecRule satırlarını yapıştırın. Zincirli kurallar, @detectSQLi/@detectXSS ve desteklenmeyen değişkenler atlananlar olarak raporlanır.",
+      "Import CRS rules": "CRS kurallarını içe aktar",
+      "Importing…": "İçe aktarılıyor…",
+      "Paste CRS SecRule lines to import.": "İçe aktarmak için CRS SecRule satırlarını yapıştırın.",
+      "Failed to import CRS rules.": "CRS kuralları içe aktarılamadı.",
+      "Imported {added} rules ({skipped} lines skipped{dupes}). Review and save settings to apply.": "{added} kural içe aktarıldı ({skipped} satır atlandı{dupes}). İnceleyip uygulamak için ayarları kaydedin.",
+      "Upstream HTTP/2 (gRPC/h2c)": "Upstream HTTP/2 (gRPC/h2c)",
+      "Use HTTP/2 to the upstream pool (strict h2 for gRPC; TLS uses ALPN h2).": "Upstream havuzuna HTTP/2 kullanır (gRPC için katı h2; TLS ALPN h2 kullanır)."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -1475,7 +1513,45 @@
       "Save rate limits": "Ratenlimits speichern",
       "Rate limit settings saved.": "Ratenbegrenzungs-Einstellungen gespeichert.",
       "Failed to save rate limits.": "Ratenlimits konnten nicht gespeichert werden.",
-      "WAF rule engine, IP access control, TLS, integrations and security settings. Changes apply live.": "WAF-Regelengine, IP-Zugriffskontrolle, TLS, Integrationen und Sicherheitseinstellungen. Änderungen gelten sofort."
+      "WAF rule engine, IP access control, TLS, integrations and security settings. Changes apply live.": "WAF-Regelengine, IP-Zugriffskontrolle, TLS, Integrationen und Sicherheitseinstellungen. Änderungen gelten sofort.",
+      "Weight for upstream '{line}' must be an integer between 1 and 1000.": "Das Gewicht für Upstream '{line}' muss eine Ganzzahl zwischen 1 und 1000 sein.",
+      "Additional upstream '{line}' must be in host:port format with port 1–65535 (optional @weight).": "Zusätzlicher Upstream '{line}' muss im Format host:port mit Port 1–65535 sein (optional @weight).",
+      "Additional upstreams (host:port@weight)": "Zusätzliche Upstreams (host:port@weight)",
+      "Comma separated host:port or host:port@weight (weight 1–1000).": "Kommagetrennt host:port oder host:port@weight (Gewicht 1–1000).",
+      "Weight": "Gewicht",
+      "Primary upstream weight (1–1000).": "Gewicht des primären Upstreams (1–1000).",
+      "Path route upstream weight must be an integer between 1 and 1000.": "Das Upstream-Gewicht der Pfadroute muss eine Ganzzahl zwischen 1 und 1000 sein.",
+      "Requests use smooth weighted round-robin over healthy upstreams with failover to the next untried endpoint.": "Anfragen werden per smoothem gewichtetem Round-Robin über gesunde Upstreams verteilt und bei Fehler auf den nächsten noch nicht versuchten Endpunkt umgeschaltet.",
+      "Primary weight": "Primärgewicht",
+      "Integer 1–1000 (default 1).": "Ganzzahl 1–1000 (Standard 1).",
+      "One target per line: host:port or host:port@weight (weight 1–1000).": "Ein Ziel pro Zeile: host:port oder host:port@weight (Gewicht 1–1000).",
+      "Primary weight must be an integer between 1 and 1000.": "Das Primärgewicht muss eine Ganzzahl zwischen 1 und 1000 sein.",
+      "weighted round-robin + failover": "gewichtetes Round-Robin + Failover",
+      "Trap paths (one per line)": "Fallen-Pfade (eine pro Zeile)",
+      "Paths that are immediately routed to the honeypot when requested (for example /.env or /.git/config).": "Pfade, die bei Anfrage sofort zum Honeypot geleitet werden (z. B. /.env oder /.git/config).",
+      "Automatically blacklist honeypot hits": "Honeypot-Treffer automatisch sperren",
+      "Adds the client IP to an in-memory ban list when it triggers the honeypot.": "Fügt die Client-IP zu einer In-Memory-Sperrliste hinzu, wenn sie den Honeypot auslöst.",
+      "Blacklist TTL (seconds)": "Sperrlisten-TTL (Sekunden)",
+      "Leave empty for a permanent ban until restart (1–2592000 seconds when set).": "Leer lassen für eine dauerhafte Sperre bis zum Neustart (1–2592000 Sekunden, wenn gesetzt).",
+      "Honeypot trap paths must be at most 64 entries.": "Honeypot-Fallenpfade dürfen höchstens 64 Einträge enthalten.",
+      "Honeypot trap path '{line}' must start with '/' and contain no whitespace, query, or fragment.": "Honeypot-Fallenpfad '{line}' muss mit '/' beginnen und darf keine Leerzeichen, Abfrage oder Fragment enthalten.",
+      "Honeypot blacklist TTL must be an integer between 1 and 2592000 seconds or left empty.": "Die Honeypot-Sperrlisten-TTL muss eine Ganzzahl zwischen 1 und 2592000 Sekunden sein oder leer bleiben.",
+      "Paranoia level": "Paranoia-Stufe",
+      "Higher levels enable stricter imported CRS rules (1–4).": "Höhere Stufen aktivieren strengere importierte CRS-Regeln (1–4).",
+      "Paranoia level must be an integer between 1 and 4.": "Die Paranoia-Stufe muss eine Ganzzahl zwischen 1 und 4 sein.",
+      "Rule row {row}: paranoia level must be between 1 and 4.": "Regelzeile {row}: Die Paranoia-Stufe muss zwischen 1 und 4 liegen.",
+      "PL": "PL",
+      "Transforms": "Transformationen",
+      "Import OWASP CRS rules": "OWASP-CRS-Regeln importieren",
+      "CRS SecRule content": "CRS-SecRule-Inhalt",
+      "Paste ModSecurity/CRS SecRule lines to import. Chained rules, @detectSQLi/@detectXSS, and unsupported variables are reported as skipped.": "Fügen Sie ModSecurity/CRS-SecRule-Zeilen zum Importieren ein. Verkettete Regeln, @detectSQLi/@detectXSS und nicht unterstützte Variablen werden als übersprungen gemeldet.",
+      "Import CRS rules": "CRS-Regeln importieren",
+      "Importing…": "Wird importiert…",
+      "Paste CRS SecRule lines to import.": "Fügen Sie zu importierende CRS-SecRule-Zeilen ein.",
+      "Failed to import CRS rules.": "CRS-Regeln konnten nicht importiert werden.",
+      "Imported {added} rules ({skipped} lines skipped{dupes}). Review and save settings to apply.": "{added} Regeln importiert ({skipped} Zeilen übersprungen{dupes}). Prüfen und Einstellungen zum Anwenden speichern.",
+      "Upstream HTTP/2 (gRPC/h2c)": "Upstream-HTTP/2 (gRPC/h2c)",
+      "Use HTTP/2 to the upstream pool (strict h2 for gRPC; TLS uses ALPN h2).": "Verwendet HTTP/2 zum Upstream-Pool (strenges h2 für gRPC; TLS nutzt ALPN h2)."
     }
   };
 
@@ -2899,7 +2975,7 @@
       { class: "empty-row" },
       el(
         "td",
-        { colspan: "7" },
+        { colspan: "9" },
         el("span", {
           class: "muted",
           text: emptyText || "No custom rules yet. Built-in protections stay active in Auto mode.",
@@ -2961,6 +3037,27 @@
         "aria-label": "Rule score",
       });
       scoreInput.value = String(rule && rule.score != null ? rule.score : 5);
+      const paranoiaSelect = el(
+        "select",
+        { "data-field": "paranoia_level", "aria-label": "Paranoia level" },
+        el("option", { value: "1", text: "1" }),
+        el("option", { value: "2", text: "2" }),
+        el("option", { value: "3", text: "3" }),
+        el("option", { value: "4", text: "4" })
+      );
+      paranoiaSelect.value = String(
+        rule && rule.paranoia_level != null ? rule.paranoia_level : 1
+      );
+      const transformsInput = el("input", {
+        type: "text",
+        "data-field": "transforms",
+        "aria-label": "Transforms",
+        spellcheck: false,
+        autocomplete: "off",
+        placeholder: "lowercase, url_decode_uni",
+      });
+      transformsInput.value =
+        rule && Array.isArray(rule.transforms) ? rule.transforms.join(", ") : "";
       const removeBtn = el("button", {
         type: "button",
         class: "btn btn-small btn-danger-ghost",
@@ -2980,8 +3077,11 @@
         el("td", null, targetSelect),
         el("td", { class: "cell-pattern" }, patternInput),
         el("td", null, scoreInput),
+        el("td", null, paranoiaSelect),
+        el("td", null, transformsInput),
         el("td", { class: "col-actions" }, removeBtn)
       );
+      row.dataset.crsId = rule && rule.crs_id != null ? String(rule.crs_id) : "";
       rulesTbody.appendChild(row);
       refreshEmpty();
       if (focusId) idInput.focus();
@@ -3010,6 +3110,8 @@
           el("th", { scope: "col", text: "Target" }),
           el("th", { scope: "col", text: "Pattern" }),
           el("th", { scope: "col", text: "Score" }),
+          el("th", { scope: "col", text: "PL" }),
+          el("th", { scope: "col", text: "Transforms" }),
           el("th", { scope: "col", class: "col-actions", text: "" })
         )
       ),
@@ -3022,6 +3124,26 @@
     return {
       node: el("div", { class: "table-wrap" }, table),
       addButton,
+      addRules(rules) {
+        const existing = new Set();
+        rulesTbody.querySelectorAll("tr.rule-row").forEach((row) => {
+          existing.add((row.querySelector('[data-field="id"]').value || "").trim());
+        });
+        let added = 0;
+        let duplicates = 0;
+        for (const rule of Array.isArray(rules) ? rules : []) {
+          const id = rule && rule.id != null ? String(rule.id).trim() : "";
+          if (existing.has(id)) {
+            duplicates += 1;
+            continue;
+          }
+          existing.add(id);
+          addRuleRow(rule, false);
+          added += 1;
+        }
+        refreshEmpty();
+        return { added, duplicates };
+      },
       collect() {
         const rules = [];
         rulesTbody.querySelectorAll("tr.rule-row").forEach((row, index) => {
@@ -3038,7 +3160,20 @@
           if (pattern === "") {
             throw new Error(tf("Rule row {row}: pattern must not be empty.", { row: index + 1 }));
           }
-          rules.push({ id, category, kind, target, pattern, score });
+          const plRaw = (row.querySelector('[data-field="paranoia_level"]').value || "1").trim();
+          const paranoiaLevel = Number(plRaw);
+          if (!Number.isInteger(paranoiaLevel) || paranoiaLevel < 1 || paranoiaLevel > 4) {
+            throw new Error(tf("Rule row {row}: paranoia level must be between 1 and 4.", { row: index + 1 }));
+          }
+          const transforms = (row.querySelector('[data-field="transforms"]').value || "")
+            .split(/[,\s]+/)
+            .map((value) => value.trim())
+            .filter(Boolean);
+          const rule = { id, category, kind, target, pattern, score, paranoia_level: paranoiaLevel };
+          if (transforms.length) rule.transforms = transforms;
+          const crsId = row.dataset.crsId;
+          if (crsId && /^\d+$/.test(crsId)) rule.crs_id = Number(crsId);
+          rules.push(rule);
         });
         return rules;
       },
@@ -3097,6 +3232,8 @@
       el("option", { value: "https", text: "https" })
     );
     if (isEdit && host.scheme === "https") schemeSelect.value = "https";
+    const upstreamHttp2Checkbox = el("input", { id: "host-upstream-http2", type: "checkbox" });
+    upstreamHttp2Checkbox.checked = Boolean(isEdit && host.upstream_http2);
 
     const hostInput = el("input", {
       id: "host-upstream-host",
@@ -3244,11 +3381,11 @@
       rows: "2",
       spellcheck: false,
       class: "mono",
-      placeholder: "127.0.0.1:8081\n127.0.0.1:8082",
+      placeholder: "127.0.0.1:8081@3\n127.0.0.1:8082@1",
     });
     if (isEdit && Array.isArray(host.extra_upstreams) && host.extra_upstreams.length) {
       extraUpstreamsInput.value = host.extra_upstreams
-        .map((ep) => `${ep.host}:${ep.port}`)
+        .map(formatWeightedUpstream)
         .join("\n");
     }
 
@@ -3349,6 +3486,17 @@
     if (existingPolicy && existingPolicy.threshold != null) {
       hwThresholdInput.value = String(existingPolicy.threshold);
     }
+    const hwParanoiaInput = el("input", {
+      id: "hw-paranoia",
+      type: "number",
+      min: "1",
+      max: "4",
+      step: "1",
+      placeholder: "Inherit global",
+    });
+    if (existingPolicy && existingPolicy.paranoia_level != null) {
+      hwParanoiaInput.value = String(existingPolicy.paranoia_level);
+    }
 
     const hwRuleModeSelect = el(
       "select",
@@ -3442,6 +3590,7 @@
         { class: "form-grid form-grid-3" },
         field("WAF mode", hwModeSelect),
         field("Anomaly threshold", hwThresholdInput),
+        field("Paranoia level", hwParanoiaInput),
         field("Rule mode", hwRuleModeSelect)
       ),
       checkboxField("Override built-in categories for this domain", hwOverrideCatsCheckbox),
@@ -3670,7 +3819,7 @@
         placeholder: "127.0.0.1:8082, 127.0.0.1:8083",
       });
       if (route && Array.isArray(route.extra_upstreams) && route.extra_upstreams.length) {
-        prExtraInput.value = route.extra_upstreams.map((ep) => `${ep.host}:${ep.port}`).join(", ");
+        prExtraInput.value = route.extra_upstreams.map(formatWeightedUpstream).join(", ");
       }
       const prConnectInput = el("input", {
         type: "number",
@@ -3693,6 +3842,16 @@
         placeholder: "30000",
       });
       if (route && route.write_timeout_ms != null) prWriteInput.value = String(route.write_timeout_ms);
+      const prWeightInput = el("input", {
+        type: "number",
+        min: "1",
+        max: "1000",
+        step: "1",
+        placeholder: "1",
+      });
+      prWeightInput.value = String(route && route.upstream_weight != null ? route.upstream_weight : 1);
+      const prHttp2Checkbox = el("input", { type: "checkbox" });
+      prHttp2Checkbox.checked = Boolean(route && route.upstream_http2);
       const routeTls = createRouteTlsEditor(route && route.upstream_tls ? route.upstream_tls : null);
       const entry = {
         prefixInput,
@@ -3703,6 +3862,8 @@
         prConnectInput,
         prReadInput,
         prWriteInput,
+        prWeightInput,
+        prHttp2Checkbox,
         routeTls,
         existingRoute: route || null,
         row: null,
@@ -3735,13 +3896,23 @@
           field("Upstream host", prHostInput),
           field("Upstream port", prPortInput)
         ),
-        field("Additional upstreams (host:port)", prExtraInput),
+        field(
+          "Additional upstreams (host:port@weight)",
+          prExtraInput,
+          "Comma separated host:port or host:port@weight (weight 1–1000)."
+        ),
         el(
           "div",
           { class: "form-grid form-grid-3" },
+          field("Weight", prWeightInput, "Primary upstream weight (1–1000)."),
           field("Connect timeout (ms)", prConnectInput, "Default 5000 ms."),
           field("Read timeout (ms)", prReadInput, "Default 30000 ms."),
           field("Write timeout (ms)", prWriteInput, "Default 30000 ms.")
+        ),
+        checkboxField(
+          "Upstream HTTP/2 (gRPC/h2c)",
+          prHttp2Checkbox,
+          "Use HTTP/2 to the upstream pool (strict h2 for gRPC; TLS uses ALPN h2)."
         ),
         routeTls.node
       );
@@ -3789,6 +3960,11 @@
         field("Upstream scheme", schemeSelect, "Protocol used to contact the upstream service."),
         field("Upstream host", hostInput, "Hostname or IP address of the backend."),
         field("Upstream port", portInput, "1–65535.")
+      ),
+      checkboxField(
+        "Upstream HTTP/2 (gRPC/h2c)",
+        upstreamHttp2Checkbox,
+        "Use HTTP/2 to the upstream pool (strict h2 for gRPC; TLS uses ALPN h2)."
       ),
       checkboxField(
         "Enable SSL certificate",
@@ -3941,27 +4117,13 @@
         .map((line) => line.trim())
         .filter(Boolean);
       for (const line of extraLines) {
-        const sep = line.lastIndexOf(":");
-        if (sep <= 0 || sep === line.length - 1) {
-          setFieldError(
-            errorNode,
-            tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line: line })
-          );
+        const parsed = parseWeightedUpstreamEntry(line);
+        if (!parsed.value) {
+          setFieldError(errorNode, parsed.error);
           extraUpstreamsInput.focus();
           return;
         }
-        const epHost = line.slice(0, sep).trim();
-        const epPortRaw = line.slice(sep + 1).trim();
-        const epPort = Number(epPortRaw);
-        if (!epHost || !/^\d+$/.test(epPortRaw) || !Number.isInteger(epPort) || epPort < 1 || epPort > 65535) {
-          setFieldError(
-            errorNode,
-            tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line: line })
-          );
-          extraUpstreamsInput.focus();
-          return;
-        }
-        extraUpstreams.push({ host: epHost, port: epPort });
+        extraUpstreams.push(parsed.value);
       }
 
       const parseOptPositiveInt = (input) => {
@@ -4029,6 +4191,15 @@
             return;
           }
         }
+        let hwParanoia = null;
+        if (hwParanoiaInput.value.trim() !== "") {
+          hwParanoia = Number(hwParanoiaInput.value.trim());
+          if (!Number.isInteger(hwParanoia) || hwParanoia < 1 || hwParanoia > 4) {
+            setFieldError(errorNode, "Paranoia level must be an integer between 1 and 4.");
+            hwParanoiaInput.focus();
+            return;
+          }
+        }
         let hwBiLimit = null;
         if (hwBiLimitInput.value.trim() !== "") {
           hwBiLimit = Number(hwBiLimitInput.value.trim());
@@ -4058,6 +4229,7 @@
         wafPolicy = {
           mode: hwModeSelect.value || null,
           threshold: hwThreshold,
+          paranoia_level: hwParanoia,
           rule_mode: hwRuleModeSelect.value || null,
           disabled_builtin_categories: hwOverrideCatsCheckbox.checked ? hwCats.getDisabled() : null,
           custom_rules: hwRules,
@@ -4098,27 +4270,20 @@
         const prExtras = [];
         const prExtraTokens = parseList(entry.prExtraInput.value);
         for (const token of prExtraTokens) {
-          const sep = token.lastIndexOf(":");
-          if (sep <= 0 || sep === token.length - 1) {
-            setFieldError(
-              errorNode,
-              tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line: token })
-            );
+          const parsed = parseWeightedUpstreamEntry(token);
+          if (!parsed.value) {
+            setFieldError(errorNode, parsed.error);
             entry.prExtraInput.focus();
             return;
           }
-          const epHost = token.slice(0, sep).trim();
-          const epPortRaw = token.slice(sep + 1).trim();
-          const epPort = Number(epPortRaw);
-          if (!epHost || !/^\d+$/.test(epPortRaw) || !Number.isInteger(epPort) || epPort < 1 || epPort > 65535) {
-            setFieldError(
-              errorNode,
-              tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line: token })
-            );
-            entry.prExtraInput.focus();
-            return;
-          }
-          prExtras.push({ host: epHost, port: epPort });
+          prExtras.push(parsed.value);
+        }
+        const prWeightRaw = entry.prWeightInput.value.trim() || "1";
+        const prWeight = Number(prWeightRaw);
+        if (!Number.isInteger(prWeight) || prWeight < 1 || prWeight > 1000) {
+          setFieldError(errorNode, "Path route upstream weight must be an integer between 1 and 1000.");
+          entry.prWeightInput.focus();
+          return;
         }
         const prConnect = parseOptPositiveInt(entry.prConnectInput);
         if (prConnect === undefined) return;
@@ -4154,6 +4319,8 @@
           scheme: entry.prSchemeSelect.value === "https" ? "https" : "http",
           upstream_host: prHost,
           upstream_port: prPort,
+          upstream_weight: prWeight,
+          upstream_http2: entry.prHttp2Checkbox.checked,
           extra_upstreams: prExtras,
           connect_timeout_ms: prConnect,
           read_timeout_ms: prRead,
@@ -4191,6 +4358,8 @@
         scheme: schemeSelect.value === "https" ? "https" : "http",
         upstream_host: upstreamHost,
         upstream_port: port,
+        upstream_weight: isEdit ? (host.upstream_weight ?? 1) : 1,
+        upstream_http2: upstreamHttp2Checkbox.checked,
         extra_upstreams: extraUpstreams,
         connect_timeout_ms: connectTimeoutMs,
         read_timeout_ms: readTimeoutMs,
@@ -4420,6 +4589,8 @@
                   scheme: host.scheme || "http",
                   upstream_host: host.upstream_host,
                   upstream_port: host.upstream_port,
+                  upstream_weight: host.upstream_weight ?? 1,
+                  upstream_http2: host.upstream_http2 === true,
                   extra_upstreams: Array.isArray(host.extra_upstreams) ? host.extra_upstreams : [],
                   connect_timeout_ms: host.connect_timeout_ms ?? null,
                   read_timeout_ms: host.read_timeout_ms ?? null,
@@ -4438,6 +4609,8 @@
                         scheme: pr.scheme || "http",
                         upstream_host: pr.upstream_host,
                         upstream_port: pr.upstream_port,
+                        upstream_weight: pr.upstream_weight ?? 1,
+                        upstream_http2: pr.upstream_http2 === true,
                         extra_upstreams: Array.isArray(pr.extra_upstreams) ? pr.extra_upstreams : [],
                         connect_timeout_ms: pr.connect_timeout_ms ?? null,
                         read_timeout_ms: pr.read_timeout_ms ?? null,
@@ -5296,13 +5469,67 @@
     schedulePoll();
   }
 
+  function parseWeightedUpstreamEntry(token) {
+    const raw = String(token || "").trim();
+    if (!raw) return { error: "" };
+    let hostPort = raw;
+    let weight = 1;
+    const at = raw.lastIndexOf("@");
+    if (at > 0) {
+      const wRaw = raw.slice(at + 1).trim();
+      weight = Number(wRaw);
+      hostPort = raw.slice(0, at).trim();
+    }
+    if (!Number.isInteger(weight) || weight < 1 || weight > 1000) {
+      return {
+        error: tf("Weight for upstream '{line}' must be an integer between 1 and 1000.", {
+          line: raw,
+        }),
+      };
+    }
+    const sep = hostPort.lastIndexOf(":");
+    if (sep <= 0 || sep === hostPort.length - 1) {
+      return {
+        error: tf(
+          "Additional upstream '{line}' must be in host:port format with port 1–65535 (optional @weight).",
+          { line: raw }
+        ),
+      };
+    }
+    const host = hostPort.slice(0, sep).trim();
+    const portRaw = hostPort.slice(sep + 1).trim();
+    const port = Number(portRaw);
+    if (!host || !/^\d+$/.test(portRaw) || !Number.isInteger(port) || port < 1 || port > 65535) {
+      return {
+        error: tf(
+          "Additional upstream '{line}' must be in host:port format with port 1–65535 (optional @weight).",
+          { line: raw }
+        ),
+      };
+    }
+    return { value: { host, port, weight } };
+  }
+
+  function formatWeightedUpstream(ep) {
+    const weight = ep && ep.weight != null ? Number(ep.weight) : 1;
+    return `${ep.host}:${ep.port}${Number.isInteger(weight) && weight !== 1 ? `@${weight}` : ""}`;
+  }
+
   function hostUpdatePayload(host, overrides = {}) {
     const payload = {
       domains: host.domains,
       scheme: host.scheme || "http",
       upstream_host: host.upstream_host,
       upstream_port: host.upstream_port,
-      extra_upstreams: Array.isArray(host.extra_upstreams) ? host.extra_upstreams : [],
+      upstream_weight: host.upstream_weight ?? 1,
+      upstream_http2: host.upstream_http2 === true,
+      extra_upstreams: Array.isArray(host.extra_upstreams)
+        ? host.extra_upstreams.map((ep) => ({
+            host: ep.host,
+            port: ep.port,
+            weight: ep.weight ?? 1,
+          }))
+        : [],
       connect_timeout_ms: host.connect_timeout_ms ?? null,
       read_timeout_ms: host.read_timeout_ms ?? null,
       write_timeout_ms: host.write_timeout_ms ?? null,
@@ -5320,7 +5547,15 @@
             scheme: pr.scheme || "http",
             upstream_host: pr.upstream_host,
             upstream_port: pr.upstream_port,
-            extra_upstreams: Array.isArray(pr.extra_upstreams) ? pr.extra_upstreams : [],
+            upstream_weight: pr.upstream_weight ?? 1,
+            upstream_http2: pr.upstream_http2 === true,
+            extra_upstreams: Array.isArray(pr.extra_upstreams)
+              ? pr.extra_upstreams.map((ep) => ({
+                  host: ep.host,
+                  port: ep.port,
+                  weight: ep.weight ?? 1,
+                }))
+              : [],
             connect_timeout_ms: pr.connect_timeout_ms ?? null,
             read_timeout_ms: pr.read_timeout_ms ?? null,
             write_timeout_ms: pr.write_timeout_ms ?? null,
@@ -5359,6 +5594,9 @@
           "span",
           { class: "endpoint-item" },
           el("span", { class: "mono", text: `${ep.host}:${ep.port}` }),
+          ep.weight != null
+            ? el("span", { class: "muted", text: `×${ep.weight}` })
+            : null,
           ep.healthy === null || ep.healthy === undefined
             ? null
             : badge(ep.healthy ? "healthy" : "unhealthy", ep.healthy ? "ok" : "danger")
@@ -5473,9 +5711,9 @@
         defaultStatus && Array.isArray(defaultStatus.upstreams)
           ? defaultStatus.upstreams
           : [
-              { host: host.upstream_host, port: host.upstream_port, healthy: null },
+              { host: host.upstream_host, port: host.upstream_port, weight: host.upstream_weight ?? 1, healthy: null },
               ...(Array.isArray(host.extra_upstreams)
-                ? host.extra_upstreams.map((ep) => ({ host: ep.host, port: ep.port, healthy: null }))
+                ? host.extra_upstreams.map((ep) => ({ host: ep.host, port: ep.port, weight: ep.weight ?? 1, healthy: null }))
                 : []),
             ];
       tbody.appendChild(
@@ -5489,7 +5727,7 @@
             host.enabled === false ? badge("disabled", "warn") : null
           ),
           el("td", { text: "default" }),
-          el("td", null, badge("round-robin + failover", "info")),
+          el("td", null, badge("weighted round-robin + failover", "info")),
           el("td", null, endpointHealthList(defaultUpstreams)),
           el(
             "td",
@@ -5512,9 +5750,9 @@
           poolStatus && Array.isArray(poolStatus.upstreams)
             ? poolStatus.upstreams
             : [
-                { host: pr.upstream_host, port: pr.upstream_port, healthy: null },
+                { host: pr.upstream_host, port: pr.upstream_port, weight: pr.upstream_weight ?? 1, healthy: null },
                 ...(Array.isArray(pr.extra_upstreams)
-                  ? pr.extra_upstreams.map((ep) => ({ host: ep.host, port: ep.port, healthy: null }))
+                  ? pr.extra_upstreams.map((ep) => ({ host: ep.host, port: ep.port, weight: ep.weight ?? 1, healthy: null }))
                   : []),
               ];
         tbody.appendChild(
@@ -5523,7 +5761,7 @@
             null,
             el("td", { class: "muted", text: "↳ path route" }),
             el("td", { class: "mono", text: pr.path_prefix }),
-            el("td", null, badge("round-robin + failover", "info")),
+            el("td", null, badge("weighted round-robin + failover", "info")),
             el("td", null, endpointHealthList(routeUpstreams)),
             el("td", { class: "col-actions" }, el("span", { class: "muted", text: "Edit in Proxy Hosts" }))
           )
@@ -5543,8 +5781,19 @@
       placeholder: "127.0.0.1:8081\n127.0.0.1:8082",
     });
     if (Array.isArray(host.extra_upstreams)) {
-      extraInput.value = host.extra_upstreams.map((ep) => `${ep.host}:${ep.port}`).join("\n");
+      extraInput.value = host.extra_upstreams.map(formatWeightedUpstream).join("\n");
     }
+    const primaryWeightInput = el("input", {
+      id: "lb-primary-weight",
+      type: "number",
+      min: "1",
+      max: "1000",
+      step: "1",
+      placeholder: "1",
+    });
+    primaryWeightInput.value = String(host.upstream_weight != null ? host.upstream_weight : 1);
+    const lbHttp2Checkbox = el("input", { id: "lb-upstream-http2", type: "checkbox" });
+    lbHttp2Checkbox.checked = host.upstream_http2 === true;
     const connectInput = el("input", {
       id: "lb-connect-timeout",
       type: "number",
@@ -5575,13 +5824,31 @@
       { class: "form-body", novalidate: true },
       el("p", {
         class: "hint",
-        text: "Requests use round-robin over healthy upstreams with failover to the next untried endpoint.",
+        text: "Requests use smooth weighted round-robin over healthy upstreams with failover to the next untried endpoint.",
       }),
-      field("Primary upstream", el("input", { type: "text", value: `${host.upstream_host}:${host.upstream_port}`, readOnly: true, class: "mono" })),
+      el(
+        "div",
+        { class: "form-grid" },
+        field(
+          "Primary upstream",
+          el("input", {
+            type: "text",
+            value: `${host.upstream_host}:${host.upstream_port}`,
+            readOnly: true,
+            class: "mono",
+          })
+        ),
+        field("Primary weight", primaryWeightInput, "Integer 1–1000 (default 1).")
+      ),
+      checkboxField(
+        "Upstream HTTP/2 (gRPC/h2c)",
+        lbHttp2Checkbox,
+        "Use HTTP/2 to the upstream pool (strict h2 for gRPC; TLS uses ALPN h2)."
+      ),
       field(
-        "Additional upstreams (host:port)",
+        "Additional upstreams (host:port@weight)",
         extraInput,
-        "One target per line; leave empty to use only the primary upstream."
+        "One target per line: host:port or host:port@weight (weight 1–1000)."
       ),
       el(
         "div",
@@ -5609,14 +5876,16 @@
       try {
         const extraUpstreams = [];
         for (const line of String(extraInput.value || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
-          const sep = line.lastIndexOf(":");
-          if (sep <= 0 || sep === line.length - 1) throw new Error(tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line }));
-          const epHost = line.slice(0, sep).trim();
-          const epPort = Number(line.slice(sep + 1).trim());
-          if (!epHost || !Number.isInteger(epPort) || epPort < 1 || epPort > 65535) {
-            throw new Error(tf("Additional upstream '{line}' must be in host:port format with port 1–65535.", { line }));
-          }
-          extraUpstreams.push({ host: epHost, port: epPort });
+          const parsed = parseWeightedUpstreamEntry(line);
+          if (!parsed.value) throw new Error(parsed.error);
+          extraUpstreams.push(parsed.value);
+        }
+        const primaryWeightRaw = primaryWeightInput.value.trim() || "1";
+        const upstream_weight = Number(primaryWeightRaw);
+        if (!Number.isInteger(upstream_weight) || upstream_weight < 1 || upstream_weight > 1000) {
+          setFieldError(errorNode, "Primary weight must be an integer between 1 and 1000.");
+          primaryWeightInput.focus();
+          throw new Error("invalid");
         }
         const connect_timeout_ms = parseOptional(connectInput, "Connect timeout");
         const read_timeout_ms = parseOptional(readInput, "Read timeout");
@@ -5624,6 +5893,8 @@
         await api(`/api/hosts/${encodeURIComponent(host.id)}`, {
           method: "PUT",
           body: hostUpdatePayload(host, {
+            upstream_weight,
+            upstream_http2: lbHttp2Checkbox.checked,
             extra_upstreams: extraUpstreams,
             connect_timeout_ms,
             read_timeout_ms,
@@ -5741,9 +6012,9 @@
         defaultPool && Array.isArray(defaultPool.upstreams)
           ? defaultPool.upstreams
           : [
-              { host: host.upstream_host, port: host.upstream_port, healthy: null },
+              { host: host.upstream_host, port: host.upstream_port, weight: host.upstream_weight ?? 1, healthy: null },
               ...(Array.isArray(host.extra_upstreams)
-                ? host.extra_upstreams.map((ep) => ({ host: ep.host, port: ep.port, healthy: null }))
+                ? host.extra_upstreams.map((ep) => ({ host: ep.host, port: ep.port, weight: ep.weight ?? 1, healthy: null }))
                 : []),
             ];
       for (const pr of Array.isArray(host.path_routes) ? host.path_routes : []) {
@@ -6231,6 +6502,17 @@
     if (rate.burst_size != null) burstInput.value = String(rate.burst_size);
     const thresholdInput = el("input", { id: "set-threshold", type: "number", min: "1", step: "1", required: true });
     thresholdInput.value = String(settings && settings.threshold != null ? settings.threshold : 5);
+    const paranoiaLevelInput = el("input", {
+      id: "set-paranoia-level",
+      type: "number",
+      min: "1",
+      max: "4",
+      step: "1",
+      required: true,
+    });
+    paranoiaLevelInput.value = String(
+      settings && settings.paranoia_level != null ? settings.paranoia_level : 1
+    );
     const modeSelect = el(
       "select",
       { id: "set-mode" },
@@ -6321,6 +6603,11 @@
           "Anomaly threshold",
           thresholdInput,
           "Requests reaching or exceeding this score are blocked."
+        ),
+        field(
+          "Paranoia level",
+          paranoiaLevelInput,
+          "Higher levels enable stricter imported CRS rules (1–4)."
         ),
         field(
           "WAF mode",
@@ -6926,6 +7213,25 @@
       placeholder: "Disabled",
     });
     if (hpCfg.score_threshold != null) hpScoreInput.value = String(hpCfg.score_threshold);
+    const hpTrapPathsInput = el("textarea", {
+      id: "set-hp-trap-paths",
+      rows: "4",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "/.env\n/wp-login.php\n/.git/config",
+    });
+    hpTrapPathsInput.value = Array.isArray(hpCfg.trap_paths) ? hpCfg.trap_paths.join("\n") : "";
+    const hpAutoBlacklistCheckbox = el("input", { id: "set-hp-auto-blacklist", type: "checkbox" });
+    hpAutoBlacklistCheckbox.checked = Boolean(hpCfg.auto_blacklist);
+    const hpBlacklistTtlInput = el("input", {
+      id: "set-hp-blacklist-ttl",
+      type: "number",
+      min: "1",
+      max: "2592000",
+      step: "1",
+      placeholder: "3600",
+    });
+    if (hpCfg.blacklist_ttl_secs != null) hpBlacklistTtlInput.value = String(hpCfg.blacklist_ttl_secs);
     const honeypotSection = el(
       "section",
       { class: "form-section", "aria-labelledby": "set-honeypot-title" },
@@ -6951,6 +7257,21 @@
         "Honeypot score threshold",
         hpScoreInput,
         "Optional WAF risk score that routes suspicious traffic to the honeypot before blocking."
+      ),
+      field(
+        "Trap paths (one per line)",
+        hpTrapPathsInput,
+        "Paths that are immediately routed to the honeypot when requested (for example /.env or /.git/config)."
+      ),
+      checkboxField(
+        "Automatically blacklist honeypot hits",
+        hpAutoBlacklistCheckbox,
+        "Adds the client IP to an in-memory ban list when it triggers the honeypot."
+      ),
+      field(
+        "Blacklist TTL (seconds)",
+        hpBlacklistTtlInput,
+        "Leave empty for a permanent ban until restart (1–2592000 seconds when set)."
       )
     );
     body.appendChild(honeypotSection);
@@ -7515,6 +7836,59 @@
       "No custom rules yet. Built-in protections stay active in Auto mode."
     );
 
+    const crsInput = el("textarea", {
+      id: "crs-import-content",
+      rows: "4",
+      spellcheck: false,
+      class: "mono",
+      placeholder:
+        "SecRule ARGS \"@rx (?:union|select)\" \"id:1001,phase:2,deny,severity:'CRITICAL',t:lowercase\"",
+    });
+    const crsReport = el("p", { class: "hint", "aria-live": "polite" });
+    const crsImportBtn = el("button", {
+      type: "button",
+      class: "btn btn-small",
+      text: "Import CRS rules",
+      onclick: async () => {
+        if (!crsInput.value.trim()) {
+          crsReport.textContent = t("Paste CRS SecRule lines to import.");
+          crsInput.focus();
+          return;
+        }
+        setPending(crsImportBtn, true, "Importing…", "Import CRS rules");
+        try {
+          const report = await api("/api/crs/import", {
+            method: "POST",
+            body: { content: crsInput.value },
+          });
+          const result = rulesEditor.addRules(report && report.rules ? report.rules : []);
+          const skipped = report && Array.isArray(report.skipped) ? report.skipped.length : 0;
+          const dupes = result.duplicates ? `, ${result.duplicates} duplicate IDs` : "";
+          crsReport.textContent = tf(
+            "Imported {added} rules ({skipped} lines skipped{dupes}). Review and save settings to apply.",
+            { added: result.added, skipped: skipped, dupes: dupes }
+          );
+          if (result.added > 0) crsInput.value = "";
+        } catch (err) {
+          crsReport.textContent = err.message || t("Failed to import CRS rules.");
+        } finally {
+          setPending(crsImportBtn, false, "Importing…", "Import CRS rules");
+        }
+      },
+    });
+    const crsImportBlock = el(
+      "div",
+      { class: "form-section" },
+      el("h4", { text: "Import OWASP CRS rules" }),
+      field(
+        "CRS SecRule content",
+        crsInput,
+        "Paste ModSecurity/CRS SecRule lines to import. Chained rules, @detectSQLi/@detectXSS, and unsupported variables are reported as skipped."
+      ),
+      crsImportBtn,
+      crsReport
+    );
+
     const rulesSection = el(
       "section",
       { class: "form-section", "aria-labelledby": "set-rules-title" },
@@ -7530,7 +7904,8 @@
         "Keep all built-in protections on and add your own rules, or switch to a custom-only list."
       ),
       catsWrap,
-      rulesEditor.node
+      rulesEditor.node,
+      crsImportBlock
     );
     body.appendChild(rulesSection);
 
@@ -7581,6 +7956,12 @@
       if (!thresholdInput.value.trim() || !Number.isInteger(threshold) || threshold < 1) {
         setFieldError(errorNode, "Anomaly threshold must be a positive integer.");
         thresholdInput.focus();
+        return;
+      }
+      const paranoiaLevel = Number(paranoiaLevelInput.value.trim());
+      if (!paranoiaLevelInput.value.trim() || !Number.isInteger(paranoiaLevel) || paranoiaLevel < 1 || paranoiaLevel > 4) {
+        setFieldError(errorNode, "Paranoia level must be an integer between 1 and 4.");
+        paranoiaLevelInput.focus();
         return;
       }
       let uriRps = null;
@@ -7729,6 +8110,40 @@
         if (!Number.isInteger(hpScore) || hpScore < 1) {
           setFieldError(errorNode, "Honeypot score threshold must be a positive integer or left empty.");
           hpScoreInput.focus();
+          return;
+        }
+      }
+      const hpTrapPaths = splitLines(hpTrapPathsInput.value);
+      if (hpTrapPaths.length > 64) {
+        setFieldError(errorNode, "Honeypot trap paths must be at most 64 entries.");
+        hpTrapPathsInput.focus();
+        return;
+      }
+      for (const trapPath of hpTrapPaths) {
+        if (
+          !trapPath.startsWith("/") ||
+          trapPath.length > 256 ||
+          /[\s?#]/.test(trapPath)
+        ) {
+          setFieldError(
+            errorNode,
+            tf("Honeypot trap path '{line}' must start with '/' and contain no whitespace, query, or fragment.", {
+              line: trapPath,
+            })
+          );
+          hpTrapPathsInput.focus();
+          return;
+        }
+      }
+      let hpBlacklistTtl = null;
+      if (hpBlacklistTtlInput.value.trim() !== "") {
+        hpBlacklistTtl = Number(hpBlacklistTtlInput.value.trim());
+        if (!Number.isInteger(hpBlacklistTtl) || hpBlacklistTtl < 1 || hpBlacklistTtl > 2592000) {
+          setFieldError(
+            errorNode,
+            "Honeypot blacklist TTL must be an integer between 1 and 2592000 seconds or left empty."
+          );
+          hpBlacklistTtlInput.focus();
           return;
         }
       }
@@ -7934,6 +8349,7 @@
         trusted_proxies: splitLines(trustedProxiesInput.value),
         ip_feeds: ipFeeds,
         threshold: threshold,
+        paranoia_level: paranoiaLevel,
         rules: rules,
         mode: modeSelect.value === "monitor" ? "monitor" : "block",
         max_request_body_bytes: maxBodyBytes,
@@ -7977,6 +8393,9 @@
           upstream_port: hpPort,
           score_threshold: hpScore,
           route_blocked_waf: hpBlockedCheckbox.checked,
+          trap_paths: hpTrapPaths,
+          auto_blacklist: hpAutoBlacklistCheckbox.checked,
+          blacklist_ttl_secs: hpBlacklistTtl,
         },
         response_inspection: {
           enabled: rpEnabledCheckbox.checked,

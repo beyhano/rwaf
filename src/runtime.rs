@@ -544,6 +544,8 @@ mod tests {
                 scheme: UpstreamScheme::Http,
                 upstream_host: "127.0.0.1".to_string(),
                 upstream_port: 8080,
+                upstream_weight: 1,
+                upstream_http2: false,
                 extra_upstreams: Vec::new(),
                 connect_timeout_ms: None,
                 read_timeout_ms: None,
@@ -572,6 +574,7 @@ mod tests {
                 trusted_proxies: Vec::new(),
                 ip_feeds: Vec::new(),
                 threshold: 6,
+                paranoia_level: crate::state::DEFAULT_PARANOIA_LEVEL,
                 rules: vec![RuleConfig {
                     id: "custom-secret".to_string(),
                     category: "custom".to_string(),
@@ -579,6 +582,7 @@ mod tests {
                     target: RuleTarget::Any,
                     pattern: "top-secret".to_string(),
                     score: 6,
+                    ..Default::default()
                 }],
                 mode: WafMode::Block,
                 max_request_body_bytes: Some(DEFAULT_MAX_REQUEST_BODY_BYTES),
@@ -723,6 +727,8 @@ mod tests {
             scheme: UpstreamScheme::Http,
             upstream_host: "127.0.0.1".to_string(),
             upstream_port: 8081,
+            upstream_weight: 1,
+            upstream_http2: false,
             extra_upstreams: Vec::new(),
             connect_timeout_ms: None,
             read_timeout_ms: None,
@@ -771,6 +777,7 @@ mod tests {
             target: RuleTarget::Any,
             pattern: "(".to_string(),
             score: 5,
+            ..Default::default()
         }];
         assert!(matches!(
             runtime.apply(bad_regex),
@@ -861,6 +868,8 @@ mod tests {
                 scheme: UpstreamScheme::Http,
                 upstream_host: "127.0.0.1".to_string(),
                 upstream_port: 8080,
+                upstream_weight: 1,
+                upstream_http2: false,
                 extra_upstreams: Vec::new(),
                 connect_timeout_ms: None,
                 read_timeout_ms: None,
@@ -966,6 +975,8 @@ mod tests {
                     scheme: UpstreamScheme::Http,
                     upstream_host: "127.0.0.1".to_string(),
                     upstream_port: 8080,
+                    upstream_weight: 1,
+                    upstream_http2: false,
                     extra_upstreams: Vec::new(),
                     connect_timeout_ms: None,
                     read_timeout_ms: None,

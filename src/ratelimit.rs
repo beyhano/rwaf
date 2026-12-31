@@ -2,6 +2,7 @@
 // Copyright 2026 Beyhan Oğur
 use crate::state::IpEntry;
 use arc_swap::ArcSwap;
+use dashmap::DashMap;
 use ipnet::IpNet;
 use pingora_limits::rate::{PROPORTIONAL_RATE_ESTIMATE_CALC_FN, Rate};
 use std::collections::HashSet;
@@ -9,7 +10,7 @@ use std::fmt;
 use std::hash::Hash;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrafficVerdict {
@@ -17,6 +18,7 @@ pub enum TrafficVerdict {
     Allowlisted,
     Blacklisted,
     FeedBlocked,
+    TemporaryBanned,
     RateLimited,
     UriRateLimited,
 }
@@ -281,6 +283,10 @@ impl TrafficGuard {
         self.trusted_proxies.contains(ip)
     }
 
+    pub fn is_allowlisted(&self, ip: IpAddr) -> bool {
+        self.allowlist.contains(ip)
+    }
+
     pub fn check(&self, ip: IpAddr) -> TrafficVerdict {
         if self.allowlist.contains(ip) {
             return TrafficVerdict::Allowlisted;
@@ -323,13 +329,37 @@ impl TrafficGuard {
 /// applied live via [`DynamicGuard::replace`] without restarting the proxy.
 pub struct DynamicGuard {
     inner: ArcSwap<TrafficGuard>,
+    /// Runtime bans from honeypot hits. `None` means permanent; `Some(until)`
+    /// means the ban expires at that instant.
+    temporary_bans: DashMap<IpAddr, Option<Instant>>,
 }
 
 impl DynamicGuard {
     pub fn new(guard: TrafficGuard) -> Self {
         Self {
             inner: ArcSwap::from_pointee(guard),
+            temporary_bans: DashMap::new(),
         }
+    }
+
+    /// Bans a client IP at runtime; `None` duration means permanent until
+    /// restart or manual removal (not persisted).
+    pub fn ban_temporarily(&self, ip: IpAddr, duration: Option<Duration>) {
+        let until = duration.map(|ttl| Instant::now() + ttl);
+        self.temporary_bans.insert(ip, until);
+    }
+
+    fn is_temporarily_banned(&self, ip: IpAddr) -> bool {
+        let Some(entry) = self.temporary_bans.get(&ip) else {
+            return false;
+        };
+        let expired = entry.value().is_some_and(|until| Instant::now() >= until);
+        if expired {
+            drop(entry);
+            self.temporary_bans.remove(&ip);
+            return false;
+        }
+        true
     }
 
     pub fn resolve_client_ip(
@@ -346,11 +376,25 @@ impl DynamicGuard {
     }
 
     pub fn check(&self, ip: IpAddr) -> TrafficVerdict {
-        self.inner.load().check(ip)
+        let guard = self.inner.load();
+        if guard.is_allowlisted(ip) {
+            return TrafficVerdict::Allowlisted;
+        }
+        if self.is_temporarily_banned(ip) {
+            return TrafficVerdict::TemporaryBanned;
+        }
+        guard.check(ip)
     }
 
     pub fn check_request(&self, ip: IpAddr, host: &str, path: &str) -> TrafficVerdict {
-        self.inner.load().check_request(ip, host, path)
+        let guard = self.inner.load();
+        if guard.is_allowlisted(ip) {
+            return TrafficVerdict::Allowlisted;
+        }
+        if self.is_temporarily_banned(ip) {
+            return TrafficVerdict::TemporaryBanned;
+        }
+        guard.check_request(ip, host, path)
     }
 
     pub fn replace(&self, guard: TrafficGuard) {
@@ -616,6 +660,28 @@ mod tests {
         assert!(set.contains("2001:db8::1".parse().unwrap()));
         assert!(set.contains("2001:4860::1".parse().unwrap()));
         assert!(!set.contains("192.0.2.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn dynamic_guard_temporary_ban_expires_and_respects_allowlist() {
+        let guard = DynamicGuard::new(
+            TrafficGuard::with_config(&[entry("10.9.9.9")], &[], &[], 100, 100, None, None)
+                .unwrap(),
+        );
+        guard.ban_temporarily(ip("10.0.0.1"), Some(Duration::from_secs(60)));
+        assert_eq!(guard.check(ip("10.0.0.1")), TrafficVerdict::TemporaryBanned);
+        assert_eq!(guard.check(ip("10.0.0.2")), TrafficVerdict::Allow);
+        guard.ban_temporarily(ip("10.9.9.9"), None);
+        assert_eq!(guard.check(ip("10.9.9.9")), TrafficVerdict::Allowlisted);
+        guard.ban_temporarily(ip("10.0.0.3"), Some(Duration::from_millis(5)));
+        std::thread::sleep(Duration::from_millis(15));
+        assert_eq!(guard.check(ip("10.0.0.3")), TrafficVerdict::Allow);
+        guard.ban_temporarily(ip("10.0.0.4"), None);
+        assert_eq!(guard.check(ip("10.0.0.4")), TrafficVerdict::TemporaryBanned);
+        assert_eq!(
+            guard.check_request(ip("10.0.0.4"), "example.test", "/"),
+            TrafficVerdict::TemporaryBanned
+        );
     }
 
     #[test]

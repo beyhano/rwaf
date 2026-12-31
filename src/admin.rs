@@ -9,7 +9,7 @@ use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
     AcmeSettings, AdminAccount, CertSource, CertStatus, CertificateRecord, HostWafPolicy,
     HttpHealthCheckConfig, PathRoute, ProxyHost, UpstreamScheme, UpstreamTarget, UpstreamTlsConfig,
-    WafSettings, normalize_domain, normalize_path_prefix,
+    WafSettings, default_upstream_weight, normalize_domain, normalize_path_prefix,
 };
 use crate::update::{UpdateError, UpdateResult, UpdateStatus};
 use argon2::{
@@ -457,6 +457,10 @@ struct HostInput {
     scheme: UpstreamScheme,
     upstream_host: String,
     upstream_port: u16,
+    #[serde(default = "default_upstream_weight")]
+    upstream_weight: u32,
+    #[serde(default)]
+    upstream_http2: bool,
     #[serde(default)]
     extra_upstreams: Vec<UpstreamTarget>,
     #[serde(default)]
@@ -520,6 +524,8 @@ impl HostInput {
             scheme: self.scheme,
             upstream_host: self.upstream_host,
             upstream_port: self.upstream_port,
+            upstream_weight: self.upstream_weight,
+            upstream_http2: self.upstream_http2,
             extra_upstreams: self.extra_upstreams,
             connect_timeout_ms: self.connect_timeout_ms,
             read_timeout_ms: self.read_timeout_ms,
@@ -583,6 +589,8 @@ struct PathRouteView {
     scheme: UpstreamScheme,
     upstream_host: String,
     upstream_port: u16,
+    upstream_weight: u32,
+    upstream_http2: bool,
     extra_upstreams: Vec<UpstreamTarget>,
     connect_timeout_ms: Option<u64>,
     read_timeout_ms: Option<u64>,
@@ -597,6 +605,8 @@ impl From<&PathRoute> for PathRouteView {
             scheme: route.scheme,
             upstream_host: route.upstream_host.clone(),
             upstream_port: route.upstream_port,
+            upstream_weight: route.upstream_weight,
+            upstream_http2: route.upstream_http2,
             extra_upstreams: route.extra_upstreams.clone(),
             connect_timeout_ms: route.connect_timeout_ms,
             read_timeout_ms: route.read_timeout_ms,
@@ -613,6 +623,8 @@ struct ProxyHostView {
     scheme: UpstreamScheme,
     upstream_host: String,
     upstream_port: u16,
+    upstream_weight: u32,
+    upstream_http2: bool,
     extra_upstreams: Vec<UpstreamTarget>,
     connect_timeout_ms: Option<u64>,
     read_timeout_ms: Option<u64>,
@@ -637,6 +649,8 @@ impl From<&ProxyHost> for ProxyHostView {
             scheme: host.scheme,
             upstream_host: host.upstream_host.clone(),
             upstream_port: host.upstream_port,
+            upstream_weight: host.upstream_weight,
+            upstream_http2: host.upstream_http2,
             extra_upstreams: host.extra_upstreams.clone(),
             connect_timeout_ms: host.connect_timeout_ms,
             read_timeout_ms: host.read_timeout_ms,
@@ -955,8 +969,10 @@ fn running_pool_status(pool: &crate::routes::UpstreamPool) -> serde_json::Value 
         "upstreams": pool.upstreams.iter().map(|endpoint| json!({
             "host": endpoint.host,
             "port": endpoint.port,
+            "weight": endpoint.weight,
             "healthy": endpoint.is_healthy(),
         })).collect::<Vec<_>>(),
+        "upstream_http2": pool.upstream_http2,
         "connect_timeout_ms": u64::try_from(pool.connect_timeout.as_millis()).unwrap_or(u64::MAX),
         "read_timeout_ms": u64::try_from(pool.read_timeout.as_millis()).unwrap_or(u64::MAX),
         "write_timeout_ms": u64::try_from(pool.write_timeout.as_millis()).unwrap_or(u64::MAX),
@@ -1372,6 +1388,28 @@ async fn update_settings(
     Ok(Json(settings))
 }
 
+#[derive(Debug, Deserialize)]
+struct CrsImportRequest {
+    content: String,
+}
+
+const MAX_CRS_IMPORT_BYTES: usize = 4 * 1024 * 1024;
+
+async fn import_crs_rules(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Result<Json<CrsImportRequest>, JsonRejection>,
+) -> Result<Json<crate::crs::CrsImportReport>, ApiError> {
+    require_admin_mutation(&state, &headers)?;
+    let request = parse_json(payload)?;
+    if request.content.len() > MAX_CRS_IMPORT_BYTES {
+        return Err(ApiError::bad_request(
+            "CRS import content is too large (max 4 MiB)",
+        ));
+    }
+    Ok(Json(crate::crs::import_crs(&request.content)))
+}
+
 async fn get_ip_feed_status(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
@@ -1465,6 +1503,7 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
         .route("/api/certificates/acme", post(request_acme_certificate))
         .route("/api/certificates/{id}", delete(delete_certificate))
         .route("/api/settings", get(get_settings).put(update_settings))
+        .route("/api/crs/import", post(import_crs_rules))
         .route(
             "/api/acme/settings",
             get(get_acme_settings).put(update_acme_settings),
@@ -2476,7 +2515,8 @@ mod tests {
             "scheme": "https",
             "upstream_host": "backend.internal",
             "upstream_port": 8443,
-            "extra_upstreams": [{ "host": "backend2.internal", "port": 8444 }],
+            "upstream_weight": 2,
+            "extra_upstreams": [{ "host": "backend2.internal", "port": 8444, "weight": 5 }],
             "connect_timeout_ms": 2000,
             "read_timeout_ms": 15000,
             "write_timeout_ms": 12000,
@@ -2538,9 +2578,10 @@ mod tests {
         assert_eq!(body["scheme"], "https");
         assert_eq!(body["upstream_host"], "backend.internal");
         assert_eq!(body["upstream_port"], 8443);
+        assert_eq!(body["upstream_weight"], 2);
         assert_eq!(
             body["extra_upstreams"],
-            json!([{ "host": "backend2.internal", "port": 8444 }])
+            json!([{ "host": "backend2.internal", "port": 8444, "weight": 5 }])
         );
         assert_eq!(body["connect_timeout_ms"], 2000);
         assert_eq!(body["read_timeout_ms"], 15000);
@@ -3233,6 +3274,7 @@ mod tests {
             "trusted_proxies": ["10.1.0.1"],
             "ip_feeds": [],
             "threshold": 9,
+            "paranoia_level": 2,
             "rules": [{
                 "id": "custom-secret",
                 "category": "xss",
@@ -3283,6 +3325,9 @@ mod tests {
                 "upstream_port": 9999,
                 "score_threshold": 4,
                 "route_blocked_waf": true,
+                "trap_paths": ["/.env", "/wp-login.php"],
+                "auto_blacklist": true,
+                "blacklist_ttl_secs": 1800,
             },
             "response_inspection": {
                 "enabled": true,
@@ -3363,6 +3408,7 @@ mod tests {
         assert_eq!(state.settings.rate_limit.uri_requests_per_second, Some(10));
         assert_eq!(state.settings.rate_limit.uri_burst_size, Some(20));
         assert_eq!(state.settings.threshold, 9);
+        assert_eq!(state.settings.paranoia_level, 2);
         assert!(state.settings.alerting.enabled);
         assert_eq!(
             state.settings.alerting.webhook_url.as_deref(),
@@ -3376,6 +3422,12 @@ mod tests {
             vec!["waf".to_string(), "response_leak".to_string()]
         );
         assert!(state.settings.alerting.alert_new_ip);
+        assert!(state.settings.honeypot.auto_blacklist);
+        assert_eq!(state.settings.honeypot.blacklist_ttl_secs, Some(1800));
+        assert_eq!(
+            state.settings.honeypot.trap_paths,
+            vec!["/.env".to_string(), "/wp-login.php".to_string()]
+        );
         assert_eq!(state.settings.mode, crate::state::WafMode::Monitor);
         assert_eq!(state.settings.max_request_body_bytes, Some(1_048_576));
         let loopback: std::net::IpAddr = "127.0.0.1".parse().expect("parse loopback");
@@ -4375,5 +4427,53 @@ mod tests {
                 .and_then(|t| t.client_key_pem.as_deref())
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn crs_import_requires_auth_csrf_and_reports_skipped_rules() {
+        let app = TestApp::new("crs-import");
+        let content = "SecRule REQUEST_URI \"@rx ^/admin\" \"id:920350,phase:1,deny,severity:'CRITICAL',t:urlDecodeUni,t:lowercase,tag:'attack-protocol',tag:'paranoia-level/2'\"\nSecRule ARGS \"@detectSQLi\" \"id:942100,phase:2,deny\"\n";
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/crs/import",
+            Some(json!({ "content": content })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (cookie, csrf) = app.authenticated().await;
+        let (status, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/crs/import",
+            Some(json!({ "content": content })),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/crs/import",
+            Some(json!({ "content": content })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["imported"], 1);
+        assert_eq!(body["rules"][0]["id"], "crs-920350");
+        assert_eq!(body["rules"][0]["paranoia_level"], 2);
+        assert_eq!(body["rules"][0]["crs_id"], 920350);
+        assert_eq!(
+            body["rules"][0]["transforms"],
+            json!(["url_decode_uni", "lowercase"])
+        );
+        assert_eq!(body["skipped"].as_array().map(Vec::len), Some(1));
     }
 }

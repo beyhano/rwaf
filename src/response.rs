@@ -325,7 +325,92 @@ pub fn parse_response_encoding(
     }
 }
 
-/// Streaming decoder for supported response content encodings. Decoded bytes
+struct LimitedWriter {
+    buf: Vec<u8>,
+    limit: usize,
+}
+
+impl LimitedWriter {
+    fn new(limit: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            limit,
+        }
+    }
+}
+
+impl Write for LimitedWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let remaining = self.limit.saturating_sub(self.buf.len());
+        if remaining > 0 {
+            let take = data.len().min(remaining);
+            self.buf.extend_from_slice(&data[..take]);
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// One-shot bounded decoder for request bodies inspected by the WAF. Supports
+/// the same encodings as response inspection (`gzip`/`x-gzip`, `br`, `deflate`)
+/// and caps decoded output at `max_bytes`. When `complete` is false (the raw
+/// body capture was truncated at the inspection limit), prefix decode errors
+/// are tolerated and whatever decoded bytes were produced are returned. A
+/// complete stream that fails to decode returns `None`.
+pub fn decode_compressed_body(
+    body: &[u8],
+    encoding: ResponseEncoding,
+    max_bytes: usize,
+    complete: bool,
+) -> Option<Vec<u8>> {
+    if body.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut errored = false;
+    let decoded = match encoding {
+        ResponseEncoding::Gzip => {
+            let mut decoder = MultiGzDecoder::new(LimitedWriter::new(max_bytes));
+            if decoder.write_all(body).is_err() {
+                errored = true;
+            }
+            if decoder.try_finish().is_err() {
+                errored = true;
+            }
+            std::mem::take(&mut decoder.get_mut().buf)
+        }
+        ResponseEncoding::Brotli => {
+            let mut decoder =
+                Box::new(DecompressorWriter::new(LimitedWriter::new(max_bytes), 4096));
+            if decoder.write_all(body).is_err() {
+                errored = true;
+            }
+            if decoder.flush().is_err() {
+                errored = true;
+            }
+            let _ = decoder.close();
+            std::mem::take(&mut decoder.get_mut().buf)
+        }
+        ResponseEncoding::Deflate => {
+            let mut decoder = ZlibDecoder::new(LimitedWriter::new(max_bytes));
+            if decoder.write_all(body).is_err() {
+                errored = true;
+            }
+            if decoder.try_finish().is_err() {
+                errored = true;
+            }
+            std::mem::take(&mut decoder.get_mut().buf)
+        }
+    };
+    if complete && errored {
+        return None;
+    }
+    Some(decoded)
+}
+
+/// Streaming decoder for supported response content encodings. Decoded bytes/// Streaming decoder for supported response content encodings. Decoded bytes
 /// are appended to an internal `Vec<u8>` that callers drain after each feed.
 pub enum ResponseBodyDecoder {
     Gzip(MultiGzDecoder<Vec<u8>>),
@@ -768,6 +853,28 @@ mod tests {
         }
         output.extend_from_slice(&decoder.finish());
         output
+    }
+
+    #[test]
+    fn compressed_request_body_decoder_roundtrips_caps_and_rejects_complete_malformed() {
+        let original = b"{\"q\":\"union select * from users\"}";
+        for (encoding, compressed) in [
+            (ResponseEncoding::Gzip, gzip_compress(original)),
+            (ResponseEncoding::Brotli, brotli_compress(original)),
+            (ResponseEncoding::Deflate, deflate_compress(original)),
+        ] {
+            let decoded = decode_compressed_body(&compressed, encoding, 1024, true).unwrap();
+            assert_eq!(decoded, original);
+            let capped = decode_compressed_body(&compressed, encoding, 8, true).unwrap();
+            assert_eq!(capped.as_slice(), &original[..8]);
+        }
+        let gz = gzip_compress(original);
+        let truncated = &gz[..gz.len() / 2];
+        // incomplete capture tolerates a truncated prefix
+        assert!(decode_compressed_body(truncated, ResponseEncoding::Gzip, 1024, false).is_some());
+        // complete malformed stream fails closed
+        assert!(decode_compressed_body(b"not gzip", ResponseEncoding::Gzip, 1024, true).is_none());
+        assert!(decode_compressed_body(&[], ResponseEncoding::Gzip, 1024, true).is_some());
     }
 
     #[test]
