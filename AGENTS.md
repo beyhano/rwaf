@@ -131,7 +131,13 @@ Single process, single binary:
      route matching paths with reason `honeypot_trap`; optional `auto_blacklist`
      adds the client IP to a `DynamicGuard` in-memory ban (`blacklist_ttl_secs`,
      default 3600, `null` = until restart) and banned clients get `403` reason
-     `honeypot_ban` (allowlist takes precedence).
+     `honeypot_ban` (allowlist takes precedence). Optional embedded decoy server
+     (`honeypot.embedded_server.enabled`, `listen` default `127.0.0.1:9999`,
+     selected via `honeypot.use_embedded`) is managed live by
+     `src/honeypot.rs` (`HoneypotController` + background `server_loop` started in
+     `main`); it serves only a static decoy page, records hit/last-hit stats,
+     reports status via `GET /api/honeypot/status`, and starts/stops/rebinds
+     through `Runtime::apply` without restart.
    - Upstream selection (`upstream_peer`): selected default/path pool picks a
      smooth weighted round-robin healthy endpoint (`ProxyHost.upstream_weight` /
      `PathRoute.upstream_weight` and `UpstreamTarget.weight`, 1–1000), applies
@@ -288,7 +294,7 @@ items.
 | File | Responsibility |
 | --- | --- |
 | `src/lib.rs` | Crate root, `#![forbid(unsafe_code)]`, module declarations |
-| `src/main.rs` | `#![forbid(unsafe_code)]`, tracing JSON init, config load, store/runtime init, web + admin server start, background runtime tasks (ACME renewal, health checks, state-file watcher, SIGHUP reload), Pingora server + HTTP/HTTPS dynamic SNI listeners |
+| `src/main.rs` | `#![forbid(unsafe_code)]`, tracing JSON init, config load, store/runtime init, web + admin server start, background runtime tasks (ACME renewal, health checks, state-file watcher, SIGHUP reload, embedded honeypot server loop), Pingora server + HTTP/HTTPS dynamic SNI listeners |
 | `src/config.rs` | Bootstrap JSON config (`serde`, `deny_unknown_fields`), validation, `ConfigError` |
 | `src/state.rs` | Persisted `AppState` model (admin, hosts with enabled/path routes/upstream weight/HTTP2/TLS/HTTP health check, certificates, WAF/request-header/honeypot/GeoIP/challenge/security/response-inspection/alerting settings, ACME account settings/credentials), defaults, validation |
 | `src/store.rs` | `StateStore` trait, JSON and redb backends, atomic writes, `0600` permissions, `open_store` |
@@ -299,6 +305,7 @@ items.
 | `src/feeds.rs` | Remote IP threat feed parsing (`spamhaus_drop`/`plain`), conditional HTTPS fetch, last-good cache status, manual/background refresh loop and live guard updates |
 | `src/syslog.rs` | Optional async syslog sink (UDP/TCP/TLS, RFC5424/JSON), settings apply, tracing tee writer, structured request log forwarding |
 | `src/icap.rs` | ICAP REQMOD/RESPMOD protocol parser/builder, async/sync client exchange, live client settings service, built-in ICAP server loop with WAF/response-leak handling |
+| `src/honeypot.rs` | Embedded decoy honeypot HTTP listener controller/lifecycle (live start/stop/rebind, static decoy page, hit counters, status) |
 | `src/admin.rs` | Admin Axum router/listener: setup/login/logout, sessions, CSRF, login rate limit, hosts/certificates/settings API, routing status API, ACME settings API, logs/analytics/export API, alert history/test API, embedded SPA assets |
 | `src/acme.rs` | ACME account management, HTTP-01 issuance order flow, certificate status updates, renewal check/loop |
 | `src/update.rs` | Version constant usage, GitHub release check, platform asset mapping, archive binary extraction, atomic binary replacement (self-update), `restarting` result flag |

@@ -5,6 +5,7 @@ use crate::certs::{CertStore, CertsError};
 use crate::challenges::AcmeChallenges;
 use crate::config::{AcmeConfig, GeoIpConfig};
 use crate::geoip::{DynamicGeoIp, GeoIpDb, GeoIpError};
+use crate::honeypot::HoneypotController;
 use crate::icap::IcapService;
 use crate::js_challenge::JsChallengeEngine;
 use crate::logs::{DEFAULT_RING_CAPACITY, LogStore};
@@ -161,6 +162,7 @@ pub struct Runtime {
     pub store: Arc<dyn StateStore>,
     pub syslog: Arc<SyslogSink>,
     pub icap: Arc<IcapService>,
+    pub honeypot: HoneypotController,
     pub ip_feed_refresh_lock: tokio::sync::Mutex<()>,
     write_lock: Mutex<()>,
 }
@@ -253,6 +255,8 @@ impl Runtime {
         syslog.apply_settings(&state.settings.syslog);
         let icap = Arc::new(IcapService::new());
         icap.apply_settings(&state.settings.icap);
+        let honeypot = HoneypotController::new();
+        honeypot.apply_settings(&state.settings.honeypot.embedded_server);
 
         Ok(Self {
             state: Arc::new(ArcSwap::from_pointee(state)),
@@ -268,6 +272,7 @@ impl Runtime {
             store,
             syslog,
             icap,
+            honeypot,
             ip_feed_refresh_lock: tokio::sync::Mutex::new(()),
             write_lock: Mutex::new(()),
         })
@@ -382,6 +387,8 @@ impl Runtime {
         self.alerts.apply_settings(&new_state.settings.alerting);
         self.syslog.apply_settings(&new_state.settings.syslog);
         self.icap.apply_settings(&new_state.settings.icap);
+        self.honeypot
+            .apply_settings(&new_state.settings.honeypot.embedded_server);
         self.state.store(Arc::new(new_state));
         Ok(())
     }

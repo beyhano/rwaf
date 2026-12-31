@@ -6,7 +6,7 @@ use ipnet::IpNet;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 
 /// Single IP address or CIDR network prefix (IPv4 or IPv6).
@@ -236,6 +236,28 @@ fn default_paranoia_level() -> u8 {
 }
 
 pub const DEFAULT_HONEYPOT_BLACKLIST_TTL_SECS: u64 = 3600;
+pub const DEFAULT_EMBEDDED_HONEYPOT_LISTEN: &str = "127.0.0.1:9999";
+
+fn default_embedded_honeypot_listen() -> String {
+    DEFAULT_EMBEDDED_HONEYPOT_LISTEN.to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmbeddedHoneypotSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_embedded_honeypot_listen")]
+    pub listen: String,
+}
+
+impl Default for EmbeddedHoneypotSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            listen: default_embedded_honeypot_listen(),
+        }
+    }
+}
 pub const MAX_HONEYPOT_BLACKLIST_TTL_SECS: u64 = 2_592_000;
 pub const MAX_HONEYPOT_TRAP_PATHS: usize = 64;
 
@@ -272,6 +294,10 @@ pub struct HoneypotSettings {
     pub auto_blacklist: bool,
     #[serde(default = "default_honeypot_blacklist_ttl_secs")]
     pub blacklist_ttl_secs: Option<u64>,
+    #[serde(default)]
+    pub use_embedded: bool,
+    #[serde(default)]
+    pub embedded_server: EmbeddedHoneypotSettings,
 }
 
 impl Default for HoneypotSettings {
@@ -286,7 +312,40 @@ impl Default for HoneypotSettings {
             trap_paths: default_honeypot_trap_paths(),
             auto_blacklist: false,
             blacklist_ttl_secs: default_honeypot_blacklist_ttl_secs(),
+            use_embedded: false,
+            embedded_server: EmbeddedHoneypotSettings::default(),
         }
+    }
+}
+
+impl HoneypotSettings {
+    /// Resolves the effective honeypot upstream target, including the built-in
+    /// decoy server when `use_embedded` is enabled.
+    pub fn effective_target(&self) -> Option<(UpstreamScheme, String, u16)> {
+        if !self.enabled {
+            return None;
+        }
+        if self.use_embedded {
+            let addr: SocketAddr = self.embedded_server.listen.trim().parse().ok()?;
+            let host = if addr.ip().is_unspecified() {
+                if addr.is_ipv4() {
+                    "127.0.0.1".to_string()
+                } else {
+                    "::1".to_string()
+                }
+            } else {
+                addr.ip().to_string()
+            };
+            return Some((UpstreamScheme::Http, host, addr.port()));
+        }
+        if !self.upstream_host.trim().is_empty() && self.upstream_port > 0 {
+            return Some((
+                self.scheme,
+                self.upstream_host.trim().to_string(),
+                self.upstream_port,
+            ));
+        }
+        None
     }
 }
 
@@ -1982,7 +2041,28 @@ impl AppState {
                 "honeypot.score_threshold must be greater than 0 when set".to_string(),
             ));
         }
-        if settings.honeypot.enabled {
+        let embedded_listen = settings.honeypot.embedded_server.listen.trim();
+        let embedded_addr: SocketAddr = embedded_listen.parse().map_err(|_| {
+            StateError::Invalid(
+                "honeypot.embedded_server.listen must be a valid IP:port (for example 127.0.0.1:9999)"
+                    .to_string(),
+            )
+        })?;
+        if embedded_addr.port() == 0 {
+            return Err(StateError::Invalid(
+                "honeypot.embedded_server.listen port must be greater than 0".to_string(),
+            ));
+        }
+        if settings.honeypot.use_embedded
+            && settings.honeypot.enabled
+            && !settings.honeypot.embedded_server.enabled
+        {
+            return Err(StateError::Invalid(
+                "honeypot.use_embedded requires honeypot.embedded_server.enabled when honeypot routing is enabled"
+                    .to_string(),
+            ));
+        }
+        if settings.honeypot.enabled && !settings.honeypot.use_embedded {
             validate_upstream_host_value(&settings.honeypot.upstream_host, "honeypot")?;
             if settings.honeypot.upstream_port == 0 {
                 return Err(StateError::Invalid(
@@ -3038,6 +3118,12 @@ mod tests {
             legacy.honeypot.blacklist_ttl_secs,
             Some(DEFAULT_HONEYPOT_BLACKLIST_TTL_SECS)
         );
+        assert!(!legacy.honeypot.use_embedded);
+        assert!(!legacy.honeypot.embedded_server.enabled);
+        assert_eq!(
+            legacy.honeypot.embedded_server.listen,
+            DEFAULT_EMBEDDED_HONEYPOT_LISTEN
+        );
         assert!(legacy.response_inspection.enabled);
         assert!(legacy.response_inspection.hide_upstream_errors);
         assert!(legacy.response_inspection.inspect_body_leaks);
@@ -3139,6 +3225,61 @@ mod tests {
         hp_ok_traps.settings.honeypot.auto_blacklist = true;
         hp_ok_traps.settings.honeypot.blacklist_ttl_secs = Some(60);
         assert!(hp_ok_traps.validate().is_ok());
+
+        // Embedded honeypot server validation and effective target resolution.
+        let mut hp_embedded_missing_server = valid_state();
+        hp_embedded_missing_server.settings.honeypot = HoneypotSettings {
+            enabled: true,
+            use_embedded: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            hp_embedded_missing_server.validate(),
+            Err(StateError::Invalid(_))
+        ));
+
+        for bad_listen in ["", "not-an-address", "127.0.0.1:0", "127.0.0.1"] {
+            let mut hp_bad_listen = valid_state();
+            hp_bad_listen.settings.honeypot.embedded_server = EmbeddedHoneypotSettings {
+                enabled: true,
+                listen: bad_listen.to_string(),
+            };
+            assert!(
+                matches!(hp_bad_listen.validate(), Err(StateError::Invalid(_))),
+                "expected listen '{bad_listen}' to be rejected"
+            );
+        }
+
+        let mut hp_embedded_ok = valid_state();
+        hp_embedded_ok.settings.honeypot = HoneypotSettings {
+            enabled: true,
+            use_embedded: true,
+            embedded_server: EmbeddedHoneypotSettings {
+                enabled: true,
+                listen: "127.0.0.1:9999".to_string(),
+            },
+            ..Default::default()
+        };
+        assert!(hp_embedded_ok.validate().is_ok());
+        assert_eq!(
+            hp_embedded_ok.settings.honeypot.effective_target(),
+            Some((UpstreamScheme::Http, "127.0.0.1".to_string(), 9999))
+        );
+        let mut hp_unspecified = hp_embedded_ok.settings.honeypot.clone();
+        hp_unspecified.embedded_server.listen = "0.0.0.0:9998".to_string();
+        assert_eq!(
+            hp_unspecified.effective_target(),
+            Some((UpstreamScheme::Http, "127.0.0.1".to_string(), 9998))
+        );
+        let mut hp_external = hp_ok_traps.settings.honeypot.clone();
+        hp_external.use_embedded = false;
+        assert_eq!(
+            hp_external.effective_target(),
+            Some((UpstreamScheme::Http, "127.0.0.1".to_string(), 9999))
+        );
+        let mut hp_disabled = hp_external.clone();
+        hp_disabled.enabled = false;
+        assert_eq!(hp_disabled.effective_target(), None);
 
         // Response inspection validation.
         for bad_max in [

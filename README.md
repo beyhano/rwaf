@@ -125,7 +125,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.13.0`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.13.5`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -140,7 +140,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.13.0` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.13.5` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -222,11 +222,15 @@ On Linux, `./dev.sh` builds (debug by default, `--release` supported), applies
      count); values apply globally to upstream peers.
    - **Rate Limiting** — dedicated page for fast per-client-IP and per-path
      (client IP + host + path) GCRA limits, separate from WAF/settings.
+   - **Honeypot** — dedicated page for honeypot routing, trap paths,
+     auto-blacklist/TTL, target selection (external decoy or built-in decoy
+     server), live start/stop/listen controls for the embedded decoy, and a
+     status panel with running/error state, hit count and last-hit time.
    - **Settings** — anomaly threshold, CIDR
      allowlist/blocklist/trusted proxies, periodic **IP feeds** (Spamhaus DROP
      or plain IP/CIDR lists with refresh interval, status, manual refresh and
      allowlist override), rule mode/builtin categories/body
-     inspection, WAF custom rules, request header cleanup, honeypot routing,
+     inspection, WAF custom rules, request header cleanup,
      response protection (5xx hiding + body leak masking/monitoring), ACME
      account settings (email/directory URL), GeoIP
      country rules, JS challenge policy, response security headers, alerting,
@@ -369,7 +373,14 @@ sync with any config schema change (see `AGENTS.md`).
   matching paths with reason `honeypot_trap`. Optional `auto_blacklist` adds a
   triggering client IP to an in-memory ban for `blacklist_ttl_secs` (default
   3600, `null` = until restart); banned clients get `403` reason `honeypot_ban`
-  and allowlisted IPs remain exempt. Large streaming
+  and allowlisted IPs remain exempt. The **Honeypot** admin page also manages an
+  optional built-in decoy server (`honeypot.embedded_server.enabled`,
+  `honeypot.embedded_server.listen`, default `127.0.0.1:9999`); select it as the
+  target with `honeypot.use_embedded` to run it without an external decoy.
+  The listener starts/stops live (no restart), serves only a static decoy login
+  page, exposes hit count/last hit/running/error state via
+  `GET /api/honeypot/status`, and binds loopback by default (use `0.0.0.0` only
+  behind a firewall). Large streaming
   bodies inspected after upstream selection still return `403` on a body WAF
   hit (pre-read body decisions up to the retry buffer can route to honeypot).
 - **Response protection:** `settings.response_inspection` controls outbound
@@ -508,7 +519,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.13.0    # pin a release
+sh ./install.sh --version v0.13.5    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -535,7 +546,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.13.0
+.\install.ps1 -Version v0.13.5
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -574,7 +585,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.13.0 && git push origin v0.13.0`.
+- Create a release: `git tag v0.13.5 && git push origin v0.13.5`.
 
 ## Troubleshooting
 

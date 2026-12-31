@@ -190,6 +190,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let _sighup_handle =
         background_runtime.spawn(rwaf::runtime::sighup_reload_loop(Arc::clone(&runtime)));
     let _log_handle = background_runtime.spawn(rwaf::logs::writer_loop(log_writer));
+    let _honeypot_handle =
+        background_runtime.spawn(rwaf::honeypot::server_loop(runtime.honeypot.clone()));
 
     let mut server = Server::new(Some(Opt::parse_args())).map_err(|err| {
         tracing::error!(error = %err, "pingora server init failed");

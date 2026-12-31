@@ -1,6 +1,12 @@
 # rwaf Roadmap
 
-Status as of v0.13.0 (2026-12-31).
+Status as of v0.13.5 (2026-12-31).
+
+## Completed in v0.13.5 — built-in honeypot server
+
+- [x] Embedded static decoy HTTP listener managed live from Admin → Honeypot
+  (start/stop/rebind, status/hits/last hit, loopback default), selectable as
+  honeypot target (`use_embedded`); external decoy support preserved.
 
 ## Completed
 

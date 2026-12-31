@@ -1410,6 +1410,14 @@ async fn import_crs_rules(
     Ok(Json(crate::crs::import_crs(&request.content)))
 }
 
+async fn honeypot_status(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<crate::honeypot::HoneypotServerStatus>, ApiError> {
+    require_admin(&state, &headers)?;
+    Ok(Json(state.runtime.honeypot.status()))
+}
+
 async fn get_ip_feed_status(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
@@ -1504,6 +1512,7 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
         .route("/api/certificates/{id}", delete(delete_certificate))
         .route("/api/settings", get(get_settings).put(update_settings))
         .route("/api/crs/import", post(import_crs_rules))
+        .route("/api/honeypot/status", get(honeypot_status))
         .route(
             "/api/acme/settings",
             get(get_acme_settings).put(update_acme_settings),
@@ -3328,6 +3337,11 @@ mod tests {
                 "trap_paths": ["/.env", "/wp-login.php"],
                 "auto_blacklist": true,
                 "blacklist_ttl_secs": 1800,
+                "use_embedded": false,
+                "embedded_server": {
+                    "enabled": false,
+                    "listen": "127.0.0.1:9999",
+                },
             },
             "response_inspection": {
                 "enabled": true,
@@ -3424,6 +3438,12 @@ mod tests {
         assert!(state.settings.alerting.alert_new_ip);
         assert!(state.settings.honeypot.auto_blacklist);
         assert_eq!(state.settings.honeypot.blacklist_ttl_secs, Some(1800));
+        assert!(!state.settings.honeypot.use_embedded);
+        assert!(!state.settings.honeypot.embedded_server.enabled);
+        assert_eq!(
+            state.settings.honeypot.embedded_server.listen,
+            "127.0.0.1:9999"
+        );
         assert_eq!(
             state.settings.honeypot.trap_paths,
             vec!["/.env".to_string(), "/wp-login.php".to_string()]
@@ -4475,5 +4495,36 @@ mod tests {
             json!(["url_decode_uni", "lowercase"])
         );
         assert_eq!(body["skipped"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[tokio::test]
+    async fn honeypot_status_endpoint_requires_auth_and_reports_stopped_state() {
+        let app = TestApp::new("honeypot-status");
+        let (status, _, _) = send(
+            &app.app,
+            Method::GET,
+            "/api/honeypot/status",
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (cookie, _csrf) = app.authenticated().await;
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/honeypot/status",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["running"], false);
+        assert_eq!(body["listen"], "127.0.0.1:9999");
+        assert_eq!(body["hits"], 0);
+        assert!(body.get("error").is_none_or(|v| v.is_null()));
     }
 }

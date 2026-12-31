@@ -115,6 +115,24 @@ fn maybe_auto_blacklist(
     }
 }
 
+/// Selects the honeypot upstream target (external decoy or built-in server)
+/// and binds it to the request context. Returns `false` when no usable target
+/// is configured.
+fn engage_honeypot_target(ctx: &mut RequestCtx, honeypot: &HoneypotSettings) -> bool {
+    match honeypot.effective_target() {
+        Some(target) => {
+            ctx.route_to_honeypot = true;
+            ctx.honeypot_target = Some(target);
+            true
+        }
+        None => {
+            ctx.route_to_honeypot = false;
+            ctx.honeypot_target = None;
+            false
+        }
+    }
+}
+
 fn normalized_host_key(host_header: Option<&str>) -> String {
     let Some(raw) = host_header else {
         return String::new();
@@ -1214,13 +1232,8 @@ impl ProxyHttp for RwafProxy {
         if !allowlisted
             && honeypot.enabled
             && honeypot_trap_matches(&req_path, &honeypot.trap_paths)
+            && engage_honeypot_target(ctx, &honeypot)
         {
-            ctx.route_to_honeypot = true;
-            ctx.honeypot_target = Some((
-                honeypot.scheme,
-                honeypot.upstream_host.clone(),
-                honeypot.upstream_port,
-            ));
             ctx.log_action = LogAction::Honeypot;
             ctx.log_reason = "honeypot_trap";
             maybe_auto_blacklist(&self.guard, &honeypot, client_ip);
@@ -1269,13 +1282,10 @@ impl ProxyHttp for RwafProxy {
             ctx.risk_score = verdict.score;
             ctx.matched_rules = verdict.matched;
             if verdict.blocked {
-                if honeypot.enabled && honeypot.route_blocked_waf {
-                    ctx.route_to_honeypot = true;
-                    ctx.honeypot_target = Some((
-                        honeypot.scheme,
-                        honeypot.upstream_host.clone(),
-                        honeypot.upstream_port,
-                    ));
+                if honeypot.enabled
+                    && honeypot.route_blocked_waf
+                    && engage_honeypot_target(ctx, &honeypot)
+                {
                     ctx.log_action = LogAction::Honeypot;
                     ctx.log_reason = "honeypot";
                     maybe_auto_blacklist(&self.guard, &honeypot, client_ip);
@@ -1416,13 +1426,10 @@ impl ProxyHttp for RwafProxy {
                         ctx.risk_score = body_verdict.score;
                         ctx.matched_rules = body_verdict.matched;
                         if body_verdict.blocked {
-                            if honeypot.enabled && honeypot.route_blocked_waf {
-                                ctx.route_to_honeypot = true;
-                                ctx.honeypot_target = Some((
-                                    honeypot.scheme,
-                                    honeypot.upstream_host.clone(),
-                                    honeypot.upstream_port,
-                                ));
+                            if honeypot.enabled
+                                && honeypot.route_blocked_waf
+                                && engage_honeypot_target(ctx, &honeypot)
+                            {
                                 ctx.log_action = LogAction::Honeypot;
                                 ctx.log_reason = "honeypot";
                                 maybe_auto_blacklist(&self.guard, &honeypot, client_ip);
@@ -1482,13 +1489,8 @@ impl ProxyHttp for RwafProxy {
                 && honeypot
                     .score_threshold
                     .is_some_and(|threshold| ctx.risk_score >= threshold)
+                && engage_honeypot_target(ctx, &honeypot)
             {
-                ctx.route_to_honeypot = true;
-                ctx.honeypot_target = Some((
-                    honeypot.scheme,
-                    honeypot.upstream_host.clone(),
-                    honeypot.upstream_port,
-                ));
                 ctx.log_action = LogAction::Honeypot;
                 ctx.log_reason = "honeypot";
                 maybe_auto_blacklist(&self.guard, &honeypot, client_ip);

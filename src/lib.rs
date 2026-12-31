@@ -13,6 +13,7 @@ pub mod config;
 pub mod crs;
 pub mod feeds;
 pub mod geoip;
+pub mod honeypot;
 pub mod icap;
 pub mod js_challenge;
 pub mod logs;

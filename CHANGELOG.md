@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.13.5] - 2026-12-31
+
+### Added
+
+- **Built-in honeypot decoy server and dedicated Honeypot admin page:** new
+  persisted `honeypot.embedded_server` (`enabled`, `listen`, default
+  `127.0.0.1:9999`) and `honeypot.use_embedded` allow routing suspicious or
+  WAF-blocked traffic to an embedded static decoy listener managed inside the
+  rwaf process. The server starts, stops, and rebinds live through a background
+  watch task (`Runtime::apply`), serves only a static decoy login page, tracks
+  hits and last-hit timestamps, and reports running/error status through
+  `GET /api/honeypot/status`. New **Honeypot** nav page moves routing/trap
+  path/auto-blacklist controls out of Settings and adds target selection,
+  live built-in server start/stop controls, bind address, status panel, and
+  TR/DE translations. External decoy targets remain unchanged. Validation
+  rejects invalid listen addresses and built-in targets selected while the
+  embedded server is disabled.
+
+- Version bumped to `0.13.5` across `Cargo.toml`, `Cargo.lock`, `README.md`, `install.sh`, and `roadmap.md`.
+
 ## [0.13.0] - 2026-12-31
 
 ### Added

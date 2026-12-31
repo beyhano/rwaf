@@ -784,7 +784,34 @@
       "Failed to import CRS rules.": "CRS kuralları içe aktarılamadı.",
       "Imported {added} rules ({skipped} lines skipped{dupes}). Review and save settings to apply.": "{added} kural içe aktarıldı ({skipped} satır atlandı{dupes}). İnceleyip uygulamak için ayarları kaydedin.",
       "Upstream HTTP/2 (gRPC/h2c)": "Upstream HTTP/2 (gRPC/h2c)",
-      "Use HTTP/2 to the upstream pool (strict h2 for gRPC; TLS uses ALPN h2).": "Upstream havuzuna HTTP/2 kullanır (gRPC için katı h2; TLS ALPN h2 kullanır)."
+      "Use HTTP/2 to the upstream pool (strict h2 for gRPC; TLS uses ALPN h2).": "Upstream havuzuna HTTP/2 kullanır (gRPC için katı h2; TLS ALPN h2 kullanır).",
+      "Route suspicious or WAF-blocked traffic to an external decoy or the built-in honeypot server.": "Şüpheli veya WAF tarafından engellenen trafiği harici bir decoy'a ya da gömülü honeypot sunucusuna yönlendirin.",
+      "Built-in honeypot server": "Gömülü honeypot sunucusu",
+      "Honeypot settings saved.": "Honeypot ayarları kaydedildi.",
+      "Failed to save honeypot settings.": "Honeypot ayarları kaydedilemedi.",
+      "Failed to load honeypot settings.": "Honeypot ayarları yüklenemedi.",
+      "Loading honeypot…": "Honeypot yükleniyor…",
+      "Server status": "Sunucu durumu",
+      "Running": "Çalışıyor",
+      "Stopped": "Durduruldu",
+      "Error": "Hata",
+      "Listen": "Dinleme adresi",
+      "Hits": "İsabet",
+      "Last hit": "Son isabet",
+      "Never": "Hiç",
+      "Refresh status": "Durumu yenile",
+      "Honeypot target": "Honeypot hedefi",
+      "Use built-in decoy server as honeypot target": "Honeypot hedefi olarak gömülü decoy sunucusunu kullan",
+      "Route honeypot traffic to the embedded decoy listener instead of an external server.": "Honeypot trafiğini harici sunucu yerine gömülü decoy dinleyicisine yönlendirir.",
+      "Run built-in honeypot server": "Gömülü honeypot sunucusunu çalıştır",
+      "Start/stop the built-in decoy listener. Changes apply live when settings are saved.": "Gömülü decoy dinleyicisini başlat/durdur. Değişiklikler ayarlar kaydedilince canlı uygulanır.",
+      "Bind address IP:port. Prefer 127.0.0.1; use 0.0.0.0 only behind a firewall.": "Bağlanma adresi IP:port. 127.0.0.1 tercih edin; 0.0.0.0 yalnızca güvenlik duvarı arkasında kullanın.",
+      "Listen address": "Dinleme adresi",
+      "Listen address must be in IP:port format (e.g. 127.0.0.1:9999).": "Dinleme adresi IP:port biçiminde olmalıdır (ör. 127.0.0.1:9999).",
+      "Built-in decoy target requires the built-in honeypot server to be enabled.": "Gömülü decoy hedefi için gömülü honeypot sunucusu etkin olmalıdır.",
+      "External decoy target": "Harici decoy hedefi",
+      "Save honeypot settings": "Honeypot ayarlarını kaydet",
+      "Failed to load honeypot status.": "Honeypot durumu yüklenemedi."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -1551,7 +1578,34 @@
       "Failed to import CRS rules.": "CRS-Regeln konnten nicht importiert werden.",
       "Imported {added} rules ({skipped} lines skipped{dupes}). Review and save settings to apply.": "{added} Regeln importiert ({skipped} Zeilen übersprungen{dupes}). Prüfen und Einstellungen zum Anwenden speichern.",
       "Upstream HTTP/2 (gRPC/h2c)": "Upstream-HTTP/2 (gRPC/h2c)",
-      "Use HTTP/2 to the upstream pool (strict h2 for gRPC; TLS uses ALPN h2).": "Verwendet HTTP/2 zum Upstream-Pool (strenges h2 für gRPC; TLS nutzt ALPN h2)."
+      "Use HTTP/2 to the upstream pool (strict h2 for gRPC; TLS uses ALPN h2).": "Verwendet HTTP/2 zum Upstream-Pool (strenges h2 für gRPC; TLS nutzt ALPN h2).",
+      "Route suspicious or WAF-blocked traffic to an external decoy or the built-in honeypot server.": "Leiten Sie verdächtigen oder von der WAF blockierten Verkehr zu einem externen Decoy oder dem integrierten Honeypot-Server.",
+      "Built-in honeypot server": "Integrierter Honeypot-Server",
+      "Honeypot settings saved.": "Honeypot-Einstellungen gespeichert.",
+      "Failed to save honeypot settings.": "Honeypot-Einstellungen konnten nicht gespeichert werden.",
+      "Failed to load honeypot settings.": "Honeypot-Einstellungen konnten nicht geladen werden.",
+      "Loading honeypot…": "Honeypot wird geladen…",
+      "Server status": "Serverstatus",
+      "Running": "Läuft",
+      "Stopped": "Gestoppt",
+      "Error": "Fehler",
+      "Listen": "Listen-Adresse",
+      "Hits": "Treffer",
+      "Last hit": "Letzter Treffer",
+      "Never": "Nie",
+      "Refresh status": "Status aktualisieren",
+      "Honeypot target": "Honeypot-Ziel",
+      "Use built-in decoy server as honeypot target": "Integrierten Decoy-Server als Honeypot-Ziel verwenden",
+      "Route honeypot traffic to the embedded decoy listener instead of an external server.": "Leitet Honeypot-Verkehr anstelle eines externen Servers an den integrierten Decoy-Listener.",
+      "Run built-in honeypot server": "Integrierten Honeypot-Server ausführen",
+      "Start/stop the built-in decoy listener. Changes apply live when settings are saved.": "Startet/stoppt den integrierten Decoy-Listener. Änderungen werden beim Speichern live angewendet.",
+      "Bind address IP:port. Prefer 127.0.0.1; use 0.0.0.0 only behind a firewall.": "Bind-Adresse IP:port. Bevorzugen Sie 127.0.0.1; verwenden Sie 0.0.0.0 nur hinter einer Firewall.",
+      "Listen address": "Listen-Adresse",
+      "Listen address must be in IP:port format (e.g. 127.0.0.1:9999).": "Die Listen-Adresse muss im Format IP:port sein (z. B. 127.0.0.1:9999).",
+      "Built-in decoy target requires the built-in honeypot server to be enabled.": "Das integrierte Decoy-Ziel erfordert einen aktivierten integrierten Honeypot-Server.",
+      "External decoy target": "Externes Decoy-Ziel",
+      "Save honeypot settings": "Honeypot-Einstellungen speichern",
+      "Failed to load honeypot status.": "Honeypot-Status konnte nicht geladen werden."
     }
   };
 
@@ -2189,6 +2243,7 @@
       "health-checks",
       "pooling",
       "rate-limit",
+      "honeypot",
       "certificates",
       "logs",
       "settings",
@@ -2208,6 +2263,7 @@
     else if (target === "health-checks") renderHealthChecks(mount, seq);
     else if (target === "pooling") renderConnectionPooling(mount, seq);
     else if (target === "rate-limit") renderRateLimiting(mount, seq);
+    else if (target === "honeypot") renderHoneypot(mount, seq);
     else if (target === "certificates") renderCertificates(mount, seq);
     else if (target === "logs") renderLogs(mount, seq);
     else renderSettings(mount, seq);
@@ -6469,6 +6525,432 @@
     body.appendChild(form);
   }
 
+  async function renderHoneypot(mount, seq) {
+    mount.appendChild(
+      pageHeader(
+        "Traffic",
+        "Honeypot",
+        "Route suspicious or WAF-blocked traffic to an external decoy or the built-in honeypot server."
+      )
+    );
+    const body = el("div", { class: "view-body" });
+    mount.appendChild(body);
+    body.appendChild(loadingBlock("Loading honeypot…"));
+
+    let settings;
+    let serverStatus;
+    try {
+      const results = await Promise.all([api("/api/settings"), api("/api/honeypot/status")]);
+      settings = results[0];
+      serverStatus = results[1];
+    } catch (err) {
+      if (seq !== state.renderSeq || err.status === 401) return;
+      clear(body);
+      body.appendChild(
+        errorBlock(err.message || "Failed to load honeypot settings.", () => navigate("honeypot"))
+      );
+      return;
+    }
+    if (seq !== state.renderSeq) return;
+    clear(body);
+
+    const hpCfg = settings && settings.honeypot ? settings.honeypot : {};
+    const embeddedCfg =
+      hpCfg.embedded_server && typeof hpCfg.embedded_server === "object"
+        ? hpCfg.embedded_server
+        : {};
+
+    const statusBadgeSlot = el("span");
+    const statusListen = el("span", { class: "mono" });
+    const statusHits = el("span", { class: "mono" });
+    const statusLastHit = el("span", { class: "mono" });
+    const statusError = el("p", { class: "field-error", role: "alert", hidden: true });
+
+    function renderStatus(status) {
+      const s = status && typeof status === "object" ? status : {};
+      clear(statusBadgeSlot);
+      if (s.running) statusBadgeSlot.appendChild(badge("running", "ok"));
+      else if (s.error) statusBadgeSlot.appendChild(badge("error", "danger"));
+      else statusBadgeSlot.appendChild(badge("stopped", "neutral"));
+      statusListen.textContent = s.listen || embeddedCfg.listen || "-";
+      statusHits.textContent = s.hits != null ? String(s.hits) : "0";
+      statusLastHit.textContent = s.last_hit_unix
+        ? new Date(s.last_hit_unix * 1000).toLocaleString()
+        : t("Never");
+      if (s.error) {
+        statusError.textContent = s.error;
+        statusError.hidden = false;
+      } else {
+        statusError.textContent = "";
+        statusError.hidden = true;
+      }
+    }
+    renderStatus(serverStatus);
+
+    async function refreshStatus() {
+      try {
+        const status = await api("/api/honeypot/status");
+        if (seq !== state.renderSeq) return null;
+        serverStatus = status;
+        renderStatus(status);
+        return status;
+      } catch (err) {
+        if (err.status !== 401) {
+          statusError.textContent = err.message || t("Failed to load honeypot status.");
+          statusError.hidden = false;
+        }
+        return null;
+      }
+    }
+
+    async function refreshStatusAfterSave(expectedRunning) {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const status = await api("/api/honeypot/status");
+        if (seq !== state.renderSeq) return status;
+        serverStatus = status;
+        renderStatus(status);
+        if (status && status.error) return status;
+        if (status && Boolean(status.running) === expectedRunning) return status;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      return refreshStatus();
+    }
+
+    const statusPanel = el(
+      "section",
+      { class: "panel", "aria-labelledby": "hp-server-title" },
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Honeypot" }),
+          el("h2", { id: "hp-server-title", text: "Built-in honeypot server" })
+        ),
+        el("button", {
+          type: "button",
+          class: "btn btn-small",
+          text: "Refresh status",
+          onclick: () => refreshStatus(),
+        })
+      ),
+      el(
+        "div",
+        { class: "panel-body" },
+        el(
+          "div",
+          { class: "form-grid" },
+          field("Server status", statusBadgeSlot),
+          field("Listen", statusListen),
+          field("Hits", statusHits),
+          field("Last hit", statusLastHit)
+        ),
+        statusError
+      )
+    );
+    body.appendChild(statusPanel);
+
+    const hpEnabledCheckbox = el("input", { id: "hp-enabled", type: "checkbox" });
+    hpEnabledCheckbox.checked = Boolean(hpCfg.enabled);
+    const hpSchemeSelect = el(
+      "select",
+      { id: "hp-scheme" },
+      el("option", { value: "http", text: "http" }),
+      el("option", { value: "https", text: "https" })
+    );
+    hpSchemeSelect.value = hpCfg.scheme === "https" ? "https" : "http";
+    const hpHostInput = el("input", {
+      id: "hp-host",
+      type: "text",
+      spellcheck: false,
+      placeholder: "127.0.0.1",
+    });
+    hpHostInput.value = hpCfg.upstream_host || "";
+    const hpPortInput = el("input", {
+      id: "hp-port",
+      type: "number",
+      min: "1",
+      max: "65535",
+      step: "1",
+      placeholder: "9999",
+    });
+    if (hpCfg.upstream_port) hpPortInput.value = String(hpCfg.upstream_port);
+    const hpBlockedCheckbox = el("input", { id: "hp-blocked", type: "checkbox" });
+    hpBlockedCheckbox.checked = hpCfg.route_blocked_waf !== false;
+    const hpScoreInput = el("input", {
+      id: "hp-score",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "Disabled",
+    });
+    if (hpCfg.score_threshold != null) hpScoreInput.value = String(hpCfg.score_threshold);
+    const hpTrapPathsInput = el("textarea", {
+      id: "hp-trap-paths",
+      rows: "4",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "/.env\n/wp-login.php\n/.git/config",
+    });
+    hpTrapPathsInput.value = Array.isArray(hpCfg.trap_paths) ? hpCfg.trap_paths.join("\n") : "";
+    const hpAutoBlacklistCheckbox = el("input", { id: "hp-auto-blacklist", type: "checkbox" });
+    hpAutoBlacklistCheckbox.checked = Boolean(hpCfg.auto_blacklist);
+    const hpBlacklistTtlInput = el("input", {
+      id: "hp-blacklist-ttl",
+      type: "number",
+      min: "1",
+      max: "2592000",
+      step: "1",
+      placeholder: "3600",
+    });
+    if (hpCfg.blacklist_ttl_secs != null) {
+      hpBlacklistTtlInput.value = String(hpCfg.blacklist_ttl_secs);
+    }
+
+    const hpUseEmbeddedCheckbox = el("input", { id: "hp-use-embedded", type: "checkbox" });
+    hpUseEmbeddedCheckbox.checked = Boolean(hpCfg.use_embedded);
+    const hpEmbeddedEnabledCheckbox = el("input", {
+      id: "hp-embedded-enabled",
+      type: "checkbox",
+    });
+    hpEmbeddedEnabledCheckbox.checked = Boolean(embeddedCfg.enabled);
+    const hpListenInput = el("input", {
+      id: "hp-embedded-listen",
+      type: "text",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "127.0.0.1:9999",
+    });
+    hpListenInput.value = embeddedCfg.listen || "127.0.0.1:9999";
+
+    const externalTargetWrap = el(
+      "div",
+      { class: "form-section", hidden: hpUseEmbeddedCheckbox.checked },
+      el("h4", { class: "sub-title", text: "External decoy target" }),
+      el(
+        "div",
+        { class: "form-grid form-grid-upstream" },
+        field("Honeypot scheme", hpSchemeSelect),
+        field("Honeypot host", hpHostInput),
+        field("Honeypot port", hpPortInput)
+      )
+    );
+    hpUseEmbeddedCheckbox.addEventListener("change", () => {
+      externalTargetWrap.hidden = hpUseEmbeddedCheckbox.checked;
+    });
+
+    const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
+    const saveBtn = el("button", {
+      type: "submit",
+      class: "btn btn-primary",
+      text: "Save honeypot settings",
+    });
+    const revertBtn = el("button", {
+      type: "button",
+      class: "btn",
+      text: "Revert changes",
+      onclick: () => navigate("honeypot"),
+    });
+
+    const form = el(
+      "form",
+      { class: "panel settings-form", novalidate: true },
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Traffic" }),
+          el("h2", { text: "Honeypot routing" })
+        )
+      ),
+      el(
+        "div",
+        { class: "form-body" },
+        checkboxField(
+          "Enable honeypot routing",
+          hpEnabledCheckbox,
+          "Silently route suspicious or WAF-blocked traffic to an isolated decoy server instead of returning 403."
+        ),
+        checkboxField(
+          "Route blocked WAF hits to honeypot",
+          hpBlockedCheckbox,
+          "When enabled, WAF blocks are silently sent to the honeypot instead of returning 403."
+        ),
+        field(
+          "Honeypot score threshold",
+          hpScoreInput,
+          "Optional WAF risk score that routes suspicious traffic to the honeypot before blocking."
+        ),
+        field(
+          "Trap paths (one per line)",
+          hpTrapPathsInput,
+          "Paths that are immediately routed to the honeypot when requested (for example /.env or /.git/config)."
+        ),
+        checkboxField(
+          "Automatically blacklist honeypot hits",
+          hpAutoBlacklistCheckbox,
+          "Adds the client IP to an in-memory ban list when it triggers the honeypot."
+        ),
+        field(
+          "Blacklist TTL (seconds)",
+          hpBlacklistTtlInput,
+          "Leave empty for a permanent ban until restart (1–2592000 seconds when set)."
+        ),
+        el("h3", { class: "sub-title", text: "Honeypot target" }),
+        checkboxField(
+          "Use built-in decoy server as honeypot target",
+          hpUseEmbeddedCheckbox,
+          "Route honeypot traffic to the embedded decoy listener instead of an external server."
+        ),
+        externalTargetWrap,
+        checkboxField(
+          "Run built-in honeypot server",
+          hpEmbeddedEnabledCheckbox,
+          "Start/stop the built-in decoy listener. Changes apply live when settings are saved."
+        ),
+        field(
+          "Listen address",
+          hpListenInput,
+          "Bind address IP:port. Prefer 127.0.0.1; use 0.0.0.0 only behind a firewall."
+        ),
+        errorNode,
+        el("div", { class: "form-actions" }, revertBtn, saveBtn)
+      )
+    );
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setFieldError(errorNode, "");
+      const hpEnabled = hpEnabledCheckbox.checked;
+      const hpUseEmbedded = hpUseEmbeddedCheckbox.checked;
+      const hpEmbeddedEnabled = hpEmbeddedEnabledCheckbox.checked;
+      const listenRaw = hpListenInput.value.trim();
+      const host = hpHostInput.value.trim();
+      const portRaw = hpPortInput.value.trim();
+      const port = portRaw ? Number(portRaw) : 0;
+
+      const lastColon = listenRaw.lastIndexOf(":");
+      const listenPort = Number(listenRaw.slice(lastColon + 1));
+      if (
+        !listenRaw ||
+        lastColon <= 0 ||
+        !Number.isInteger(listenPort) ||
+        listenPort < 1 ||
+        listenPort > 65535
+      ) {
+        setFieldError(
+          errorNode,
+          "Listen address must be in IP:port format (e.g. 127.0.0.1:9999)."
+        );
+        hpListenInput.focus();
+        return;
+      }
+      if (hpEnabled && !hpUseEmbedded) {
+        if (!host) {
+          setFieldError(errorNode, "Honeypot host is required when honeypot routing is enabled.");
+          hpHostInput.focus();
+          return;
+        }
+        if (!portRaw || !Number.isInteger(port) || port < 1 || port > 65535) {
+          setFieldError(errorNode, "Honeypot port must be an integer between 1 and 65535.");
+          hpPortInput.focus();
+          return;
+        }
+      }
+      if (hpUseEmbedded && hpEnabled && !hpEmbeddedEnabled) {
+        setFieldError(
+          errorNode,
+          "Built-in decoy target requires the built-in honeypot server to be enabled."
+        );
+        hpEmbeddedEnabledCheckbox.focus();
+        return;
+      }
+      let hpScore = null;
+      if (hpScoreInput.value.trim() !== "") {
+        hpScore = Number(hpScoreInput.value.trim());
+        if (!Number.isInteger(hpScore) || hpScore < 1) {
+          setFieldError(
+            errorNode,
+            "Honeypot score threshold must be a positive integer or left empty."
+          );
+          hpScoreInput.focus();
+          return;
+        }
+      }
+      const splitLines = (value) =>
+        value
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+      const hpTrapPaths = splitLines(hpTrapPathsInput.value);
+      if (hpTrapPaths.length > 64) {
+        setFieldError(errorNode, "Honeypot trap paths must be at most 64 entries.");
+        hpTrapPathsInput.focus();
+        return;
+      }
+      for (const trapPath of hpTrapPaths) {
+        if (!trapPath.startsWith("/") || trapPath.length > 256 || /[\s?#]/.test(trapPath)) {
+          setFieldError(
+            errorNode,
+            tf(
+              "Honeypot trap path '{line}' must start with '/' and contain no whitespace, query, or fragment.",
+              { line: trapPath }
+            )
+          );
+          hpTrapPathsInput.focus();
+          return;
+        }
+      }
+      let hpBlacklistTtl = null;
+      if (hpBlacklistTtlInput.value.trim() !== "") {
+        hpBlacklistTtl = Number(hpBlacklistTtlInput.value.trim());
+        if (!Number.isInteger(hpBlacklistTtl) || hpBlacklistTtl < 1 || hpBlacklistTtl > 2592000) {
+          setFieldError(
+            errorNode,
+            "Honeypot blacklist TTL must be an integer between 1 and 2592000 seconds or left empty."
+          );
+          hpBlacklistTtlInput.focus();
+          return;
+        }
+      }
+
+      const honeypot = {
+        enabled: hpEnabled,
+        scheme: hpSchemeSelect.value === "https" ? "https" : "http",
+        upstream_host: host,
+        upstream_port: port,
+        score_threshold: hpScore,
+        route_blocked_waf: hpBlockedCheckbox.checked,
+        trap_paths: hpTrapPaths,
+        auto_blacklist: hpAutoBlacklistCheckbox.checked,
+        blacklist_ttl_secs: hpBlacklistTtl,
+        use_embedded: hpUseEmbedded,
+        embedded_server: {
+          enabled: hpEmbeddedEnabled,
+          listen: listenRaw,
+        },
+      };
+
+      setPending(saveBtn, true, "Saving…", "Save honeypot settings");
+      try {
+        await saveSettingsPatch({ honeypot });
+        toast("Honeypot settings saved.", "ok");
+        await refreshStatusAfterSave(hpEmbeddedEnabled);
+      } catch (err) {
+        if (err.status !== 401) {
+          setFieldError(errorNode, err.message || "Failed to save honeypot settings.");
+        }
+      } finally {
+        setPending(saveBtn, false, "Saving…", "Save honeypot settings");
+      }
+    });
+
+    body.appendChild(form);
+  }
+
   /* ---------- Settings ---------- */
 
   function buildSettingsForm(settings, acme, feedStatuses) {
@@ -7176,105 +7658,6 @@
       )
     );
     body.appendChild(requestHeadersSection);
-
-    const hpCfg = settings && settings.honeypot ? settings.honeypot : {};
-    const hpEnabledCheckbox = el("input", { id: "set-hp-enabled", type: "checkbox" });
-    hpEnabledCheckbox.checked = Boolean(hpCfg.enabled);
-    const hpSchemeSelect = el(
-      "select",
-      { id: "set-hp-scheme" },
-      el("option", { value: "http", text: "http" }),
-      el("option", { value: "https", text: "https" })
-    );
-    hpSchemeSelect.value = hpCfg.scheme === "https" ? "https" : "http";
-    const hpHostInput = el("input", {
-      id: "set-hp-host",
-      type: "text",
-      spellcheck: false,
-      placeholder: "127.0.0.1",
-    });
-    hpHostInput.value = hpCfg.upstream_host || "";
-    const hpPortInput = el("input", {
-      id: "set-hp-port",
-      type: "number",
-      min: "1",
-      max: "65535",
-      step: "1",
-      placeholder: "9999",
-    });
-    if (hpCfg.upstream_port) hpPortInput.value = String(hpCfg.upstream_port);
-    const hpBlockedCheckbox = el("input", { id: "set-hp-blocked", type: "checkbox" });
-    hpBlockedCheckbox.checked = hpCfg.route_blocked_waf !== false;
-    const hpScoreInput = el("input", {
-      id: "set-hp-score",
-      type: "number",
-      min: "1",
-      step: "1",
-      placeholder: "Disabled",
-    });
-    if (hpCfg.score_threshold != null) hpScoreInput.value = String(hpCfg.score_threshold);
-    const hpTrapPathsInput = el("textarea", {
-      id: "set-hp-trap-paths",
-      rows: "4",
-      spellcheck: false,
-      class: "mono",
-      placeholder: "/.env\n/wp-login.php\n/.git/config",
-    });
-    hpTrapPathsInput.value = Array.isArray(hpCfg.trap_paths) ? hpCfg.trap_paths.join("\n") : "";
-    const hpAutoBlacklistCheckbox = el("input", { id: "set-hp-auto-blacklist", type: "checkbox" });
-    hpAutoBlacklistCheckbox.checked = Boolean(hpCfg.auto_blacklist);
-    const hpBlacklistTtlInput = el("input", {
-      id: "set-hp-blacklist-ttl",
-      type: "number",
-      min: "1",
-      max: "2592000",
-      step: "1",
-      placeholder: "3600",
-    });
-    if (hpCfg.blacklist_ttl_secs != null) hpBlacklistTtlInput.value = String(hpCfg.blacklist_ttl_secs);
-    const honeypotSection = el(
-      "section",
-      { class: "form-section", "aria-labelledby": "set-honeypot-title" },
-      el("h3", { id: "set-honeypot-title", text: "Honeypot routing" }),
-      checkboxField(
-        "Enable honeypot routing",
-        hpEnabledCheckbox,
-        "Silently route suspicious or WAF-blocked traffic to an isolated decoy server instead of returning 403."
-      ),
-      el(
-        "div",
-        { class: "form-grid form-grid-upstream" },
-        field("Honeypot scheme", hpSchemeSelect),
-        field("Honeypot host", hpHostInput),
-        field("Honeypot port", hpPortInput)
-      ),
-      checkboxField(
-        "Route blocked WAF hits to honeypot",
-        hpBlockedCheckbox,
-        "When enabled, WAF blocks are silently sent to the honeypot instead of returning 403."
-      ),
-      field(
-        "Honeypot score threshold",
-        hpScoreInput,
-        "Optional WAF risk score that routes suspicious traffic to the honeypot before blocking."
-      ),
-      field(
-        "Trap paths (one per line)",
-        hpTrapPathsInput,
-        "Paths that are immediately routed to the honeypot when requested (for example /.env or /.git/config)."
-      ),
-      checkboxField(
-        "Automatically blacklist honeypot hits",
-        hpAutoBlacklistCheckbox,
-        "Adds the client IP to an in-memory ban list when it triggers the honeypot."
-      ),
-      field(
-        "Blacklist TTL (seconds)",
-        hpBlacklistTtlInput,
-        "Leave empty for a permanent ban until restart (1–2592000 seconds when set)."
-      )
-    );
-    body.appendChild(honeypotSection);
 
     const rpCfg = settings && settings.response_inspection ? settings.response_inspection : {};
     const rpEnabledCheckbox = el("input", { id: "set-rp-enabled", type: "checkbox" });
@@ -8088,65 +8471,6 @@
           return;
         }
       }
-      const hpEnabled = hpEnabledCheckbox.checked;
-      const hpHost = hpHostInput.value.trim();
-      const hpPortRaw = hpPortInput.value.trim();
-      const hpPort = hpPortRaw ? Number(hpPortRaw) : 0;
-      if (hpEnabled) {
-        if (!hpHost) {
-          setFieldError(errorNode, "Honeypot host is required when honeypot routing is enabled.");
-          hpHostInput.focus();
-          return;
-        }
-        if (!hpPortRaw || !Number.isInteger(hpPort) || hpPort < 1 || hpPort > 65535) {
-          setFieldError(errorNode, "Honeypot port must be an integer between 1 and 65535.");
-          hpPortInput.focus();
-          return;
-        }
-      }
-      let hpScore = null;
-      if (hpScoreInput.value.trim() !== "") {
-        hpScore = Number(hpScoreInput.value.trim());
-        if (!Number.isInteger(hpScore) || hpScore < 1) {
-          setFieldError(errorNode, "Honeypot score threshold must be a positive integer or left empty.");
-          hpScoreInput.focus();
-          return;
-        }
-      }
-      const hpTrapPaths = splitLines(hpTrapPathsInput.value);
-      if (hpTrapPaths.length > 64) {
-        setFieldError(errorNode, "Honeypot trap paths must be at most 64 entries.");
-        hpTrapPathsInput.focus();
-        return;
-      }
-      for (const trapPath of hpTrapPaths) {
-        if (
-          !trapPath.startsWith("/") ||
-          trapPath.length > 256 ||
-          /[\s?#]/.test(trapPath)
-        ) {
-          setFieldError(
-            errorNode,
-            tf("Honeypot trap path '{line}' must start with '/' and contain no whitespace, query, or fragment.", {
-              line: trapPath,
-            })
-          );
-          hpTrapPathsInput.focus();
-          return;
-        }
-      }
-      let hpBlacklistTtl = null;
-      if (hpBlacklistTtlInput.value.trim() !== "") {
-        hpBlacklistTtl = Number(hpBlacklistTtlInput.value.trim());
-        if (!Number.isInteger(hpBlacklistTtl) || hpBlacklistTtl < 1 || hpBlacklistTtl > 2592000) {
-          setFieldError(
-            errorNode,
-            "Honeypot blacklist TTL must be an integer between 1 and 2592000 seconds or left empty."
-          );
-          hpBlacklistTtlInput.focus();
-          return;
-        }
-      }
       let rpMaxBytes = 262144;
       if (rpMaxInput.value.trim() !== "") {
         rpMaxBytes = Number(rpMaxInput.value.trim());
@@ -8386,17 +8710,7 @@
           strip_spoofing_headers: rhSpoofCheckbox.checked,
           strip_headers: stripHeaders,
         },
-        honeypot: {
-          enabled: hpEnabled,
-          scheme: hpSchemeSelect.value === "https" ? "https" : "http",
-          upstream_host: hpHost,
-          upstream_port: hpPort,
-          score_threshold: hpScore,
-          route_blocked_waf: hpBlockedCheckbox.checked,
-          trap_paths: hpTrapPaths,
-          auto_blacklist: hpAutoBlacklistCheckbox.checked,
-          blacklist_ttl_secs: hpBlacklistTtl,
-        },
+        honeypot: settings && settings.honeypot ? settings.honeypot : {},
         response_inspection: {
           enabled: rpEnabledCheckbox.checked,
           hide_upstream_errors: rpHideCheckbox.checked,
