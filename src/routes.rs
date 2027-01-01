@@ -4,15 +4,17 @@ use crate::certs::{
     CertsError, CompiledUpstreamTls, build_health_tls_config, compile_upstream_tls,
 };
 use crate::state::{
-    AppState, HttpHealthCheckConfig, UpstreamScheme, UpstreamTarget, UpstreamTlsConfig,
-    normalize_domain, normalize_path_prefix,
+    AppState, CorsConfig, CustomHeadersConfig, DEFAULT_PASSIVE_FAIL_TIMEOUT_SECS, HostType,
+    HttpHealthCheckConfig, LoadBalancingAlgorithm, UpstreamScheme, UpstreamTarget,
+    UpstreamTlsConfig, normalize_domain, normalize_path_prefix,
 };
 use crate::waf::{WafEngine, WafError, effective_host_settings};
 use arc_swap::ArcSwap;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -22,12 +24,35 @@ pub const DEFAULT_WRITE_TIMEOUT_MS: u64 = 30_000;
 pub const DEFAULT_MULTI_UPSTREAM_HC_SECS: u64 = 10;
 const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+fn fnv1a_ip(ip: IpAddr) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let bytes: &[u8] = match &ip {
+        IpAddr::V4(v4) => &v4.octets(),
+        IpAddr::V6(v6) => &v6.octets(),
+    };
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 #[derive(Debug)]
 pub struct UpstreamEndpoint {
     pub host: String,
     pub port: u16,
     pub weight: u32,
     healthy: AtomicBool,
+    active_conns: AtomicUsize,
+    consecutive_failures: AtomicU32,
+    ejected_until_unix: AtomicI64,
 }
 
 impl UpstreamEndpoint {
@@ -37,6 +62,9 @@ impl UpstreamEndpoint {
             port,
             weight: weight.max(1),
             healthy: AtomicBool::new(true),
+            active_conns: AtomicUsize::new(0),
+            consecutive_failures: AtomicU32::new(0),
+            ejected_until_unix: AtomicI64::new(0),
         }
     }
 
@@ -44,9 +72,57 @@ impl UpstreamEndpoint {
         self.healthy.load(Ordering::Relaxed)
     }
 
+    /// Returns `true` when the endpoint is both active-healthy and not
+    /// currently ejected by the passive 5xx circuit breaker.
+    pub fn is_available(&self, now_unix: i64) -> bool {
+        if !self.is_healthy() {
+            return false;
+        }
+        let ejected_until = self.ejected_until_unix.load(Ordering::Relaxed);
+        ejected_until == 0 || now_unix >= ejected_until
+    }
+
     /// Updates endpoint health and returns the previous health state.
     pub fn set_healthy(&self, healthy: bool) -> bool {
         self.healthy.swap(healthy, Ordering::Relaxed)
+    }
+
+    pub fn inc_active(&self) {
+        self.active_conns.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn dec_active(&self) {
+        let _ = self
+            .active_conns
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                Some(v.saturating_sub(1))
+            });
+    }
+
+    pub fn active_conns(&self) -> usize {
+        self.active_conns.load(Ordering::Relaxed)
+    }
+
+    pub fn record_success(&self) {
+        self.consecutive_failures.store(0, Ordering::Relaxed);
+        self.ejected_until_unix.store(0, Ordering::Relaxed);
+    }
+
+    pub fn record_passive_failure(&self, max_fails: u32, fail_timeout_secs: u64, now_unix: i64) {
+        let fails = self
+            .consecutive_failures
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        if fails >= max_fails.max(1) {
+            let until = now_unix.saturating_add(i64::try_from(fail_timeout_secs).unwrap_or(30));
+            self.ejected_until_unix.store(until, Ordering::Relaxed);
+            self.consecutive_failures.store(0, Ordering::Relaxed);
+            tracing::warn!(
+                upstream = %format!("{}:{}", self.host, self.port),
+                fail_timeout_secs,
+                "upstream passively ejected by circuit breaker"
+            );
+        }
     }
 }
 
@@ -91,6 +167,11 @@ pub struct UpstreamPool {
     pub scheme: UpstreamScheme,
     pub upstreams: Vec<UpstreamEndpoint>,
     weighted_state: std::sync::Mutex<Vec<i64>>,
+    rr_cursor: AtomicUsize,
+    pub lb_algorithm: LoadBalancingAlgorithm,
+    pub upstream_host_header: Option<String>,
+    pub passive_max_fails: Option<u32>,
+    pub passive_fail_timeout_secs: u64,
     pub connect_timeout: Duration,
     pub read_timeout: Duration,
     pub write_timeout: Duration,
@@ -113,6 +194,10 @@ impl UpstreamPool {
         tls_cfg: Option<&UpstreamTlsConfig>,
         strict: bool,
         upstream_http2: bool,
+        lb_algorithm: LoadBalancingAlgorithm,
+        upstream_host_header: Option<&str>,
+        passive_max_fails: Option<u32>,
+        passive_fail_timeout_secs: u64,
     ) -> Result<Self, RouteBuildError> {
         let mut upstreams = Vec::with_capacity(1 + extra_upstreams.len());
         upstreams.push(UpstreamEndpoint::new(
@@ -143,6 +228,14 @@ impl UpstreamPool {
         Ok(Self {
             scheme,
             weighted_state: std::sync::Mutex::new(vec![0; upstreams.len()]),
+            rr_cursor: AtomicUsize::new(0),
+            lb_algorithm,
+            upstream_host_header: upstream_host_header
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            passive_max_fails,
+            passive_fail_timeout_secs,
             upstreams,
             connect_timeout: Duration::from_millis(
                 connect_timeout_ms.unwrap_or(DEFAULT_CONNECT_TIMEOUT_MS),
@@ -157,17 +250,20 @@ impl UpstreamPool {
         })
     }
 
-    /// Selects an upstream endpoint using smooth weighted round-robin,
-    /// preferring healthy endpoints that have not already been tried for this
-    /// request. Equal weights behave as plain round-robin.
-    pub fn select_upstream(&self, exclude: &[usize]) -> (usize, &UpstreamEndpoint) {
+    /// Selects an upstream endpoint using the configured algorithm, preferring
+    /// available (active-healthy and not circuit-breaker ejected) endpoints.
+    pub fn select_upstream_for_client(
+        &self,
+        exclude: &[usize],
+        client_ip: Option<IpAddr>,
+        now_unix: i64,
+    ) -> (usize, &UpstreamEndpoint) {
         let len = self.upstreams.len();
         if len == 0 {
-            // Defensive: pools are always built with at least the primary target.
             return (0, &self.upstreams[0]);
         }
         let mut candidates: Vec<usize> = (0..len)
-            .filter(|idx| !exclude.contains(idx) && self.upstreams[*idx].is_healthy())
+            .filter(|idx| !exclude.contains(idx) && self.upstreams[*idx].is_available(now_unix))
             .collect();
         if candidates.is_empty() {
             candidates = (0..len).filter(|idx| !exclude.contains(idx)).collect();
@@ -179,29 +275,59 @@ impl UpstreamPool {
             let idx = candidates[0];
             return (idx, &self.upstreams[idx]);
         }
-        let total: i64 = candidates
-            .iter()
-            .map(|idx| i64::from(self.upstreams[*idx].weight.max(1)))
-            .sum();
-        let mut state = self
-            .weighted_state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if state.len() != len {
-            state.resize(len, 0);
-        }
-        let mut best_idx = candidates[0];
-        let mut best_value = i64::MIN;
-        for idx in &candidates {
-            let weight = i64::from(self.upstreams[*idx].weight.max(1));
-            state[*idx] = state[*idx].saturating_add(weight);
-            if state[*idx] > best_value {
-                best_value = state[*idx];
-                best_idx = *idx;
+        match self.lb_algorithm {
+            LoadBalancingAlgorithm::WeightedRoundRobin => {
+                let total: i64 = candidates
+                    .iter()
+                    .map(|idx| i64::from(self.upstreams[*idx].weight.max(1)))
+                    .sum();
+                let mut state = self
+                    .weighted_state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if state.len() != len {
+                    state.resize(len, 0);
+                }
+                let mut best_idx = candidates[0];
+                let mut best_value = i64::MIN;
+                for idx in &candidates {
+                    let weight = i64::from(self.upstreams[*idx].weight.max(1));
+                    state[*idx] = state[*idx].saturating_add(weight);
+                    if state[*idx] > best_value {
+                        best_value = state[*idx];
+                        best_idx = *idx;
+                    }
+                }
+                state[best_idx] = state[best_idx].saturating_sub(total);
+                (best_idx, &self.upstreams[best_idx])
+            }
+            LoadBalancingAlgorithm::LeastConnections => {
+                let start = self.rr_cursor.fetch_add(1, Ordering::Relaxed) % candidates.len();
+                let mut best_idx = candidates[start];
+                let mut best_conns = self.upstreams[best_idx].active_conns();
+                for offset in 1..candidates.len() {
+                    let idx = candidates[(start + offset) % candidates.len()];
+                    let conns = self.upstreams[idx].active_conns();
+                    if conns < best_conns {
+                        best_conns = conns;
+                        best_idx = idx;
+                    }
+                }
+                (best_idx, &self.upstreams[best_idx])
+            }
+            LoadBalancingAlgorithm::IpHash => {
+                let pick = match client_ip {
+                    Some(ip) => (fnv1a_ip(ip) as usize) % candidates.len(),
+                    None => self.rr_cursor.fetch_add(1, Ordering::Relaxed) % candidates.len(),
+                };
+                let idx = candidates[pick];
+                (idx, &self.upstreams[idx])
             }
         }
-        state[best_idx] = state[best_idx].saturating_sub(total);
-        (best_idx, &self.upstreams[best_idx])
+    }
+
+    pub fn select_upstream(&self, exclude: &[usize]) -> (usize, &UpstreamEndpoint) {
+        self.select_upstream_for_client(exclude, None, unix_now_secs())
     }
 
     pub fn has_untried_upstream(&self, exclude: &[usize]) -> bool {
@@ -235,6 +361,51 @@ impl UpstreamPool {
 pub struct CompiledPathRoute {
     pub path_prefix: String,
     pub pool: UpstreamPool,
+    pub strip_prefix: bool,
+    pub rewrite_prefix: Option<String>,
+}
+
+impl CompiledPathRoute {
+    /// Rewrites the path portion of `path_and_query` when `strip_prefix` or
+    /// `rewrite_prefix` is configured, preserving any `?query` suffix.
+    pub fn rewrite_uri(&self, path_and_query: &str) -> Option<String> {
+        if !self.strip_prefix && self.rewrite_prefix.is_none() {
+            return None;
+        }
+        let (path, query) = match path_and_query.split_once('?') {
+            Some((p, q)) => (p, Some(q)),
+            None => (path_and_query, None),
+        };
+        let remainder = if self.strip_prefix {
+            let stripped = if self.path_prefix == "/" {
+                path
+            } else {
+                path.strip_prefix(self.path_prefix.as_str()).unwrap_or(path)
+            };
+            if stripped.is_empty() { "/" } else { stripped }
+        } else {
+            path
+        };
+        let new_path = match &self.rewrite_prefix {
+            Some(prefix) => {
+                let p = prefix.trim_end_matches('/');
+                if remainder == "/" {
+                    if p.is_empty() {
+                        "/".to_string()
+                    } else {
+                        p.to_string()
+                    }
+                } else {
+                    format!("{p}{remainder}")
+                }
+            }
+            None => remainder.to_string(),
+        };
+        Some(match query {
+            Some(q) => format!("{new_path}?{q}"),
+            None => new_path,
+        })
+    }
 }
 
 /// Compiled per-host HTTP health check probe configuration.
@@ -264,6 +435,11 @@ impl From<&HttpHealthCheckConfig> for HttpHealthCheck {
 pub struct HostRoute {
     pub host_id: String,
     pub domains: Vec<String>,
+    pub host_type: HostType,
+    pub force_https: bool,
+    pub redirect_to: Option<String>,
+    pub redirect_status: u16,
+    pub redirect_preserve_path: bool,
     pub scheme: UpstreamScheme,
     pub upstream_host: String,
     pub upstream_port: u16,
@@ -276,6 +452,8 @@ pub struct HostRoute {
     pub waf_engine: Option<Arc<WafEngine>>,
     pub challenge_enabled: bool,
     pub max_request_body_bytes: Option<u64>,
+    pub custom_headers: CustomHeadersConfig,
+    pub cors: CorsConfig,
 }
 
 impl HostRoute {
@@ -321,6 +499,7 @@ impl HostRoute {
 #[derive(Debug, Default)]
 pub struct RouteTable {
     by_domain: HashMap<String, Arc<HostRoute>>,
+    by_wildcard: HashMap<String, Arc<HostRoute>>,
 }
 
 impl RouteTable {
@@ -329,17 +508,40 @@ impl RouteTable {
     /// domain appears more than once, the first host wins; state validation
     /// normally rejects duplicate domains before this point.
     pub fn from_state(state: &AppState) -> Self {
-        Self::build_table(state, false).unwrap_or_default()
+        Self::build_table(state, false, None).unwrap_or_default()
     }
 
     /// Builds the route table and compiles per-host WAF engines and upstream
     /// TLS settings, returning an error if compilation fails.
     pub fn try_from_state(state: &AppState) -> Result<Self, RouteBuildError> {
-        Self::build_table(state, true)
+        Self::build_table(state, true, None)
     }
 
-    fn build_table(state: &AppState, strict: bool) -> Result<Self, RouteBuildError> {
+    /// Builds a new route table while preserving endpoint health states from
+    /// `previous` for unchanged `(host_id, pool_prefix, host, port)` targets.
+    pub fn try_from_state_preserving(
+        state: &AppState,
+        previous: Option<&RouteTable>,
+    ) -> Result<Self, RouteBuildError> {
+        Self::build_table(state, true, previous)
+    }
+
+    fn build_table(
+        state: &AppState,
+        strict: bool,
+        previous: Option<&RouteTable>,
+    ) -> Result<Self, RouteBuildError> {
         let mut by_domain = HashMap::new();
+        let mut by_wildcard = HashMap::new();
+        let prev_by_id: HashMap<String, Arc<HostRoute>> = previous
+            .map(|table| {
+                table
+                    .unique_routes()
+                    .into_iter()
+                    .map(|r| (r.host_id.clone(), r))
+                    .collect()
+            })
+            .unwrap_or_default();
         for host in &state.hosts {
             if !host.enabled {
                 continue;
@@ -355,6 +557,9 @@ impl RouteTable {
                 }
                 (None, _) => None,
             };
+            let fail_timeout = host
+                .passive_fail_timeout_secs
+                .unwrap_or(DEFAULT_PASSIVE_FAIL_TIMEOUT_SECS);
             let default_pool = UpstreamPool::build(
                 host.scheme,
                 &host.upstream_host,
@@ -367,9 +572,17 @@ impl RouteTable {
                 host.upstream_tls.as_ref(),
                 strict,
                 host.upstream_http2,
+                host.lb_algorithm,
+                host.upstream_host_header.as_deref(),
+                host.passive_max_fails,
+                fail_timeout,
             )?;
             let mut path_routes = Vec::with_capacity(host.path_routes.len());
             for pr in &host.path_routes {
+                let effective_host_hdr = pr
+                    .upstream_host_header
+                    .as_deref()
+                    .or(host.upstream_host_header.as_deref());
                 let pool = UpstreamPool::build(
                     pr.scheme,
                     &pr.upstream_host,
@@ -382,20 +595,67 @@ impl RouteTable {
                     pr.upstream_tls.as_ref(),
                     strict,
                     pr.upstream_http2,
+                    host.lb_algorithm,
+                    effective_host_hdr,
+                    host.passive_max_fails,
+                    fail_timeout,
                 )?;
                 path_routes.push(CompiledPathRoute {
                     path_prefix: normalize_path_prefix(&pr.path_prefix),
                     pool,
+                    strip_prefix: pr.strip_prefix,
+                    rewrite_prefix: pr
+                        .rewrite_prefix
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
                 });
             }
             // Longest prefix first so more specific routes always win.
             path_routes.sort_by_key(|pr| std::cmp::Reverse(pr.path_prefix.len()));
+            // Preserve endpoint health across live reloads.
+            if let Some(prev_route) = prev_by_id.get(host.id.as_str()) {
+                for ep in &default_pool.upstreams {
+                    if let Some(old_ep) = prev_route
+                        .default_pool
+                        .upstreams
+                        .iter()
+                        .find(|o| o.host == ep.host && o.port == ep.port)
+                    {
+                        ep.set_healthy(old_ep.is_healthy());
+                    }
+                }
+                for pr in &path_routes {
+                    if let Some(old_pr) = prev_route
+                        .path_routes
+                        .iter()
+                        .find(|o| o.path_prefix == pr.path_prefix)
+                    {
+                        for ep in &pr.pool.upstreams {
+                            if let Some(old_ep) = old_pr
+                                .pool
+                                .upstreams
+                                .iter()
+                                .find(|o| o.host == ep.host && o.port == ep.port)
+                            {
+                                ep.set_healthy(old_ep.is_healthy());
+                            }
+                        }
+                    }
+                }
+            }
             let has_multi_upstream = default_pool.upstreams.len() > 1
                 || path_routes.iter().any(|pr| pr.pool.upstreams.len() > 1);
-            let health_check_interval = host
-                .health_check_interval_secs
-                .or(has_multi_upstream.then_some(DEFAULT_MULTI_UPSTREAM_HC_SECS))
-                .map(Duration::from_secs);
+            let needs_default_hc = host.host_type == HostType::Proxy
+                && (has_multi_upstream || host.health_check_http.is_some());
+            let health_check_interval = (host.host_type == HostType::Proxy)
+                .then(|| {
+                    host.health_check_interval_secs
+                        .or(needs_default_hc.then_some(DEFAULT_MULTI_UPSTREAM_HC_SECS))
+                        .map(Duration::from_secs)
+                })
+                .flatten();
             let route = Arc::new(HostRoute {
                 host_id: host.id.clone(),
                 domains: host
@@ -403,6 +663,11 @@ impl RouteTable {
                     .iter()
                     .map(|domain| normalize_domain(domain))
                     .collect(),
+                host_type: host.host_type,
+                force_https: host.force_https,
+                redirect_to: host.redirect_to.clone(),
+                redirect_status: host.redirect_status,
+                redirect_preserve_path: host.redirect_preserve_path,
                 scheme: host.scheme,
                 upstream_host: host.upstream_host.clone(),
                 upstream_port: host.upstream_port,
@@ -415,27 +680,50 @@ impl RouteTable {
                 waf_engine,
                 challenge_enabled: host.challenge_enabled,
                 max_request_body_bytes: host.max_request_body_bytes,
+                custom_headers: host.custom_headers.clone(),
+                cors: host.cors.clone(),
             });
             for domain in &host.domains {
                 let normalized = normalize_domain(domain);
                 if normalized.is_empty() {
                     continue;
                 }
-                by_domain
-                    .entry(normalized)
-                    .or_insert_with(|| Arc::clone(&route));
+                if let Some(suffix) = normalized.strip_prefix("*.") {
+                    if !suffix.is_empty() && suffix.contains('.') {
+                        by_wildcard
+                            .entry(suffix.to_string())
+                            .or_insert_with(|| Arc::clone(&route));
+                    }
+                } else {
+                    by_domain
+                        .entry(normalized)
+                        .or_insert_with(|| Arc::clone(&route));
+                }
             }
         }
-        Ok(Self { by_domain })
+        Ok(Self {
+            by_domain,
+            by_wildcard,
+        })
     }
 
-    /// Exact, case-insensitive lookup after normalizing the input domain.
+    /// Exact, case-insensitive lookup with single-label wildcard fallback.
     pub fn lookup(&self, domain: &str) -> Option<Arc<HostRoute>> {
         let normalized = normalize_domain(domain);
         if normalized.is_empty() {
             return None;
         }
-        self.by_domain.get(&normalized).cloned()
+        if let Some(route) = self.by_domain.get(&normalized) {
+            return Some(Arc::clone(route));
+        }
+        if let Some((label, parent)) = normalized.split_once('.')
+            && !label.is_empty()
+            && parent.contains('.')
+            && let Some(route) = self.by_wildcard.get(parent)
+        {
+            return Some(Arc::clone(route));
+        }
+        None
     }
 
     /// Looks up a raw `Host` header value. Surrounding whitespace is trimmed
@@ -455,18 +743,18 @@ impl RouteTable {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.by_domain.is_empty()
+        self.by_domain.is_empty() && self.by_wildcard.is_empty()
     }
 
     pub fn len(&self) -> usize {
-        self.by_domain.len()
+        self.by_domain.len() + self.by_wildcard.len()
     }
 
     /// Returns one `Arc<HostRoute>` per unique enabled proxy host.
     pub fn unique_routes(&self) -> Vec<Arc<HostRoute>> {
         let mut seen = HashSet::new();
         let mut unique = Vec::new();
-        for route in self.by_domain.values() {
+        for route in self.by_domain.values().chain(self.by_wildcard.values()) {
             if seen.insert(route.host_id.as_str()) {
                 unique.push(Arc::clone(route));
             }
@@ -491,6 +779,7 @@ pub async fn health_check_loop(routes: Arc<ArcSwap<RouteTable>>) {
             .collect();
         last_checked.retain(|host_id, _| active_ids.contains(host_id.as_str()));
 
+        let mut tasks = tokio::task::JoinSet::new();
         for route in active_routes {
             let Some(interval) = route.health_check_interval else {
                 continue;
@@ -502,25 +791,29 @@ pub async fn health_check_loop(routes: Arc<ArcSwap<RouteTable>>) {
                 continue;
             }
             last_checked.insert(route.host_id.clone(), now);
-            let default_host = route.domains.first().map(String::as_str);
-            for (index, endpoint) in route.default_pool.upstreams.iter().enumerate() {
-                if probe_upstream(route.as_ref(), &route.default_pool, endpoint, default_host).await
-                {
-                    route.default_pool.mark_healthy(index);
-                } else {
-                    route.default_pool.mark_unhealthy(index);
-                }
-            }
-            for pr in &route.path_routes {
-                for (index, endpoint) in pr.pool.upstreams.iter().enumerate() {
-                    if probe_upstream(route.as_ref(), &pr.pool, endpoint, default_host).await {
-                        pr.pool.mark_healthy(index);
+            tasks.spawn(async move {
+                let default_host = route.domains.first().map(String::as_str);
+                for (index, endpoint) in route.default_pool.upstreams.iter().enumerate() {
+                    if probe_upstream(route.as_ref(), &route.default_pool, endpoint, default_host)
+                        .await
+                    {
+                        route.default_pool.mark_healthy(index);
                     } else {
-                        pr.pool.mark_unhealthy(index);
+                        route.default_pool.mark_unhealthy(index);
                     }
                 }
-            }
+                for pr in &route.path_routes {
+                    for (index, endpoint) in pr.pool.upstreams.iter().enumerate() {
+                        if probe_upstream(route.as_ref(), &pr.pool, endpoint, default_host).await {
+                            pr.pool.mark_healthy(index);
+                        } else {
+                            pr.pool.mark_unhealthy(index);
+                        }
+                    }
+                }
+            });
         }
+        while tasks.join_next().await.is_some() {}
     }
 }
 
@@ -707,6 +1000,17 @@ mod tests {
             max_request_body_bytes: None,
             path_routes: Vec::new(),
             upstream_tls: None,
+            host_type: HostType::Proxy,
+            force_https: false,
+            redirect_to: None,
+            redirect_status: crate::state::DEFAULT_REDIRECT_STATUS,
+            redirect_preserve_path: true,
+            upstream_host_header: None,
+            lb_algorithm: LoadBalancingAlgorithm::WeightedRoundRobin,
+            passive_max_fails: None,
+            passive_fail_timeout_secs: None,
+            custom_headers: CustomHeadersConfig::default(),
+            cors: CorsConfig::default(),
         }
     }
 
@@ -1064,6 +1368,9 @@ mod tests {
                 read_timeout_ms: None,
                 write_timeout_ms: None,
                 upstream_tls: None,
+                strip_prefix: false,
+                rewrite_prefix: None,
+                upstream_host_header: None,
             },
             crate::state::PathRoute {
                 path_prefix: "/api/v2/".to_string(),
@@ -1077,6 +1384,9 @@ mod tests {
                 read_timeout_ms: None,
                 write_timeout_ms: None,
                 upstream_tls: None,
+                strip_prefix: false,
+                rewrite_prefix: None,
+                upstream_host_header: None,
             },
             crate::state::PathRoute {
                 path_prefix: "/static".to_string(),
@@ -1090,6 +1400,9 @@ mod tests {
                 read_timeout_ms: None,
                 write_timeout_ms: None,
                 upstream_tls: None,
+                strip_prefix: false,
+                rewrite_prefix: None,
+                upstream_host_header: None,
             },
         ];
         let table = RouteTable::try_from_state(&state_with(vec![h])).unwrap();
@@ -1106,5 +1419,217 @@ mod tests {
         assert_eq!(port_for("/apiv2"), 8080);
         assert_eq!(port_for("/static/app.js"), 9003);
         assert_eq!(port_for("/"), 8080);
+    }
+
+    #[test]
+    fn wildcard_lookup_exact_precedence_and_multi_label_rejection() {
+        let wild = host(
+            "wild",
+            &["*.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8001,
+            true,
+        );
+        let exact = host(
+            "exact",
+            &["api.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8002,
+            true,
+        );
+        let table = RouteTable::try_from_state(&state_with(vec![wild, exact])).unwrap();
+        assert_eq!(table.lookup("app.example.com").unwrap().host_id, "wild");
+        assert_eq!(table.lookup("api.example.com").unwrap().host_id, "exact");
+        assert!(table.lookup("a.b.example.com").is_none());
+        assert!(table.lookup("example.com").is_none());
+    }
+
+    #[test]
+    fn least_connections_and_ip_hash_select_expected_endpoints() {
+        let mut lc = host(
+            "lc",
+            &["lc.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8081,
+            true,
+        );
+        lc.lb_algorithm = LoadBalancingAlgorithm::LeastConnections;
+        lc.extra_upstreams = vec![crate::state::UpstreamTarget {
+            host: "127.0.0.1".to_string(),
+            port: 8082,
+            weight: 1,
+        }];
+        let table = RouteTable::try_from_state(&state_with(vec![lc])).unwrap();
+        let pool = &table.lookup("lc.example.com").unwrap().default_pool;
+        pool.upstreams[0].inc_active();
+        pool.upstreams[0].inc_active();
+        let (_, picked) = pool.select_upstream_for_client(&[], None, 100);
+        assert_eq!(picked.port, 8082);
+        pool.upstreams[0].dec_active();
+        pool.upstreams[0].dec_active();
+
+        let mut ih = host(
+            "ih",
+            &["ih.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8081,
+            true,
+        );
+        ih.lb_algorithm = LoadBalancingAlgorithm::IpHash;
+        ih.extra_upstreams = vec![crate::state::UpstreamTarget {
+            host: "127.0.0.1".to_string(),
+            port: 8082,
+            weight: 1,
+        }];
+        let ih_table = RouteTable::try_from_state(&state_with(vec![ih])).unwrap();
+        let ih_pool = &ih_table.lookup("ih.example.com").unwrap().default_pool;
+        let ip: std::net::IpAddr = "198.51.100.10".parse().unwrap();
+        let first = ih_pool
+            .select_upstream_for_client(&[], Some(ip), 100)
+            .1
+            .port;
+        for _ in 0..5 {
+            assert_eq!(
+                ih_pool
+                    .select_upstream_for_client(&[], Some(ip), 100)
+                    .1
+                    .port,
+                first
+            );
+        }
+    }
+
+    #[test]
+    fn passive_circuit_breaker_and_reload_health_preservation() {
+        let mut h = host(
+            "cb",
+            &["cb.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8081,
+            true,
+        );
+        h.extra_upstreams = vec![crate::state::UpstreamTarget {
+            host: "127.0.0.1".to_string(),
+            port: 8082,
+            weight: 1,
+        }];
+        let state = state_with(vec![h]);
+        let table = RouteTable::try_from_state(&state).unwrap();
+        let ep = &table
+            .lookup("cb.example.com")
+            .unwrap()
+            .default_pool
+            .upstreams[0];
+        assert!(ep.is_available(1000));
+        ep.record_passive_failure(2, 30, 1000);
+        assert!(ep.is_available(1000));
+        ep.record_passive_failure(2, 30, 1001);
+        assert!(!ep.is_available(1010));
+        assert!(ep.is_available(1031));
+        ep.record_success();
+        assert!(ep.is_available(1002));
+
+        ep.set_healthy(false);
+        let reloaded = RouteTable::try_from_state_preserving(&state, Some(&table)).unwrap();
+        assert!(
+            !reloaded
+                .lookup("cb.example.com")
+                .unwrap()
+                .default_pool
+                .upstreams[0]
+                .is_healthy()
+        );
+    }
+
+    #[test]
+    fn compiled_path_route_rewrite_uri_preserves_query() {
+        let mut h = host(
+            "rw",
+            &["rw.example.com"],
+            UpstreamScheme::Http,
+            "127.0.0.1",
+            8080,
+            true,
+        );
+        h.path_routes = vec![
+            crate::state::PathRoute {
+                path_prefix: "/api".to_string(),
+                scheme: UpstreamScheme::Http,
+                upstream_host: "127.0.0.1".to_string(),
+                upstream_port: 9001,
+                upstream_weight: 1,
+                upstream_http2: false,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                upstream_tls: None,
+                strip_prefix: true,
+                rewrite_prefix: None,
+                upstream_host_header: None,
+            },
+            crate::state::PathRoute {
+                path_prefix: "/old".to_string(),
+                scheme: UpstreamScheme::Http,
+                upstream_host: "127.0.0.1".to_string(),
+                upstream_port: 9002,
+                upstream_weight: 1,
+                upstream_http2: false,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                upstream_tls: None,
+                strip_prefix: true,
+                rewrite_prefix: Some("/v2".to_string()),
+                upstream_host_header: None,
+            },
+            crate::state::PathRoute {
+                path_prefix: "/legacy".to_string(),
+                scheme: UpstreamScheme::Http,
+                upstream_host: "127.0.0.1".to_string(),
+                upstream_port: 9003,
+                upstream_weight: 1,
+                upstream_http2: false,
+                extra_upstreams: Vec::new(),
+                connect_timeout_ms: None,
+                read_timeout_ms: None,
+                write_timeout_ms: None,
+                upstream_tls: None,
+                strip_prefix: false,
+                rewrite_prefix: Some("/v1".to_string()),
+                upstream_host_header: None,
+            },
+        ];
+        let table = RouteTable::try_from_state(&state_with(vec![h])).unwrap();
+        let route = table.lookup("rw.example.com").unwrap();
+        let by_prefix = |p: &str| {
+            route
+                .path_routes
+                .iter()
+                .find(|r| r.path_prefix == p)
+                .unwrap()
+        };
+        assert_eq!(
+            by_prefix("/api").rewrite_uri("/api/users?a=1"),
+            Some("/users?a=1".to_string())
+        );
+        assert_eq!(
+            by_prefix("/api").rewrite_uri("/api?a=1"),
+            Some("/?a=1".to_string())
+        );
+        assert_eq!(
+            by_prefix("/old").rewrite_uri("/old/items?b=2"),
+            Some("/v2/items?b=2".to_string())
+        );
+        assert_eq!(
+            by_prefix("/legacy").rewrite_uri("/legacy/items?c=3"),
+            Some("/v1/legacy/items?c=3".to_string())
+        );
     }
 }

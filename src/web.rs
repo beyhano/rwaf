@@ -50,6 +50,22 @@ impl std::error::Error for WebError {
     }
 }
 
+/// Binds synchronously (surfacing bind errors immediately) and spawns the
+/// embedded web server on an existing Tokio runtime handle.
+pub fn spawn_on(listen: SocketAddr, handle: &tokio::runtime::Handle) -> Result<(), WebError> {
+    let std_listener = std::net::TcpListener::bind(listen).map_err(WebError::Bind)?;
+    std_listener.set_nonblocking(true).map_err(WebError::Bind)?;
+    let _enter = handle.enter();
+    let listener = tokio::net::TcpListener::from_std(std_listener).map_err(WebError::Bind)?;
+    handle.spawn(async move {
+        tracing::info!(listen = %listen, "embedded web server started");
+        if let Err(err) = axum::serve(listener, router()).await {
+            tracing::error!(error = %err, "embedded web server stopped");
+        }
+    });
+    Ok(())
+}
+
 pub fn start(listen: SocketAddr) -> Result<WebHandle, WebError> {
     let std_listener = std::net::TcpListener::bind(listen).map_err(WebError::Bind)?;
     std_listener.set_nonblocking(true).map_err(WebError::Bind)?;
@@ -93,5 +109,21 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         assert!(matches!(start(addr), Err(WebError::Bind(_))));
+    }
+
+    #[test]
+    fn spawn_on_shares_runtime_and_surfaces_bind_error() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        assert!(spawn_on("127.0.0.1:0".parse().unwrap(), rt.handle()).is_ok());
+
+        let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = busy.local_addr().unwrap();
+        assert!(matches!(
+            spawn_on(addr, rt.handle()),
+            Err(WebError::Bind(_))
+        ));
     }
 }

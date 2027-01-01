@@ -456,6 +456,9 @@
       "mTLS client certificate (PEM)": "mTLS istemci sertifikası (PEM)",
       "mTLS client private key (PEM)": "mTLS istemci özel anahtarı (PEM)",
       "Leave empty to keep the saved private key.": "Kayıtlı özel anahtarı korumak için boş bırakın.",
+      "Leave empty to keep saved value.": "Kayıtlı değeri korumak için boş bırakın.",
+      "Clear saved webhook URL": "Kayıtlı webhook URL'sini sil",
+      "Clear saved Telegram token": "Kayıtlı Telegram token'ını sil",
       "Saved": "Kayıtlı",
       "mTLS key saved": "mTLS anahtarı kayıtlı",
       "custom TLS": "özel TLS",
@@ -811,7 +814,177 @@
       "Built-in decoy target requires the built-in honeypot server to be enabled.": "Gömülü decoy hedefi için gömülü honeypot sunucusu etkin olmalıdır.",
       "External decoy target": "Harici decoy hedefi",
       "Save honeypot settings": "Honeypot ayarlarını kaydet",
-      "Failed to load honeypot status.": "Honeypot durumu yüklenemedi."
+      "Failed to load honeypot status.": "Honeypot durumu yüklenemedi.",
+      "Host type": "Ana bilgisayar türü",
+      "Reverse proxy": "Ters proxy",
+      "HTTP redirect": "HTTP yönlendirme",
+      "404 Not Found": "404 Bulunamadı",
+      "Choose whether this host proxies to an upstream, issues an HTTP redirect, or returns 404.": "Bu alan adının bir upstream'e yönlendirileceğini, HTTP yönlendirme yapacağını veya 404 döndüreceğini seçin.",
+      "Force HTTPS redirect": "HTTPS yönlendirmesini zorla",
+      "Redirect plain HTTP requests to HTTPS using the configured redirect status.": "Düz HTTP isteklerini yapılandırılmış durum koduyla HTTPS'ye yönlendirir.",
+      "Redirect target URL": "Yönlendirme hedef URL'si",
+      "Destination starting with http:// or https://.": "http:// veya https:// ile başlayan hedef adres.",
+      "Redirect status": "Yönlendirme durum kodu",
+      "301 Moved Permanently": "301 Kalıcı Olarak Taşındı",
+      "302 Found (temporary)": "302 Bulundu (geçici)",
+      "307 Temporary Redirect": "307 Geçici Yönlendirme",
+      "308 Permanent Redirect": "308 Kalıcı Yönlendirme",
+      "Preserve request path and query string": "İstek yolunu ve sorgu dizesini koru",
+      "Append the original path and query string to the redirect target URL.": "Orijinal yolu ve sorgu dizesini yönlendirme hedef URL'sine ekler.",
+      "Upstream Host header": "Upstream Host başlığı",
+      "Optional override sent to the upstream. Use $upstream to forward the selected backend host:port.": "Upstream'e gönderilen isteğe bağlı geçersiz kılma. Seçilen backend host:port için $upstream kullanın.",
+      "Load balancing algorithm": "Yük dengeleme algoritması",
+      "Weighted round-robin": "Ağırlıklı round-robin",
+      "Least connections": "En az bağlantı",
+      "IP hash (sticky)": "IP hash (yapışkan)",
+      "Passive max fails": "Pasif maks. hata",
+      "Eject an endpoint after consecutive 502/503/504 responses (leave empty to disable).": "Ardışık 502/503/504 yanıtlarından sonra uç noktayı devre dışı bırak (devre dışı için boş bırakın).",
+      "Passive fail timeout (s)": "Pasif hata zaman aşımı (sn)",
+      "Seconds before an ejected endpoint is tried again (default 30).": "Devre dışı bırakılan uç noktanın yeniden deneneceği saniye (varsayılan 30).",
+      "Additional upstreams (host:port@weight, one per line)": "Ek upstream'ler (host:port@ağırlık, her satırda bir)",
+      "Optional failover/load-balanced backend targets (weight 1–1000).": "İsteğe bağlı yedek/yük dengeli backend hedefleri (ağırlık 1–1000).",
+      "Health check interval (s)": "Sağlık kontrolü aralığı (sn)",
+      "HTTP health check path": "HTTP sağlık kontrolü yolu",
+      "HTTP health check status": "HTTP sağlık kontrolü durumu",
+      "HTTP health check Host header": "HTTP sağlık kontrolü Host başlığı",
+      "Upstream pool & health checks": "Upstream havuzu ve sağlık kontrolleri",
+      "Strip matched prefix": "Eşleşen öneki kaldır",
+      "Remove the matched path prefix before forwarding to the upstream.": "Upstream'e iletmeden önce eşleşen yol önekini kaldırır.",
+      "Rewrite prefix": "Öneki yeniden yaz",
+      "Optional prefix prepended to the forwarded path (e.g. /v2). Enable 'Strip matched prefix' to replace the matched prefix.": "İletilen yolun başına eklenen isteğe bağlı önek (ör. /v2). Eşleşen öneki değiştirmek için 'Eşleşen öneki kaldır' seçeneğini etkinleştirin.",
+      "Configure custom request & response headers": "Özel istek ve yanıt başlıklarını yapılandır",
+      "Add or remove headers forwarded to the backend or returned to the client.": "Backend'e iletilen veya istemciye döndürülen başlıkları ekleyin veya kaldırın.",
+      "Set request headers (Name: Value, one per line)": "İstek başlıklarını ayarla (Ad: Değer, her satırda bir)",
+      "Remove request headers (one name per line)": "İstek başlıklarını kaldır (her satırda bir ad)",
+      "Set response headers (Name: Value, one per line)": "Yanıt başlıklarını ayarla (Ad: Değer, her satırda bir)",
+      "Remove response headers (one name per line)": "Yanıt başlıklarını kaldır (her satırda bir ad)",
+      "Enable CORS": "CORS etkinleştir",
+      "Handle CORS headers and OPTIONS preflight requests for this host.": "Bu alan adı için CORS başlıklarını ve OPTIONS ön kontrol isteklerini yönetin.",
+      "Allowed origins (one per line)": "İzin verilen kaynaklar (her satırda bir)",
+      "Use exact origins like https://app.example.com or * (without credentials).": "https://app.example.com gibi tam kaynaklar veya * kullanın (kimlik bilgileri olmadan).",
+      "Allowed methods": "İzin verilen yöntemler",
+      "Allowed headers (comma or newline separated)": "İzin verilen başlıklar (virgül veya satır sonu ile ayrılmış)",
+      "Expose headers (comma or newline separated)": "Dışa aktarılan başlıklar (virgül veya satır sonu ile ayrılmış)",
+      "Allow credentials": "Kimlik bilgilerine izin ver",
+      "Cannot be combined with * in allowed origins.": "İzin verilen kaynaklarda * ile birlikte kullanılamaz.",
+      "Preflight max age (s)": "Ön kontrol önbellek süresi (sn)",
+      "Redirect target URL must start with http:// or https:// and contain no whitespace.": "Yönlendirme hedef URL'si http:// veya https:// ile başlamalı ve boşluk içermemelidir.",
+      "Upstream Host header must not contain whitespace.": "Upstream Host başlığı boşluk içermemelidir.",
+      "Path route rewrite prefix must start with '/' and contain no whitespace, '?' or '#'.": "Yol rotası yeniden yazma öneki '/' ile başlamalı ve boşluk, '?' veya '#' içermemelidir.",
+      "Enter at least one allowed CORS origin.": "En az bir izin verilen CORS kaynağı girin.",
+      "CORS allow credentials cannot be combined with wildcard '*' origin.": "CORS kimlik bilgilerine izin verme '*' kaynağı ile birlikte kullanılamaz.",
+      "CORS preflight max age must be a non-negative integer or left empty.": "CORS ön kontrol önbellek süresi negatif olmayan bir tam sayı olmalı veya boş bırakılmalıdır.",
+      "Header rule must be in 'Name: Value' format.": "Başlık kuralı 'Ad: Değer' biçiminde olmalıdır.",
+      "Invalid header name.": "Geçersiz başlık adı.",
+      "Response compression": "Yanıt sıkıştırma",
+      "Enable on-the-fly response compression": "Anlık yanıt sıkıştırmayı etkinleştir",
+      "Compress matching response bodies with Brotli or Gzip based on Accept-Encoding.": "Eşleşen yanıt gövdelerini Accept-Encoding'e göre Brotli veya Gzip ile sıkıştırır.",
+      "Enable Gzip": "Gzip etkinleştir",
+      "Enable Brotli": "Brotli etkinleştir",
+      "Minimum response size (bytes)": "Minimum yanıt boyutu (bayt)",
+      "Responses smaller than this threshold are sent uncompressed (default 1024).": "Bu eşiğin altındaki yanıtlar sıkıştırılmadan gönderilir (varsayılan 1024).",
+      "Compressible content types (one per line)": "Sıkıştırılabilir içerik türleri (her satırda bir)",
+      "Prefixes like text/ or exact media types like application/json.": "text/ gibi önekler veya application/json gibi tam medya türleri.",
+      "Compression minimum size must be a non-negative integer.": "Sıkıştırma minimum boyutu negatif olmayan bir tam sayı olmalıdır.",
+      "Invalid content type in compression list.": "Sıkıştırma listesinde geçersiz içerik türü.",
+      "Redirect": "Yönlendirme",
+      "404": "404",
+      "SSRF Protection": "SSRF Koruması",
+      "XML External Entity (XXE)": "XML Harici Varlık (XXE)",
+      "Template Injection (SSTI)": "Şablon Enjeksiyonu (SSTI)",
+      "JNDI / Log4Shell": "JNDI / Log4Shell",
+      "NoSQL Injection": "NoSQL Enjeksiyonu",
+      "Protocol Anomalies": "Protokol Anomalileri",
+      "Inspect multipart/form-data fields & filenames (skips binary uploads)": "multipart/form-data alanlarını ve dosya adlarını incele (ikili yüklemeleri atlar)",
+      "Scans form field names, values, and filenames while skipping binary file payloads.": "İkili dosya içeriklerini atlarken form alan adlarını, değerlerini ve dosya adlarını tarar.",
+      "Reload GeoIP database": "GeoIP veritabanını yeniden yükle",
+      "GeoIP database reloaded.": "GeoIP veritabanı yeniden yüklendi.",
+      "No GeoIP database path configured.": "GeoIP veritabanı yolu yapılandırılmamış.",
+      "Failed to reload GeoIP database.": "GeoIP veritabanı yeniden yüklenemedi.",
+      "Challenge provider": "Doğrulama sağlayıcısı",
+      "Built-in Proof-of-Work": "Yerleşik Proof-of-Work",
+      "Cloudflare Turnstile": "Cloudflare Turnstile",
+      "hCaptcha": "hCaptcha",
+      "Site key": "Site anahtarı",
+      "Secret key": "Gizli anahtar",
+      "Saved secret key is hidden. Enter a new value to replace it.": "Kaydedilen gizli anahtar gizlidir. Değiştirmek için yeni bir değer girin.",
+      "Clear saved secret key": "Kaydedilen gizli anahtarı temizle",
+      "Challenge site key is required for CAPTCHA providers.": "CAPTCHA sağlayıcıları için site anahtarı gereklidir.",
+      "Challenge secret key is required for CAPTCHA providers.": "CAPTCHA sağlayıcıları için gizli anahtar gereklidir.",
+      "Built-in response leak rules": "Yerleşik yanıt sızıntısı kuralları",
+      "Credit card numbers (Luhn)": "Kredi kartı numaraları (Luhn)",
+      "API keys & JWTs": "API anahtarları ve JWT'ler",
+      "Private keys (PEM)": "Özel anahtarlar (PEM)",
+      "Stack traces": "Yığın izleri (stack trace)",
+      "Database errors": "Veritabanı hataları",
+      "Custom leak patterns (id | name | regex, one per line)": "Özel sızıntı kalıpları (id | ad | regex, her satırda bir)",
+      "Each custom regex is masked in place (or logged in Monitor mode).": "Her özel regex yerinde maskelenir (veya İzleme modunda yalnızca loglanır).",
+      "Custom leak rule must be in 'id | name | regex' format.": "Özel sızıntı kuralı 'id | ad | regex' biçiminde olmalıdır.",
+      "Client fingerprinting (JA4H / TLS)": "İstemci parmak izi (JA4H / TLS)",
+      "Enable client fingerprint policy": "İstemci parmak izi politikasını etkinleştir",
+      "Block or challenge clients matching configured JA4H HTTP or TLS profiles.": "Yapılandırılmış JA4H HTTP veya TLS profilleriyle eşleşen istemcileri engeller veya doğrular.",
+      "Blocked JA4H fingerprints (one per line)": "Engellenen JA4H parmak izleri (her satırda bir)",
+      "Challenged JA4H fingerprints (one per line)": "Doğrulanan JA4H parmak izleri (her satırda bir)",
+      "Blocked TLS profiles (one per line)": "Engellenen TLS profilleri (her satırda bir)",
+      "Scoped rate-limit rules": "Kapsamlı hız sınırı kuralları",
+      "Add scoped rule": "Kapsamlı kural ekle",
+      "No scoped rate-limit rules configured.": "Kapsamlı hız sınırı kuralı yapılandırılmadı.",
+      "Rule ID": "Kural kimliği",
+      "Rule name": "Kural adı",
+      "Host (optional, supports *.domain)": "Alan adı (isteğe bağlı, *.domain destekler)",
+      "Path prefix (optional)": "Yol öneki (isteğe bağlı)",
+      "Methods (comma separated, empty = all)": "Yöntemler (virgülle ayrılmış, boş = tümü)",
+      "Action": "Eylem",
+      "Return 429": "429 döndür",
+      "Serve challenge": "Doğrulama göster",
+      "Temporarily ban": "Geçici yasakla",
+      "Ban TTL (s)": "Yasak süresi (sn)",
+      "Login brute-force protection": "Giriş kaba kuvvet koruması",
+      "Add brute-force rule": "Kaba kuvvet kuralı ekle",
+      "No brute-force rules configured.": "Kaba kuvvet kuralı yapılandırılmadı.",
+      "Status codes (comma separated)": "Durum kodları (virgülle ayrılmış)",
+      "Max failures": "Maks. hata",
+      "Window (s)": "Pencere (sn)",
+      "Scoped rule ID is required.": "Kapsamlı kural kimliği gereklidir.",
+      "Scoped rule RPS must be a positive integer.": "Kapsamlı kural RPS değeri pozitif bir tam sayı olmalıdır.",
+      "Brute-force rule ID and path prefix starting with '/' are required.": "Kaba kuvvet kural kimliği ve '/' ile başlayan yol öneki gereklidir.",
+      "Brute-force max failures, window, and ban TTL must be positive integers.": "Kaba kuvvet maks. hata, pencere ve yasak süresi pozitif tam sayılar olmalıdır.",
+      "Dropped log / syslog": "Düşen log / syslog",
+      "disk / queue / errors": "disk / kuyruk / hata",
+      "Expiring soon": "Süresi yaklaşıyor",
+      "Expired": "Süresi doldu",
+      "Operations & Security": "Operasyon ve Güvenlik",
+      "WAF dry-run rule tester": "WAF deneme (dry-run) kural test aracı",
+      "Test a synthetic HTTP request against the live WAF without logging, alerting, or banning.": "Canlı WAF'a karşı loglama, uyarı veya yasaklama olmadan sentetik bir HTTP isteği test edin.",
+      "Run WAF test": "WAF testini çalıştır",
+      "Method": "Yöntem",
+      "Query string": "Sorgu dizesi",
+      "Headers (Name: Value, one per line)": "Başlıklar (Ad: Değer, her satırda bir)",
+      "Content-Type": "Content-Type",
+      "Request body": "İstek gövdesi",
+      "Change admin password": "Yönetici şifresini değiştir",
+      "Revokes all other active sessions after saving.": "Kaydettikten sonra diğer tüm etkin oturumları sonlandırır.",
+      "Current password": "Mevcut şifre",
+      "New password": "Yeni şifre",
+      "Confirm new password": "Yeni şifreyi onayla",
+      "Update password": "Şifreyi güncelle",
+      "New passwords do not match.": "Yeni şifreler eşleşmiyor.",
+      "Password updated and other sessions revoked.": "Şifre güncellendi ve diğer oturumlar sonlandırıldı.",
+      "Config backup & restore": "Yapılandırma yedekleme ve geri yükleme",
+      "Download a sanitized JSON backup (secrets redacted) or restore hosts and settings while preserving existing secrets, admin account, and certificates.": "Gizli bilgileri ayıklanmış bir JSON yedeği indirin veya mevcut gizli bilgileri, yönetici hesabını ve sertifikaları koruyarak ana bilgisayarları ve ayarları geri yükleyin.",
+      "Download backup (JSON)": "Yedeği indir (JSON)",
+      "Backup JSON payload": "Yedek JSON içeriği",
+      "Restore configuration": "Yapılandırmayı geri yükle",
+      "Replace current hosts and settings with the pasted backup? Admin account, certificates, and omitted secrets will be preserved.": "Mevcut ana bilgisayarlar ve ayarlar yapıştırılan yedekle değiştirilsin mi? Yönetici hesabı, sertifikalar ve boş bırakılan gizli bilgiler korunacaktır.",
+      "Configuration restored.": "Yapılandırma geri yüklendi.",
+      "Invalid JSON backup payload.": "Geçersiz JSON yedek içeriği.",
+      "Admin audit log": "Yönetici denetim günlüğü",
+      "No audit entries yet.": "Henüz denetim kaydı yok.",
+      "User": "Kullanıcı",
+      "Target": "Hedef",
+      "Detail": "Detay",
+      "Failed to load audit log.": "Denetim günlüğü yüklenemedi.",
+      "Failed to run WAF test.": "WAF testi çalıştırılamadı."
     },
     "de": {
       "rwaf — Admin Console": "rwaf — Admin-Konsole",
@@ -1250,6 +1423,9 @@
       "mTLS client certificate (PEM)": "mTLS-Client-Zertifikat (PEM)",
       "mTLS client private key (PEM)": "Privater mTLS-Client-Schlüssel (PEM)",
       "Leave empty to keep the saved private key.": "Leer lassen, um den gespeicherten privaten Schlüssel zu behalten.",
+      "Leave empty to keep saved value.": "Leer lassen, um den gespeicherten Wert zu behalten.",
+      "Clear saved webhook URL": "Gespeicherte Webhook-URL löschen",
+      "Clear saved Telegram token": "Gespeichertes Telegram-Token löschen",
       "Saved": "Gespeichert",
       "mTLS key saved": "mTLS-Schlüssel gespeichert",
       "custom TLS": "eigenes TLS",
@@ -1605,7 +1781,177 @@
       "Built-in decoy target requires the built-in honeypot server to be enabled.": "Das integrierte Decoy-Ziel erfordert einen aktivierten integrierten Honeypot-Server.",
       "External decoy target": "Externes Decoy-Ziel",
       "Save honeypot settings": "Honeypot-Einstellungen speichern",
-      "Failed to load honeypot status.": "Honeypot-Status konnte nicht geladen werden."
+      "Failed to load honeypot status.": "Honeypot-Status konnte nicht geladen werden.",
+      "Host type": "Host-Typ",
+      "Reverse proxy": "Reverse-Proxy",
+      "HTTP redirect": "HTTP-Weiterleitung",
+      "404 Not Found": "404 Nicht gefunden",
+      "Choose whether this host proxies to an upstream, issues an HTTP redirect, or returns 404.": "Wählen Sie, ob dieser Host an ein Upstream weiterleitet, eine HTTP-Weiterleitung ausgibt oder 404 zurückgibt.",
+      "Force HTTPS redirect": "HTTPS-Weiterleitung erzwingen",
+      "Redirect plain HTTP requests to HTTPS using the configured redirect status.": "Leitet Klartext-HTTP-Anfragen mit dem konfigurierten Statuscode auf HTTPS um.",
+      "Redirect target URL": "Weiterleitungs-Ziel-URL",
+      "Destination starting with http:// or https://.": "Zielbeginn mit http:// oder https://.",
+      "Redirect status": "Weiterleitungsstatus",
+      "301 Moved Permanently": "301 Dauerhaft verschoben",
+      "302 Found (temporary)": "302 Gefunden (temporär)",
+      "307 Temporary Redirect": "307 Temporäre Weiterleitung",
+      "308 Permanent Redirect": "308 Permanente Weiterleitung",
+      "Preserve request path and query string": "Anfragepfad und Query-String beibehalten",
+      "Append the original path and query string to the redirect target URL.": "Hängt den ursprünglichen Pfad und Query-String an die Weiterleitungs-URL an.",
+      "Upstream Host header": "Upstream-Host-Header",
+      "Optional override sent to the upstream. Use $upstream to forward the selected backend host:port.": "Optionale Überschreibung für das Upstream. Verwenden Sie $upstream für das gewählte Backend host:port.",
+      "Load balancing algorithm": "Load-Balancing-Algorithmus",
+      "Weighted round-robin": "Gewichtetes Round-Robin",
+      "Least connections": "Wenigste Verbindungen",
+      "IP hash (sticky)": "IP-Hash (sticky)",
+      "Passive max fails": "Passive max. Fehler",
+      "Eject an endpoint after consecutive 502/503/504 responses (leave empty to disable).": "Endpunkt nach aufeinanderfolgenden 502/503/504-Antworten auswerfen (leer = deaktiviert).",
+      "Passive fail timeout (s)": "Passives Fehler-Timeout (s)",
+      "Seconds before an ejected endpoint is tried again (default 30).": "Sekunden, bevor ein ausgeworfener Endpunkt erneut versucht wird (Standard 30).",
+      "Additional upstreams (host:port@weight, one per line)": "Zusätzliche Upstreams (host:port@Gewicht, eins pro Zeile)",
+      "Optional failover/load-balanced backend targets (weight 1–1000).": "Optionale Failover-/Load-Balancing-Ziele (Gewicht 1–1000).",
+      "Health check interval (s)": "Health-Check-Intervall (s)",
+      "HTTP health check path": "HTTP-Health-Check-Pfad",
+      "HTTP health check status": "HTTP-Health-Check-Status",
+      "HTTP health check Host header": "HTTP-Health-Check-Host-Header",
+      "Upstream pool & health checks": "Upstream-Pool & Health-Checks",
+      "Strip matched prefix": "Übereinstimmendes Präfix entfernen",
+      "Remove the matched path prefix before forwarding to the upstream.": "Entfernt das übereinstimmende Pfadpräfix vor der Weiterleitung an das Upstream.",
+      "Rewrite prefix": "Präfix umschreiben",
+      "Optional prefix prepended to the forwarded path (e.g. /v2). Enable 'Strip matched prefix' to replace the matched prefix.": "Optionales Präfix, das dem weitergeleiteten Pfad vorangestellt wird (z. B. /v2). Aktivieren Sie 'Übereinstimmendes Präfix entfernen', um es zu ersetzen.",
+      "Configure custom request & response headers": "Benutzerdefinierte Anfrage- und Antwort-Header konfigurieren",
+      "Add or remove headers forwarded to the backend or returned to the client.": "Fügt Header für das Backend oder den Client hinzu oder entfernt sie.",
+      "Set request headers (Name: Value, one per line)": "Anfrage-Header setzen (Name: Wert, eins pro Zeile)",
+      "Remove request headers (one name per line)": "Anfrage-Header entfernen (ein Name pro Zeile)",
+      "Set response headers (Name: Value, one per line)": "Antwort-Header setzen (Name: Wert, eins pro Zeile)",
+      "Remove response headers (one name per line)": "Antwort-Header entfernen (ein Name pro Zeile)",
+      "Enable CORS": "CORS aktivieren",
+      "Handle CORS headers and OPTIONS preflight requests for this host.": "CORS-Header und OPTIONS-Preflight-Anfragen für diesen Host verwalten.",
+      "Allowed origins (one per line)": "Erlaubte Origins (eins pro Zeile)",
+      "Use exact origins like https://app.example.com or * (without credentials).": "Genaue Origins wie https://app.example.com oder * (ohne Anmeldedaten) verwenden.",
+      "Allowed methods": "Erlaubte Methoden",
+      "Allowed headers (comma or newline separated)": "Erlaubte Header (durch Komma oder Zeilenumbruch getrennt)",
+      "Expose headers (comma or newline separated)": "Freigegebene Header (durch Komma oder Zeilenumbruch getrennt)",
+      "Allow credentials": "Anmeldedaten erlauben",
+      "Cannot be combined with * in allowed origins.": "Darf nicht mit * in den erlaubten Origins kombiniert werden.",
+      "Preflight max age (s)": "Preflight-Max-Age (s)",
+      "Redirect target URL must start with http:// or https:// and contain no whitespace.": "Die Weiterleitungs-URL muss mit http:// oder https:// beginnen und darf keine Leerzeichen enthalten.",
+      "Upstream Host header must not contain whitespace.": "Der Upstream-Host-Header darf keine Leerzeichen enthalten.",
+      "Path route rewrite prefix must start with '/' and contain no whitespace, '?' or '#'.": "Das Rewrite-Präfix muss mit '/' beginnen und darf keine Leerzeichen, '?' oder '#' enthalten.",
+      "Enter at least one allowed CORS origin.": "Geben Sie mindestens ein erlaubtes CORS-Origin ein.",
+      "CORS allow credentials cannot be combined with wildcard '*' origin.": "CORS-Anmeldedaten dürfen nicht mit Wildcard '*' kombiniert werden.",
+      "CORS preflight max age must be a non-negative integer or left empty.": "CORS-Preflight-Max-Age muss eine nicht-negative Ganzzahl sein oder leer bleiben.",
+      "Header rule must be in 'Name: Value' format.": "Header-Regel muss im Format 'Name: Wert' sein.",
+      "Invalid header name.": "Ungültiger Header-Name.",
+      "Response compression": "Antwortkomprimierung",
+      "Enable on-the-fly response compression": "On-the-fly-Antwortkomprimierung aktivieren",
+      "Compress matching response bodies with Brotli or Gzip based on Accept-Encoding.": "Komprimiert passende Antwortkörper anhand von Accept-Encoding mit Brotli oder Gzip.",
+      "Enable Gzip": "Gzip aktivieren",
+      "Enable Brotli": "Brotli aktivieren",
+      "Minimum response size (bytes)": "Minimale Antwortgröße (Bytes)",
+      "Responses smaller than this threshold are sent uncompressed (default 1024).": "Antworten unter diesem Schwellenwert werden unkomprimiert gesendet (Standard 1024).",
+      "Compressible content types (one per line)": "Komprimierbare Inhaltstypen (eins pro Zeile)",
+      "Prefixes like text/ or exact media types like application/json.": "Präfixe wie text/ oder genaue Medientypen wie application/json.",
+      "Compression minimum size must be a non-negative integer.": "Die minimale Komprimierungsgröße muss eine nicht-negative Ganzzahl sein.",
+      "Invalid content type in compression list.": "Ungültiger Inhaltstyp in der Komprimierungsliste.",
+      "Redirect": "Weiterleitung",
+      "404": "404",
+      "SSRF Protection": "SSRF-Schutz",
+      "XML External Entity (XXE)": "XML External Entity (XXE)",
+      "Template Injection (SSTI)": "Template-Injection (SSTI)",
+      "JNDI / Log4Shell": "JNDI / Log4Shell",
+      "NoSQL Injection": "NoSQL-Injection",
+      "Protocol Anomalies": "Protokoll-Anomalien",
+      "Inspect multipart/form-data fields & filenames (skips binary uploads)": "multipart/form-data-Felder & Dateinamen prüfen (überspringt Binär-Uploads)",
+      "Scans form field names, values, and filenames while skipping binary file payloads.": "Prüft Formularfeldnamen, Werte und Dateinamen, während binäre Dateiinhalte übersprungen werden.",
+      "Reload GeoIP database": "GeoIP-Datenbank neu laden",
+      "GeoIP database reloaded.": "GeoIP-Datenbank neu geladen.",
+      "No GeoIP database path configured.": "Kein GeoIP-Datenbankpfad konfiguriert.",
+      "Failed to reload GeoIP database.": "GeoIP-Datenbank konnte nicht neu geladen werden.",
+      "Challenge provider": "Challenge-Anbieter",
+      "Built-in Proof-of-Work": "Integriertes Proof-of-Work",
+      "Cloudflare Turnstile": "Cloudflare Turnstile",
+      "hCaptcha": "hCaptcha",
+      "Site key": "Website-Schlüssel",
+      "Secret key": "Geheimer Schlüssel",
+      "Saved secret key is hidden. Enter a new value to replace it.": "Gespeicherter geheimer Schlüssel ist verborgen. Neuen Wert eingeben, um ihn zu ersetzen.",
+      "Clear saved secret key": "Gespeicherten geheimen Schlüssel löschen",
+      "Challenge site key is required for CAPTCHA providers.": "Für CAPTCHA-Anbieter ist ein Website-Schlüssel erforderlich.",
+      "Challenge secret key is required for CAPTCHA providers.": "Für CAPTCHA-Anbieter ist ein geheimer Schlüssel erforderlich.",
+      "Built-in response leak rules": "Integrierte Antwort-Leak-Regeln",
+      "Credit card numbers (Luhn)": "Kreditkartennummern (Luhn)",
+      "API keys & JWTs": "API-Schlüssel & JWTs",
+      "Private keys (PEM)": "Private Schlüssel (PEM)",
+      "Stack traces": "Stack-Traces",
+      "Database errors": "Datenbankfehler",
+      "Custom leak patterns (id | name | regex, one per line)": "Eigene Leak-Muster (id | name | regex, eins pro Zeile)",
+      "Each custom regex is masked in place (or logged in Monitor mode).": "Jedes eigene Regex wird direkt maskiert (oder im Monitor-Modus protokolliert).",
+      "Custom leak rule must be in 'id | name | regex' format.": "Eigene Leak-Regel muss im Format 'id | name | regex' sein.",
+      "Client fingerprinting (JA4H / TLS)": "Client-Fingerprinting (JA4H / TLS)",
+      "Enable client fingerprint policy": "Client-Fingerprint-Richtlinie aktivieren",
+      "Block or challenge clients matching configured JA4H HTTP or TLS profiles.": "Blockiert oder prüft Clients mit konfigurierten JA4H-HTTP- oder TLS-Profilen.",
+      "Blocked JA4H fingerprints (one per line)": "Blockierte JA4H-Fingerprints (eins pro Zeile)",
+      "Challenged JA4H fingerprints (one per line)": "Geprüfte JA4H-Fingerprints (eins pro Zeile)",
+      "Blocked TLS profiles (one per line)": "Blockierte TLS-Profile (eins pro Zeile)",
+      "Scoped rate-limit rules": "Bereichsbezogene Rate-Limit-Regeln",
+      "Add scoped rule": "Regel hinzufügen",
+      "No scoped rate-limit rules configured.": "Keine bereichsbezogenen Rate-Limit-Regeln konfiguriert.",
+      "Rule ID": "Regel-ID",
+      "Rule name": "Regelname",
+      "Host (optional, supports *.domain)": "Host (optional, unterstützt *.domain)",
+      "Path prefix (optional)": "Pfadpräfix (optional)",
+      "Methods (comma separated, empty = all)": "Methoden (kommagetrennt, leer = alle)",
+      "Action": "Aktion",
+      "Return 429": "429 zurückgeben",
+      "Serve challenge": "Challenge ausliefern",
+      "Temporarily ban": "Temporär sperren",
+      "Ban TTL (s)": "Sperrdauer (s)",
+      "Login brute-force protection": "Login-Brute-Force-Schutz",
+      "Add brute-force rule": "Brute-Force-Regel hinzufügen",
+      "No brute-force rules configured.": "Keine Brute-Force-Regeln konfiguriert.",
+      "Status codes (comma separated)": "Statuscodes (kommagetrennt)",
+      "Max failures": "Max. Fehler",
+      "Window (s)": "Zeitfenster (s)",
+      "Scoped rule ID is required.": "Regel-ID ist erforderlich.",
+      "Scoped rule RPS must be a positive integer.": "RPS muss eine positive Ganzzahl sein.",
+      "Brute-force rule ID and path prefix starting with '/' are required.": "Brute-Force-Regel-ID und Pfadpräfix mit '/' sind erforderlich.",
+      "Brute-force max failures, window, and ban TTL must be positive integers.": "Max. Fehler, Zeitfenster und Sperrdauer müssen positive Ganzzahlen sein.",
+      "Dropped log / syslog": "Verworfene Logs / Syslog",
+      "disk / queue / errors": "Festplatte / Warteschlange / Fehler",
+      "Expiring soon": "Läuft bald ab",
+      "Expired": "Abgelaufen",
+      "Operations & Security": "Betrieb & Sicherheit",
+      "WAF dry-run rule tester": "WAF-Dry-Run-Regeltester",
+      "Test a synthetic HTTP request against the live WAF without logging, alerting, or banning.": "Testen Sie eine synthetische HTTP-Anfrage gegen das Live-WAF ohne Protokollierung, Warnung oder Sperre.",
+      "Run WAF test": "WAF-Test ausführen",
+      "Method": "Methode",
+      "Query string": "Query-String",
+      "Headers (Name: Value, one per line)": "Header (Name: Wert, eins pro Zeile)",
+      "Content-Type": "Content-Type",
+      "Request body": "Anfragekörper",
+      "Change admin password": "Admin-Passwort ändern",
+      "Revokes all other active sessions after saving.": "Beendet nach dem Speichern alle anderen aktiven Sitzungen.",
+      "Current password": "Aktuelles Passwort",
+      "New password": "Neues Passwort",
+      "Confirm new password": "Neues Passwort bestätigen",
+      "Update password": "Passwort aktualisieren",
+      "New passwords do not match.": "Die neuen Passwörter stimmen nicht überein.",
+      "Password updated and other sessions revoked.": "Passwort aktualisiert und andere Sitzungen beendet.",
+      "Config backup & restore": "Konfiguration sichern & wiederherstellen",
+      "Download a sanitized JSON backup (secrets redacted) or restore hosts and settings while preserving existing secrets, admin account, and certificates.": "Laden Sie ein bereinigtes JSON-Backup herunter oder stellen Sie Hosts und Einstellungen wieder her, wobei vorhandene Geheimnisse, Admin-Konto und Zertifikate erhalten bleiben.",
+      "Download backup (JSON)": "Backup herunterladen (JSON)",
+      "Backup JSON payload": "Backup-JSON-Inhalt",
+      "Restore configuration": "Konfiguration wiederherstellen",
+      "Replace current hosts and settings with the pasted backup? Admin account, certificates, and omitted secrets will be preserved.": "Aktuelle Hosts und Einstellungen durch das eingefügte Backup ersetzen? Admin-Konto, Zertifikate und fehlende Geheimnisse bleiben erhalten.",
+      "Configuration restored.": "Konfiguration wiederhergestellt.",
+      "Invalid JSON backup payload.": "Ungültiges JSON-Backup.",
+      "Admin audit log": "Admin-Audit-Protokoll",
+      "No audit entries yet.": "Noch keine Audit-Einträge.",
+      "User": "Benutzer",
+      "Target": "Ziel",
+      "Detail": "Detail",
+      "Failed to load audit log.": "Audit-Protokoll konnte nicht geladen werden.",
+      "Failed to run WAF test.": "WAF-Test konnte nicht ausgeführt werden."
     }
   };
 
@@ -2235,7 +2581,7 @@
     });
   }
 
-  function navigate(view) {
+  function navigate(view, opts) {
     const allowed = [
       "dashboard",
       "hosts",
@@ -2250,6 +2596,9 @@
     ];
     const target = allowed.includes(view) ? view : "dashboard";
     state.view = target;
+    if (!(opts && opts.fromHash) && window.location.hash !== `#${target}`) {
+      window.location.hash = `#${target}`;
+    }
     updateNav(target);
     closeActiveModal();
     const seq = ++state.renderSeq;
@@ -2275,6 +2624,13 @@
       btn.addEventListener("click", () => {
         if (btn.dataset.view) navigate(btn.dataset.view);
       });
+    });
+    window.addEventListener("hashchange", () => {
+      if (!state.authenticated) return;
+      const hashView = window.location.hash.replace(/^#/, "");
+      if (hashView && hashView !== state.view) {
+        navigate(hashView, { fromHash: true });
+      }
     });
   }
 
@@ -2360,6 +2716,15 @@
     for (const cert of certs) {
       const domains = Array.isArray(cert.domains) ? cert.domains : [];
       const label = domains.join(", ") || cert.id;
+      const nowMs = Date.now();
+      const expiryMs =
+        typeof cert.not_after_unix === "number" ? cert.not_after_unix * 1000 : null;
+      const isExpired = expiryMs !== null && expiryMs <= nowMs;
+      const isExpiringSoon =
+        cert.status === "active" &&
+        expiryMs !== null &&
+        !isExpired &&
+        expiryMs - nowMs <= EXPIRY_SOON_MS;
       tbody.appendChild(
         el(
           "tr",
@@ -2374,7 +2739,20 @@
             )
           ),
           el("td", { class: "mono", text: formatExpiry(cert.not_after_unix) }),
-          el("td", null, badge(String(cert.status || "unknown"), expiryTone(cert.status))),
+          el(
+            "td",
+            null,
+            el(
+              "span",
+              { class: "waf-cell" },
+              badge(String(cert.status || "unknown"), expiryTone(cert.status)),
+              isExpired
+                ? badge("Expired", "danger")
+                : isExpiringSoon
+                  ? badge("Expiring soon", "warn")
+                  : null
+            )
+          ),
           el(
             "td",
             { class: "cell-error" },
@@ -2693,6 +3071,17 @@
           String(status && status.monitored_requests != null ? status.monitored_requests : 0),
           "log only",
           "info"
+        ),
+        statCard(
+          "Dropped log / syslog",
+          `${status && status.log_dropped_disk_writes ? status.log_dropped_disk_writes : 0} / ${status && status.syslog_dropped_messages ? status.syslog_dropped_messages : 0} / ${status && status.syslog_errors ? status.syslog_errors : 0}`,
+          "disk / queue / errors",
+          status &&
+            ((status.log_dropped_disk_writes || 0) > 0 ||
+              (status.syslog_dropped_messages || 0) > 0 ||
+              (status.syslog_errors || 0) > 0)
+            ? "warn"
+            : "ok"
         )
       )
     );
@@ -2863,18 +3252,49 @@
     for (const host of hosts) {
       const domains = Array.isArray(host.domains) ? host.domains : [];
       const domainLabel = domains.join(", ") || host.id;
+      const hostType = host.host_type || "proxy";
       const extraCount = Array.isArray(host.extra_upstreams) ? host.extra_upstreams.length : 0;
       const pathCount = Array.isArray(host.path_routes) ? host.path_routes.length : 0;
       const hasMtls = Boolean(host.upstream_tls && host.upstream_tls.has_client_key);
       const hasCustomTls = Boolean(host.upstream_tls && !hasMtls);
-      const upstream = `${host.scheme || "http"}://${host.upstream_host}:${host.upstream_port}${extraCount ? ` (+${extraCount})` : ""}`;
-      const upstreamCell = el(
-        "span",
-        { class: "upstream-cell" },
-        el("span", { text: upstream }),
-        pathCount ? badge(`+${pathCount} path`, "info") : null,
-        hasMtls ? badge("mTLS", "ok") : hasCustomTls ? badge("custom TLS", "info") : null
-      );
+      const lbBadge =
+        hostType === "proxy" &&
+        host.lb_algorithm &&
+        host.lb_algorithm !== "weighted_round_robin"
+          ? badge(host.lb_algorithm === "least_connections" ? "least-conn" : "ip-hash", "info")
+          : null;
+      let upstreamCell;
+      if (hostType === "redirect") {
+        upstreamCell = el(
+          "span",
+          { class: "upstream-cell" },
+          badge(`${host.redirect_status || 301}`, "info"),
+          el("span", { text: `→ ${host.redirect_to || ""}` }),
+          host.force_https ? badge("HTTPS→", "info") : null,
+          host.cors && host.cors.enabled ? badge("CORS", "info") : null
+        );
+      } else if (hostType === "block404") {
+        upstreamCell = el(
+          "span",
+          { class: "upstream-cell" },
+          badge("404", "warn"),
+          el("span", { text: "404 Not Found" }),
+          host.force_https ? badge("HTTPS→", "info") : null,
+          host.cors && host.cors.enabled ? badge("CORS", "info") : null
+        );
+      } else {
+        const upstream = `${host.scheme || "http"}://${host.upstream_host}:${host.upstream_port}${extraCount ? ` (+${extraCount})` : ""}`;
+        upstreamCell = el(
+          "span",
+          { class: "upstream-cell" },
+          el("span", { text: upstream }),
+          host.force_https ? badge("HTTPS→", "info") : null,
+          pathCount ? badge(`+${pathCount} path`, "info") : null,
+          lbBadge,
+          host.cors && host.cors.enabled ? badge("CORS", "info") : null,
+          hasMtls ? badge("mTLS", "ok") : hasCustomTls ? badge("custom TLS", "info") : null
+        );
+      }
       const cert = host.certificate_id
         ? certs.find((item) => item.id === host.certificate_id)
         : null;
@@ -3002,6 +3422,12 @@
     { key: "lfi", label: "Path Traversal / File Leak (LFI)" },
     { key: "rce", label: "Command Execution (RCE)" },
     { key: "scanner", label: "Scanner Bots" },
+    { key: "ssrf", label: "SSRF Protection" },
+    { key: "xxe", label: "XML External Entity (XXE)" },
+    { key: "ssti", label: "Template Injection (SSTI)" },
+    { key: "jndi", label: "JNDI / Log4Shell" },
+    { key: "nosqli", label: "NoSQL Injection" },
+    { key: "protocol", label: "Protocol Anomalies" },
   ];
 
   function createCategoryCheckboxes(disabledList, idPrefix) {
@@ -3281,6 +3707,49 @@
     });
     if (isEdit) domainsInput.value = (host.domains || []).join(", ");
 
+    const hostTypeSelect = el(
+      "select",
+      { id: "host-type" },
+      el("option", { value: "proxy", text: "Reverse proxy" }),
+      el("option", { value: "redirect", text: "HTTP redirect" }),
+      el("option", { value: "block404", text: "404 Not Found" })
+    );
+    hostTypeSelect.value =
+      isEdit && (host.host_type === "redirect" || host.host_type === "block404")
+        ? host.host_type
+        : "proxy";
+
+    const forceHttpsCheckbox = el("input", { id: "host-force-https", type: "checkbox" });
+    forceHttpsCheckbox.checked = Boolean(isEdit && host.force_https);
+
+    const redirectToInput = el("input", {
+      id: "host-redirect-to",
+      type: "url",
+      spellcheck: false,
+      placeholder: "https://example.com",
+    });
+    if (isEdit && host.redirect_to) redirectToInput.value = host.redirect_to;
+
+    const redirectStatusSelect = el(
+      "select",
+      { id: "host-redirect-status" },
+      el("option", { value: "301", text: "301 Moved Permanently" }),
+      el("option", { value: "302", text: "302 Found (temporary)" }),
+      el("option", { value: "307", text: "307 Temporary Redirect" }),
+      el("option", { value: "308", text: "308 Permanent Redirect" })
+    );
+    redirectStatusSelect.value = String(
+      isEdit && [301, 302, 307, 308].includes(host.redirect_status)
+        ? host.redirect_status
+        : 301
+    );
+
+    const redirectPreservePathCheckbox = el("input", {
+      id: "host-redirect-preserve-path",
+      type: "checkbox",
+    });
+    redirectPreservePathCheckbox.checked = isEdit ? host.redirect_preserve_path !== false : true;
+
     const schemeSelect = el(
       "select",
       { id: "host-scheme" },
@@ -3294,7 +3763,6 @@
     const hostInput = el("input", {
       id: "host-upstream-host",
       type: "text",
-      required: true,
       placeholder: "127.0.0.1",
       spellcheck: false,
       autocomplete: "off",
@@ -3307,10 +3775,194 @@
       min: "1",
       max: "65535",
       step: "1",
-      required: true,
       placeholder: "8080",
     });
-    if (isEdit) portInput.value = String(host.upstream_port != null ? host.upstream_port : "");
+    if (isEdit && host.upstream_port) portInput.value = String(host.upstream_port);
+
+    const upstreamHostHeaderInput = el("input", {
+      id: "host-upstream-host-header",
+      type: "text",
+      spellcheck: false,
+      placeholder: "$upstream or api.internal",
+    });
+    if (isEdit && host.upstream_host_header) {
+      upstreamHostHeaderInput.value = host.upstream_host_header;
+    }
+
+    const lbAlgorithmSelect = el(
+      "select",
+      { id: "host-lb-algorithm" },
+      el("option", { value: "weighted_round_robin", text: "Weighted round-robin" }),
+      el("option", { value: "least_connections", text: "Least connections" }),
+      el("option", { value: "ip_hash", text: "IP hash (sticky)" })
+    );
+    lbAlgorithmSelect.value =
+      isEdit &&
+      (host.lb_algorithm === "least_connections" || host.lb_algorithm === "ip_hash")
+        ? host.lb_algorithm
+        : "weighted_round_robin";
+
+    const passiveMaxFailsInput = el("input", {
+      id: "host-passive-max-fails",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "3",
+    });
+    if (isEdit && host.passive_max_fails != null) {
+      passiveMaxFailsInput.value = String(host.passive_max_fails);
+    }
+
+    const passiveFailTimeoutInput = el("input", {
+      id: "host-passive-fail-timeout",
+      type: "number",
+      min: "1",
+      step: "1",
+      placeholder: "30",
+    });
+    if (isEdit && host.passive_fail_timeout_secs != null) {
+      passiveFailTimeoutInput.value = String(host.passive_fail_timeout_secs);
+    }
+
+    const existingCustomHeaders = isEdit && host.custom_headers ? host.custom_headers : {};
+    const formatHeaderRules = (rules) =>
+      Array.isArray(rules) ? rules.map((r) => `${r.name}: ${r.value}`).join("\n") : "";
+    const hasCustomHeaders =
+      (Array.isArray(existingCustomHeaders.set_request_headers) &&
+        existingCustomHeaders.set_request_headers.length > 0) ||
+      (Array.isArray(existingCustomHeaders.remove_request_headers) &&
+        existingCustomHeaders.remove_request_headers.length > 0) ||
+      (Array.isArray(existingCustomHeaders.set_response_headers) &&
+        existingCustomHeaders.set_response_headers.length > 0) ||
+      (Array.isArray(existingCustomHeaders.remove_response_headers) &&
+        existingCustomHeaders.remove_response_headers.length > 0);
+    const customHeadersToggle = el("input", { id: "host-custom-headers-toggle", type: "checkbox" });
+    customHeadersToggle.checked = hasCustomHeaders;
+    const setReqHeadersInput = el("textarea", {
+      id: "host-set-req-headers",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "X-Edge-Env: prod",
+    });
+    setReqHeadersInput.value = formatHeaderRules(existingCustomHeaders.set_request_headers);
+    const removeReqHeadersInput = el("textarea", {
+      id: "host-rm-req-headers",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "X-Internal-Token",
+    });
+    removeReqHeadersInput.value = Array.isArray(existingCustomHeaders.remove_request_headers)
+      ? existingCustomHeaders.remove_request_headers.join("\n")
+      : "";
+    const setRespHeadersInput = el("textarea", {
+      id: "host-set-resp-headers",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "X-Served-By: rwaf",
+    });
+    setRespHeadersInput.value = formatHeaderRules(existingCustomHeaders.set_response_headers);
+    const removeRespHeadersInput = el("textarea", {
+      id: "host-rm-resp-headers",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "X-Powered-By",
+    });
+    removeRespHeadersInput.value = Array.isArray(existingCustomHeaders.remove_response_headers)
+      ? existingCustomHeaders.remove_response_headers.join("\n")
+      : "";
+    const customHeadersDetails = el(
+      "div",
+      { class: "host-tls-details", hidden: !hasCustomHeaders },
+      field("Set request headers (Name: Value, one per line)", setReqHeadersInput),
+      field("Remove request headers (one name per line)", removeReqHeadersInput),
+      field("Set response headers (Name: Value, one per line)", setRespHeadersInput),
+      field("Remove response headers (one name per line)", removeRespHeadersInput)
+    );
+    customHeadersToggle.addEventListener("change", () => {
+      customHeadersDetails.hidden = !customHeadersToggle.checked;
+    });
+
+    const existingCors = isEdit && host.cors ? host.cors : {};
+    const corsEnabledCheckbox = el("input", { id: "host-cors-enabled", type: "checkbox" });
+    corsEnabledCheckbox.checked = Boolean(existingCors.enabled);
+    const corsOriginsInput = el("textarea", {
+      id: "host-cors-origins",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "https://app.example.com",
+    });
+    corsOriginsInput.value = Array.isArray(existingCors.allowed_origins)
+      ? existingCors.allowed_origins.join("\n")
+      : "";
+    const corsMethodsInput = el("input", {
+      id: "host-cors-methods",
+      type: "text",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    });
+    corsMethodsInput.value =
+      Array.isArray(existingCors.allowed_methods) && existingCors.allowed_methods.length
+        ? existingCors.allowed_methods.join(", ")
+        : "GET, POST, PUT, PATCH, DELETE, OPTIONS";
+    const corsHeadersInput = el("input", {
+      id: "host-cors-headers",
+      type: "text",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "Authorization, Content-Type",
+    });
+    corsHeadersInput.value = Array.isArray(existingCors.allowed_headers)
+      ? existingCors.allowed_headers.join(", ")
+      : "";
+    const corsExposeInput = el("input", {
+      id: "host-cors-expose",
+      type: "text",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "X-Request-Id",
+    });
+    corsExposeInput.value = Array.isArray(existingCors.expose_headers)
+      ? existingCors.expose_headers.join(", ")
+      : "";
+    const corsCredentialsCheckbox = el("input", { id: "host-cors-credentials", type: "checkbox" });
+    corsCredentialsCheckbox.checked = Boolean(existingCors.allow_credentials);
+    const corsMaxAgeInput = el("input", {
+      id: "host-cors-max-age",
+      type: "number",
+      min: "0",
+      step: "1",
+      placeholder: "600",
+    });
+    if (existingCors.max_age_secs != null) {
+      corsMaxAgeInput.value = String(existingCors.max_age_secs);
+    }
+    const corsDetails = el(
+      "div",
+      { class: "host-tls-details", hidden: !corsEnabledCheckbox.checked },
+      field(
+        "Allowed origins (one per line)",
+        corsOriginsInput,
+        "Use exact origins like https://app.example.com or * (without credentials)."
+      ),
+      field("Allowed methods", corsMethodsInput),
+      field("Allowed headers (comma or newline separated)", corsHeadersInput),
+      field("Expose headers (comma or newline separated)", corsExposeInput),
+      checkboxField(
+        "Allow credentials",
+        corsCredentialsCheckbox,
+        "Cannot be combined with * in allowed origins."
+      ),
+      field("Preflight max age (s)", corsMaxAgeInput)
+    );
+    corsEnabledCheckbox.addEventListener("change", () => {
+      corsDetails.hidden = !corsEnabledCheckbox.checked;
+    });
 
     const sslCheckbox = el("input", { id: "host-ssl-enabled", type: "checkbox" });
     sslCheckbox.checked = Boolean(isEdit && host.certificate_id);
@@ -3596,6 +4248,8 @@
       hwBiLimitInput.value = String(existingPolicy.body_inspection_limit_bytes);
     }
 
+    const hwBiMultipartCheckbox = el("input", { id: "hw-bi-multipart", type: "checkbox" });
+    hwBiMultipartCheckbox.checked = Boolean(existingBi && existingBi.inspect_multipart);
     const hwBiExcludedInput = el("textarea", {
       id: "hw-bi-excluded",
       rows: "2",
@@ -3659,6 +4313,11 @@
       ),
       hwBiExcludedField,
       hwBiTypesField,
+      checkboxField(
+        "Inspect multipart/form-data fields & filenames (skips binary uploads)",
+        hwBiMultipartCheckbox,
+        "Scans form field names, values, and filenames while skipping binary file payloads."
+      ),
       el(
         "div",
         { class: "section-head" },
@@ -3908,9 +4567,29 @@
       prWeightInput.value = String(route && route.upstream_weight != null ? route.upstream_weight : 1);
       const prHttp2Checkbox = el("input", { type: "checkbox" });
       prHttp2Checkbox.checked = Boolean(route && route.upstream_http2);
+      const prStripPrefixCheckbox = el("input", { type: "checkbox" });
+      prStripPrefixCheckbox.checked = Boolean(route && route.strip_prefix);
+      const prRewritePrefixInput = el("input", {
+        type: "text",
+        spellcheck: false,
+        class: "mono",
+        placeholder: "/v2",
+      });
+      if (route && route.rewrite_prefix) prRewritePrefixInput.value = route.rewrite_prefix;
+      const prHostHeaderInput = el("input", {
+        type: "text",
+        spellcheck: false,
+        placeholder: "$upstream or api.internal",
+      });
+      if (route && route.upstream_host_header) {
+        prHostHeaderInput.value = route.upstream_host_header;
+      }
       const routeTls = createRouteTlsEditor(route && route.upstream_tls ? route.upstream_tls : null);
       const entry = {
         prefixInput,
+        prStripPrefixCheckbox,
+        prRewritePrefixInput,
+        prHostHeaderInput,
         prSchemeSelect,
         prHostInput,
         prPortInput,
@@ -3951,6 +4630,25 @@
           field("Scheme", prSchemeSelect),
           field("Upstream host", prHostInput),
           field("Upstream port", prPortInput)
+        ),
+        el(
+          "div",
+          { class: "form-grid" },
+          field(
+            "Rewrite prefix",
+            prRewritePrefixInput,
+            "Optional prefix prepended to the forwarded path (e.g. /v2). Enable 'Strip matched prefix' to replace the matched prefix."
+          ),
+          field(
+            "Upstream Host header",
+            prHostHeaderInput,
+            "Optional override sent to the upstream. Use $upstream to forward the selected backend host:port."
+          )
+        ),
+        checkboxField(
+          "Strip matched prefix",
+          prStripPrefixCheckbox,
+          "Remove the matched path prefix before forwarding to the upstream."
         ),
         field(
           "Additional upstreams (host:port@weight)",
@@ -4006,10 +4704,25 @@
 
     const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
 
-    const form = el(
-      "form",
-      { novalidate: true, class: "form-body host-form" },
-      field("Domains", domainsInput, "Comma or newline separated hostnames routed to this upstream."),
+    const redirectSection = el(
+      "div",
+      { class: "form-section" },
+      field(
+        "Redirect target URL",
+        redirectToInput,
+        "Destination starting with http:// or https://."
+      ),
+      field("Redirect status", redirectStatusSelect),
+      checkboxField(
+        "Preserve request path and query string",
+        redirectPreservePathCheckbox,
+        "Append the original path and query string to the redirect target URL."
+      )
+    );
+
+    const upstreamSection = el(
+      "div",
+      { class: "form-section" },
       el(
         "div",
         { class: "form-grid form-grid-upstream" },
@@ -4017,24 +4730,98 @@
         field("Upstream host", hostInput, "Hostname or IP address of the backend."),
         field("Upstream port", portInput, "1–65535.")
       ),
+      el(
+        "div",
+        { class: "form-grid" },
+        field(
+          "Upstream Host header",
+          upstreamHostHeaderInput,
+          "Optional override sent to the upstream. Use $upstream to forward the selected backend host:port."
+        ),
+        field("Load balancing algorithm", lbAlgorithmSelect)
+      ),
+      el(
+        "div",
+        { class: "form-grid" },
+        field(
+          "Passive max fails",
+          passiveMaxFailsInput,
+          "Eject an endpoint after consecutive 502/503/504 responses (leave empty to disable)."
+        ),
+        field(
+          "Passive fail timeout (s)",
+          passiveFailTimeoutInput,
+          "Seconds before an ejected endpoint is tried again (default 30)."
+        )
+      ),
       checkboxField(
         "Upstream HTTP/2 (gRPC/h2c)",
         upstreamHttp2Checkbox,
         "Use HTTP/2 to the upstream pool (strict h2 for gRPC; TLS uses ALPN h2)."
       ),
-      checkboxField(
-        "Enable SSL certificate",
-        sslCheckbox,
-        "Serve HTTPS for these domains using a certificate."
+      field(
+        "Additional upstreams (host:port@weight, one per line)",
+        extraUpstreamsInput,
+        "Optional failover/load-balanced backend targets (weight 1–1000)."
       ),
-      sslDetails,
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field("Connect timeout (ms)", connectTimeoutInput, "Default 5000 ms."),
+        field("Read timeout (ms)", readTimeoutInput, "Default 30000 ms."),
+        field("Write timeout (ms)", writeTimeoutInput, "Default 30000 ms.")
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-3" },
+        field("Health check interval (s)", healthCheckInput),
+        field("HTTP health check path", healthCheckPathInput),
+        field("HTTP health check status", healthCheckStatusInput)
+      ),
+      field("HTTP health check Host header", healthCheckHostInput),
       pathRoutesSection,
       checkboxField(
         "Configure custom backend TLS / mTLS",
         hostTlsToggle,
         "Override SNI, trust a custom backend CA, or present an mTLS client certificate to HTTPS upstreams."
       ),
-      hostTlsDetails,
+      hostTlsDetails
+    );
+
+    const form = el(
+      "form",
+      { novalidate: true, class: "form-body host-form" },
+      field("Domains", domainsInput, "Comma or newline separated hostnames routed to this upstream."),
+      field(
+        "Host type",
+        hostTypeSelect,
+        "Choose whether this host proxies to an upstream, issues an HTTP redirect, or returns 404."
+      ),
+      checkboxField(
+        "Force HTTPS redirect",
+        forceHttpsCheckbox,
+        "Redirect plain HTTP requests to HTTPS using the configured redirect status."
+      ),
+      redirectSection,
+      upstreamSection,
+      checkboxField(
+        "Enable SSL certificate",
+        sslCheckbox,
+        "Serve HTTPS for these domains using a certificate."
+      ),
+      sslDetails,
+      checkboxField(
+        "Configure custom request & response headers",
+        customHeadersToggle,
+        "Add or remove headers forwarded to the backend or returned to the client."
+      ),
+      customHeadersDetails,
+      checkboxField(
+        "Enable CORS",
+        corsEnabledCheckbox,
+        "Handle CORS headers and OPTIONS preflight requests for this host."
+      ),
+      corsDetails,
       checkboxField(
         "Proxy host enabled",
         enabledCheckbox,
@@ -4059,6 +4846,14 @@
       ),
       errorNode
     );
+
+    function syncHostTypeControls() {
+      const kind = hostTypeSelect.value;
+      redirectSection.hidden = kind !== "redirect";
+      upstreamSection.hidden = kind !== "proxy";
+    }
+    hostTypeSelect.addEventListener("change", syncHostTypeControls);
+    syncHostTypeControls();
 
     function syncSslControls() {
       const enabled = sslCheckbox.checked;
@@ -4122,17 +4917,41 @@
         domainsInput.focus();
         return;
       }
-      const upstreamHost = hostInput.value.trim();
-      if (!upstreamHost) {
-        setFieldError(errorNode, "Enter the upstream host.");
-        hostInput.focus();
-        return;
+      const hostType = hostTypeSelect.value;
+      let redirectTo = null;
+      const redirectStatus = Number(redirectStatusSelect.value) || 301;
+      if (hostType === "redirect") {
+        redirectTo = redirectToInput.value.trim();
+        if (!/^https?:\/\/\S+$/.test(redirectTo) || /[\r\n]/.test(redirectTo)) {
+          setFieldError(
+            errorNode,
+            "Redirect target URL must start with http:// or https:// and contain no whitespace."
+          );
+          redirectToInput.focus();
+          return;
+        }
       }
-      const portRaw = portInput.value.trim();
-      const port = Number(portRaw);
-      if (!portRaw || !Number.isInteger(port) || port < 1 || port > 65535) {
-        setFieldError(errorNode, "Upstream port must be an integer between 1 and 65535.");
-        portInput.focus();
+      let upstreamHost = "";
+      let port = 0;
+      if (hostType === "proxy") {
+        upstreamHost = hostInput.value.trim();
+        if (!upstreamHost) {
+          setFieldError(errorNode, "Enter the upstream host.");
+          hostInput.focus();
+          return;
+        }
+        const portRaw = portInput.value.trim();
+        port = Number(portRaw);
+        if (!portRaw || !Number.isInteger(port) || port < 1 || port > 65535) {
+          setFieldError(errorNode, "Upstream port must be an integer between 1 and 65535.");
+          portInput.focus();
+          return;
+        }
+      }
+      const upstreamHostHeader = upstreamHostHeaderInput.value.trim() || null;
+      if (upstreamHostHeader && /\s/.test(upstreamHostHeader)) {
+        setFieldError(errorNode, "Upstream Host header must not contain whitespace.");
+        upstreamHostHeaderInput.focus();
         return;
       }
       const sslEnabled = sslCheckbox.checked;
@@ -4201,6 +5020,118 @@
       if (writeTimeoutMs === undefined) return;
       const healthCheckIntervalSecs = parseOptPositiveInt(healthCheckInput);
       if (healthCheckIntervalSecs === undefined) return;
+      const passiveMaxFails = parseOptPositiveInt(passiveMaxFailsInput);
+      if (passiveMaxFails === undefined) return;
+      const passiveFailTimeoutSecs = parseOptPositiveInt(passiveFailTimeoutInput);
+      if (passiveFailTimeoutSecs === undefined) return;
+
+      const parseHeaderRuleLines = (input) => {
+        const out = [];
+        const lines = String(input.value || "")
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        for (const line of lines) {
+          const sep = line.indexOf(":");
+          if (sep <= 0) {
+            setFieldError(errorNode, "Header rule must be in 'Name: Value' format.");
+            input.focus();
+            return undefined;
+          }
+          const name = line.slice(0, sep).trim();
+          const value = line.slice(sep + 1).trim();
+          if (!/^[A-Za-z0-9-]+$/.test(name)) {
+            setFieldError(errorNode, "Invalid header name.");
+            input.focus();
+            return undefined;
+          }
+          out.push({ name, value });
+        }
+        return out;
+      };
+      const parseHeaderNameLines = (input) => {
+        const out = [];
+        const lines = String(input.value || "")
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        for (const name of lines) {
+          if (!/^[A-Za-z0-9-]+$/.test(name)) {
+            setFieldError(errorNode, "Invalid header name.");
+            input.focus();
+            return undefined;
+          }
+          out.push(name);
+        }
+        return out;
+      };
+      let customHeaders = {
+        set_request_headers: [],
+        remove_request_headers: [],
+        set_response_headers: [],
+        remove_response_headers: [],
+      };
+      if (customHeadersToggle.checked) {
+        const sReq = parseHeaderRuleLines(setReqHeadersInput);
+        if (sReq === undefined) return;
+        const rReq = parseHeaderNameLines(removeReqHeadersInput);
+        if (rReq === undefined) return;
+        const sResp = parseHeaderRuleLines(setRespHeadersInput);
+        if (sResp === undefined) return;
+        const rResp = parseHeaderNameLines(removeRespHeadersInput);
+        if (rResp === undefined) return;
+        customHeaders = {
+          set_request_headers: sReq,
+          remove_request_headers: rReq,
+          set_response_headers: sResp,
+          remove_response_headers: rResp,
+        };
+      }
+
+      const corsEnabled = corsEnabledCheckbox.checked;
+      const corsOrigins = parseList(corsOriginsInput.value);
+      const corsMethods = parseList(corsMethodsInput.value).map((m) => m.toUpperCase());
+      const corsHeaders = parseList(corsHeadersInput.value);
+      const corsExpose = parseList(corsExposeInput.value);
+      const corsCredentials = corsCredentialsCheckbox.checked;
+      let corsMaxAge = null;
+      if (corsMaxAgeInput.value.trim() !== "") {
+        corsMaxAge = Number(corsMaxAgeInput.value.trim());
+        if (!Number.isInteger(corsMaxAge) || corsMaxAge < 0) {
+          setFieldError(
+            errorNode,
+            "CORS preflight max age must be a non-negative integer or left empty."
+          );
+          corsMaxAgeInput.focus();
+          return;
+        }
+      }
+      if (corsEnabled) {
+        if (!corsOrigins.length) {
+          setFieldError(errorNode, "Enter at least one allowed CORS origin.");
+          corsOriginsInput.focus();
+          return;
+        }
+        if (corsCredentials && corsOrigins.includes("*")) {
+          setFieldError(
+            errorNode,
+            "CORS allow credentials cannot be combined with wildcard '*' origin."
+          );
+          corsCredentialsCheckbox.focus();
+          return;
+        }
+      }
+      const corsConfig = {
+        enabled: corsEnabled,
+        allowed_origins: corsOrigins,
+        allowed_methods: corsMethods.length
+          ? corsMethods
+          : ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allowed_headers: corsHeaders,
+        expose_headers: corsExpose,
+        allow_credentials: corsCredentials,
+        max_age_secs: corsMaxAge,
+      };
 
       let healthCheckHttp = null;
       const healthCheckPath = healthCheckPathInput.value.trim();
@@ -4273,6 +5204,7 @@
             mode: hwBiModeSelect.value,
             content_types: parsedBi.contentTypes,
             excluded_paths: parsedBi.excludedPaths,
+            inspect_multipart: hwBiMultipartCheckbox.checked,
           };
         }
         let hwRules;
@@ -4370,8 +5302,26 @@
             };
           }
         }
+        const prRewritePrefix = entry.prRewritePrefixInput.value.trim() || null;
+        if (prRewritePrefix && (!prRewritePrefix.startsWith("/") || /[\s?#]/.test(prRewritePrefix))) {
+          setFieldError(
+            errorNode,
+            "Path route rewrite prefix must start with '/' and contain no whitespace, '?' or '#'."
+          );
+          entry.prRewritePrefixInput.focus();
+          return;
+        }
+        const prHostHeader = entry.prHostHeaderInput.value.trim() || null;
+        if (prHostHeader && /\s/.test(prHostHeader)) {
+          setFieldError(errorNode, "Upstream Host header must not contain whitespace.");
+          entry.prHostHeaderInput.focus();
+          return;
+        }
         pathRoutes.push({
           path_prefix: normalizedPrefix,
+          strip_prefix: entry.prStripPrefixCheckbox.checked,
+          rewrite_prefix: prRewritePrefix,
+          upstream_host_header: prHostHeader,
           scheme: entry.prSchemeSelect.value === "https" ? "https" : "http",
           upstream_host: prHost,
           upstream_port: prPort,
@@ -4411,12 +5361,21 @@
 
       const basePayload = (certificateId) => ({
         domains: domains,
+        host_type: hostType,
+        force_https: forceHttpsCheckbox.checked,
+        redirect_to: hostType === "redirect" ? redirectTo : null,
+        redirect_status: redirectStatus,
+        redirect_preserve_path: redirectPreservePathCheckbox.checked,
         scheme: schemeSelect.value === "https" ? "https" : "http",
-        upstream_host: upstreamHost,
-        upstream_port: port,
+        upstream_host: hostType === "proxy" ? upstreamHost : "",
+        upstream_port: hostType === "proxy" ? port : 0,
         upstream_weight: isEdit ? (host.upstream_weight ?? 1) : 1,
         upstream_http2: upstreamHttp2Checkbox.checked,
-        extra_upstreams: extraUpstreams,
+        upstream_host_header: upstreamHostHeader,
+        lb_algorithm: lbAlgorithmSelect.value || "weighted_round_robin",
+        passive_max_fails: passiveMaxFails,
+        passive_fail_timeout_secs: passiveFailTimeoutSecs,
+        extra_upstreams: hostType === "proxy" ? extraUpstreams : [],
         connect_timeout_ms: connectTimeoutMs,
         read_timeout_ms: readTimeoutMs,
         write_timeout_ms: writeTimeoutMs,
@@ -4428,8 +5387,10 @@
         waf_policy: wafPolicy,
         enabled: enabledCheckbox.checked,
         max_request_body_bytes: maxBodyBytes,
-        path_routes: pathRoutes,
-        upstream_tls: upstreamTls,
+        path_routes: hostType === "proxy" ? pathRoutes : [],
+        upstream_tls: hostType === "proxy" ? upstreamTls : null,
+        custom_headers: customHeaders,
+        cors: corsConfig,
       });
       const saveHost = async (certificateId) => {
         const payload = basePayload(certificateId);
@@ -4642,11 +5603,20 @@
                 method: "PUT",
                 body: {
                   domains: host.domains,
+                  host_type: host.host_type || "proxy",
+                  force_https: Boolean(host.force_https),
+                  redirect_to: host.redirect_to || null,
+                  redirect_status: host.redirect_status ?? 301,
+                  redirect_preserve_path: host.redirect_preserve_path !== false,
                   scheme: host.scheme || "http",
-                  upstream_host: host.upstream_host,
-                  upstream_port: host.upstream_port,
+                  upstream_host: host.upstream_host || "",
+                  upstream_port: host.upstream_port ?? 0,
                   upstream_weight: host.upstream_weight ?? 1,
                   upstream_http2: host.upstream_http2 === true,
+                  upstream_host_header: host.upstream_host_header || null,
+                  lb_algorithm: host.lb_algorithm || "weighted_round_robin",
+                  passive_max_fails: host.passive_max_fails ?? null,
+                  passive_fail_timeout_secs: host.passive_fail_timeout_secs ?? null,
                   extra_upstreams: Array.isArray(host.extra_upstreams) ? host.extra_upstreams : [],
                   connect_timeout_ms: host.connect_timeout_ms ?? null,
                   read_timeout_ms: host.read_timeout_ms ?? null,
@@ -4659,9 +5629,27 @@
                   waf_policy: host.waf_policy || null,
                   enabled: nextEnabled,
                   max_request_body_bytes: host.max_request_body_bytes ?? null,
+                  custom_headers: host.custom_headers || {
+                    set_request_headers: [],
+                    remove_request_headers: [],
+                    set_response_headers: [],
+                    remove_response_headers: [],
+                  },
+                  cors: host.cors || {
+                    enabled: false,
+                    allowed_origins: [],
+                    allowed_methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+                    allowed_headers: [],
+                    expose_headers: [],
+                    allow_credentials: false,
+                    max_age_secs: null,
+                  },
                   path_routes: Array.isArray(host.path_routes)
                     ? host.path_routes.map((pr) => ({
                         path_prefix: pr.path_prefix,
+                        strip_prefix: Boolean(pr.strip_prefix),
+                        rewrite_prefix: pr.rewrite_prefix || null,
+                        upstream_host_header: pr.upstream_host_header || null,
                         scheme: pr.scheme || "http",
                         upstream_host: pr.upstream_host,
                         upstream_port: pr.upstream_port,
@@ -5397,7 +6385,8 @@
               "td",
               { class: "mono cell-path", title: reqIdFull ? `${reqText} [${reqIdFull}]` : reqText },
               el("div", { text: reqText }),
-              reqIdShort ? el("div", { class: "log-req-id", text: reqIdShort }) : null
+              reqIdShort ? el("div", { class: "log-req-id", text: reqIdShort }) : null,
+              entry.ja4h ? el("div", { class: "log-req-id", title: `JA4H: ${entry.ja4h}`, text: entry.ja4h }) : null
             ),
             el("td", { class: "mono cell-rules", text: entry.risk_score ? `${rules} (${entry.risk_score})` : rules }),
             el("td", { class: "mono", text: `${entry.latency_ms != null ? entry.latency_ms : 0} ms` }),
@@ -6424,6 +7413,196 @@
     if (rate.uri_requests_per_second != null) uriRpsInput.value = String(rate.uri_requests_per_second);
     const uriBurstInput = el("input", { id: "rl-uri-burst", type: "number", min: "1", step: "1", placeholder: "Automatic" });
     if (rate.uri_burst_size != null) uriBurstInput.value = String(rate.uri_burst_size);
+    const scopedEntries = [];
+    const scopedList = el("div", { class: "path-routes-editor" });
+    const scopedEmpty = el("p", { class: "muted", text: "No scoped rate-limit rules configured." });
+    function syncScopedEmpty() {
+      if (scopedEntries.length && scopedEmpty.parentNode) scopedEmpty.remove();
+      if (!scopedEntries.length && !scopedEmpty.parentNode) scopedList.appendChild(scopedEmpty);
+    }
+    function addScopedRow(rule) {
+      const idInput = el("input", { type: "text", spellcheck: false, placeholder: "api-limit" });
+      idInput.value = rule && rule.id ? rule.id : "";
+      const nameInput = el("input", { type: "text", placeholder: "API Limit" });
+      nameInput.value = rule && rule.name ? rule.name : "";
+      const enabledBox = el("input", { type: "checkbox" });
+      enabledBox.checked = rule ? rule.enabled !== false : true;
+      const hostInput = el("input", { type: "text", spellcheck: false, placeholder: "*.example.com" });
+      hostInput.value = rule && rule.host ? rule.host : "";
+      const pathInput = el("input", { type: "text", spellcheck: false, class: "mono", placeholder: "/api/" });
+      pathInput.value = rule && rule.path_prefix ? rule.path_prefix : "";
+      const methodsInput = el("input", { type: "text", spellcheck: false, placeholder: "POST, PUT" });
+      methodsInput.value = rule && Array.isArray(rule.methods) ? rule.methods.join(", ") : "";
+      const rpsInput = el("input", { type: "number", min: "1", step: "1", placeholder: "10" });
+      rpsInput.value = String(rule && rule.requests_per_second != null ? rule.requests_per_second : 10);
+      const burstInput = el("input", { type: "number", min: "1", step: "1", placeholder: "Automatic" });
+      if (rule && rule.burst_size != null) burstInput.value = String(rule.burst_size);
+      const actionSelect = el(
+        "select",
+        null,
+        el("option", { value: "block429", text: "Return 429" }),
+        el("option", { value: "challenge", text: "Serve challenge" }),
+        el("option", { value: "ban", text: "Temporarily ban" })
+      );
+      actionSelect.value =
+        rule && ["block429", "challenge", "ban"].includes(rule.action) ? rule.action : "block429";
+      const banTtlInput = el("input", { type: "number", min: "1", step: "1", placeholder: "600" });
+      if (rule && rule.ban_ttl_secs != null) banTtlInput.value = String(rule.ban_ttl_secs);
+      const entry = {
+        idInput,
+        nameInput,
+        enabledBox,
+        hostInput,
+        pathInput,
+        methodsInput,
+        rpsInput,
+        burstInput,
+        actionSelect,
+        banTtlInput,
+        row: null,
+      };
+      const rmBtn = el("button", {
+        type: "button",
+        class: "btn btn-small btn-danger-ghost",
+        text: "Remove",
+        onclick: () => {
+          const idx = scopedEntries.indexOf(entry);
+          if (idx >= 0) scopedEntries.splice(idx, 1);
+          entry.row.remove();
+          syncScopedEmpty();
+        },
+      });
+      entry.row = el(
+        "div",
+        { class: "path-route-row" },
+        el(
+          "div",
+          { class: "path-route-head" },
+          checkboxField("Enabled", enabledBox),
+          rmBtn
+        ),
+        el(
+          "div",
+          { class: "form-grid form-grid-3" },
+          field("Rule ID", idInput),
+          field("Rule name", nameInput),
+          field("Action", actionSelect)
+        ),
+        el(
+          "div",
+          { class: "form-grid form-grid-3" },
+          field("Host (optional, supports *.domain)", hostInput),
+          field("Path prefix (optional)", pathInput),
+          field("Methods (comma separated, empty = all)", methodsInput)
+        ),
+        el(
+          "div",
+          { class: "form-grid form-grid-3" },
+          field("Requests per second", rpsInput),
+          field("Burst size", burstInput),
+          field("Ban TTL (s)", banTtlInput)
+        )
+      );
+      scopedEntries.push(entry);
+      scopedList.appendChild(entry.row);
+      syncScopedEmpty();
+    }
+    if (Array.isArray(rate.rules)) {
+      for (const rule of rate.rules) addScopedRow(rule);
+    }
+    syncScopedEmpty();
+
+    const bfEntries = [];
+    const bfList = el("div", { class: "path-routes-editor" });
+    const bfEmpty = el("p", { class: "muted", text: "No brute-force rules configured." });
+    function syncBfEmpty() {
+      if (bfEntries.length && bfEmpty.parentNode) bfEmpty.remove();
+      if (!bfEntries.length && !bfEmpty.parentNode) bfList.appendChild(bfEmpty);
+    }
+    function addBfRow(rule) {
+      const idInput = el("input", { type: "text", spellcheck: false, placeholder: "login-bf" });
+      idInput.value = rule && rule.id ? rule.id : "";
+      const nameInput = el("input", { type: "text", placeholder: "Login protection" });
+      nameInput.value = rule && rule.name ? rule.name : "";
+      const enabledBox = el("input", { type: "checkbox" });
+      enabledBox.checked = rule ? rule.enabled !== false : true;
+      const hostInput = el("input", { type: "text", spellcheck: false, placeholder: "*.example.com" });
+      hostInput.value = rule && rule.host ? rule.host : "";
+      const pathInput = el("input", { type: "text", spellcheck: false, class: "mono", placeholder: "/login" });
+      pathInput.value = rule && rule.path_prefix ? rule.path_prefix : "/login";
+      const methodsInput = el("input", { type: "text", spellcheck: false, placeholder: "POST" });
+      methodsInput.value =
+        rule && Array.isArray(rule.methods) && rule.methods.length ? rule.methods.join(", ") : "POST";
+      const statusInput = el("input", { type: "text", spellcheck: false, placeholder: "401, 403" });
+      statusInput.value =
+        rule && Array.isArray(rule.status_codes) && rule.status_codes.length
+          ? rule.status_codes.join(", ")
+          : "401, 403";
+      const maxFailInput = el("input", { type: "number", min: "1", step: "1", placeholder: "5" });
+      maxFailInput.value = String(rule && rule.max_failures != null ? rule.max_failures : 5);
+      const windowInput = el("input", { type: "number", min: "1", step: "1", placeholder: "60" });
+      windowInput.value = String(rule && rule.window_secs != null ? rule.window_secs : 60);
+      const banInput = el("input", { type: "number", min: "1", step: "1", placeholder: "900" });
+      banInput.value = String(rule && rule.ban_ttl_secs != null ? rule.ban_ttl_secs : 900);
+      const entry = {
+        idInput,
+        nameInput,
+        enabledBox,
+        hostInput,
+        pathInput,
+        methodsInput,
+        statusInput,
+        maxFailInput,
+        windowInput,
+        banInput,
+        row: null,
+      };
+      const rmBtn = el("button", {
+        type: "button",
+        class: "btn btn-small btn-danger-ghost",
+        text: "Remove",
+        onclick: () => {
+          const idx = bfEntries.indexOf(entry);
+          if (idx >= 0) bfEntries.splice(idx, 1);
+          entry.row.remove();
+          syncBfEmpty();
+        },
+      });
+      entry.row = el(
+        "div",
+        { class: "path-route-row" },
+        el("div", { class: "path-route-head" }, checkboxField("Enabled", enabledBox), rmBtn),
+        el(
+          "div",
+          { class: "form-grid form-grid-3" },
+          field("Rule ID", idInput),
+          field("Rule name", nameInput),
+          field("Host (optional, supports *.domain)", hostInput)
+        ),
+        el(
+          "div",
+          { class: "form-grid form-grid-3" },
+          field("Path prefix (optional)", pathInput),
+          field("Methods (comma separated, empty = all)", methodsInput),
+          field("Status codes (comma separated)", statusInput)
+        ),
+        el(
+          "div",
+          { class: "form-grid form-grid-3" },
+          field("Max failures", maxFailInput),
+          field("Window (s)", windowInput),
+          field("Ban TTL (s)", banInput)
+        )
+      );
+      bfEntries.push(entry);
+      bfList.appendChild(entry.row);
+      syncBfEmpty();
+    }
+    if (Array.isArray(rate.brute_force)) {
+      for (const rule of rate.brute_force) addBfRow(rule);
+    }
+    syncBfEmpty();
+
     const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
     const saveBtn = el("button", { type: "submit", class: "btn btn-primary", text: "Save rate limits" });
     const form = el(
@@ -6460,6 +7639,30 @@
           field("Requests per second", uriRpsInput, "Limit keyed by client IP + host + path; empty disables."),
           field("Burst size", uriBurstInput, "Burst for per-URI limit; empty = same as per-URI RPS.")
         ),
+        el(
+          "div",
+          { class: "section-head" },
+          el("h4", { class: "sub-title", text: "Scoped rate-limit rules" }),
+          el("button", {
+            type: "button",
+            class: "btn btn-small",
+            text: "Add scoped rule",
+            onclick: () => addScopedRow(null),
+          })
+        ),
+        scopedList,
+        el(
+          "div",
+          { class: "section-head" },
+          el("h4", { class: "sub-title", text: "Login brute-force protection" }),
+          el("button", {
+            type: "button",
+            class: "btn btn-small",
+            text: "Add brute-force rule",
+            onclick: () => addBfRow(null),
+          })
+        ),
+        bfList,
         errorNode,
         el("div", { class: "form-actions" }, saveBtn)
       )
@@ -6505,6 +7708,83 @@
           return;
         }
       }
+      const scopedRules = [];
+      for (const e of scopedEntries) {
+        const id = e.idInput.value.trim();
+        if (!id || /\s/.test(id)) {
+          setFieldError(errorNode, "Scoped rule ID is required.");
+          e.idInput.focus();
+          return;
+        }
+        const srRps = Number(e.rpsInput.value.trim());
+        if (!Number.isInteger(srRps) || srRps < 1) {
+          setFieldError(errorNode, "Scoped rule RPS must be a positive integer.");
+          e.rpsInput.focus();
+          return;
+        }
+        const srBurstRaw = e.burstInput.value.trim();
+        const srBurst = srBurstRaw === "" ? null : Number(srBurstRaw);
+        const srBanRaw = e.banTtlInput.value.trim();
+        const srBan = srBanRaw === "" ? null : Number(srBanRaw);
+        scopedRules.push({
+          id,
+          name: e.nameInput.value.trim(),
+          enabled: e.enabledBox.checked,
+          host: e.hostInput.value.trim() || null,
+          path_prefix: e.pathInput.value.trim() || null,
+          methods: parseList(e.methodsInput.value).map((m) => m.toUpperCase()),
+          requests_per_second: srRps,
+          burst_size: srBurst,
+          action: e.actionSelect.value || "block429",
+          ban_ttl_secs: srBan,
+        });
+      }
+      const bfRules = [];
+      for (const e of bfEntries) {
+        const id = e.idInput.value.trim();
+        const pathPrefix = e.pathInput.value.trim();
+        if (!id || /\s/.test(id) || !pathPrefix.startsWith("/")) {
+          setFieldError(
+            errorNode,
+            "Brute-force rule ID and path prefix starting with '/' are required."
+          );
+          e.idInput.focus();
+          return;
+        }
+        const maxFailures = Number(e.maxFailInput.value.trim());
+        const windowSecs = Number(e.windowInput.value.trim());
+        const banTtlSecs = Number(e.banInput.value.trim());
+        if (
+          !Number.isInteger(maxFailures) ||
+          maxFailures < 1 ||
+          !Number.isInteger(windowSecs) ||
+          windowSecs < 1 ||
+          !Number.isInteger(banTtlSecs) ||
+          banTtlSecs < 1
+        ) {
+          setFieldError(
+            errorNode,
+            "Brute-force max failures, window, and ban TTL must be positive integers."
+          );
+          e.maxFailInput.focus();
+          return;
+        }
+        const statusCodes = parseList(e.statusInput.value)
+          .map((s) => Number(s))
+          .filter((n) => Number.isInteger(n) && n >= 100 && n <= 599);
+        bfRules.push({
+          id,
+          name: e.nameInput.value.trim(),
+          enabled: e.enabledBox.checked,
+          host: e.hostInput.value.trim() || null,
+          path_prefix: pathPrefix,
+          methods: parseList(e.methodsInput.value).map((m) => m.toUpperCase()),
+          status_codes: statusCodes.length ? statusCodes : [401, 403],
+          max_failures: maxFailures,
+          window_secs: windowSecs,
+          ban_ttl_secs: banTtlSecs,
+        });
+      }
       setPending(saveBtn, true, "Saving…", "Save rate limits");
       try {
         await saveSettingsPatch({
@@ -6513,6 +7793,8 @@
             burst_size: burst,
             uri_requests_per_second: uriRps,
             uri_burst_size: uriBurst,
+            rules: scopedRules,
+            brute_force: bfRules,
           },
         });
         toast("Rate limit settings saved.", "ok");
@@ -7462,10 +8744,37 @@
       ? geoCfg.challenge_countries.join(", ")
       : "";
 
+    const geoipReloadBtn = el("button", {
+      type: "button",
+      class: "btn btn-small",
+      text: "Reload GeoIP database",
+      onclick: async () => {
+        setPending(geoipReloadBtn, true, "Loading…", "Reload GeoIP database");
+        try {
+          const res = await api("/api/geoip/reload", { method: "POST" });
+          if (res && res.reloaded) {
+            toast("GeoIP database reloaded.", "ok");
+          } else {
+            toast("No GeoIP database path configured.", "warn");
+          }
+        } catch (err) {
+          if (err.status !== 401) {
+            toast(err.message || "Failed to reload GeoIP database.", "error");
+          }
+        } finally {
+          setPending(geoipReloadBtn, false, "Loading…", "Reload GeoIP database");
+        }
+      },
+    });
     const geoipSection = el(
       "section",
       { class: "form-section", "aria-labelledby": "set-geoip-title" },
-      el("h3", { id: "set-geoip-title", text: "GeoIP country filtering" }),
+      el(
+        "div",
+        { class: "section-head" },
+        el("h3", { id: "set-geoip-title", text: "GeoIP country filtering" }),
+        geoipReloadBtn
+      ),
       el(
         "div",
         { class: "form-grid form-grid-3" },
@@ -7491,6 +8800,42 @@
     const chalCfg = settings && settings.challenge ? settings.challenge : {};
     const chalEnabledCheckbox = el("input", { id: "set-chal-enabled", type: "checkbox" });
     chalEnabledCheckbox.checked = Boolean(chalCfg.enabled);
+    const chalProviderSelect = el(
+      "select",
+      { id: "set-chal-provider" },
+      el("option", { value: "pow", text: "Built-in Proof-of-Work" }),
+      el("option", { value: "turnstile", text: "Cloudflare Turnstile" }),
+      el("option", { value: "hcaptcha", text: "hCaptcha" })
+    );
+    chalProviderSelect.value = ["turnstile", "hcaptcha"].includes(chalCfg.provider)
+      ? chalCfg.provider
+      : "pow";
+    const chalSiteKeyInput = el("input", {
+      id: "set-chal-site-key",
+      type: "text",
+      spellcheck: false,
+      autocomplete: "off",
+    });
+    if (chalCfg.site_key) chalSiteKeyInput.value = String(chalCfg.site_key);
+    const hasSavedChallengeSecret = Boolean(chalCfg.has_secret_key);
+    const chalSecretKeyInput = el("input", {
+      id: "set-chal-secret-key",
+      type: "password",
+      spellcheck: false,
+      autocomplete: "new-password",
+      placeholder: hasSavedChallengeSecret
+        ? t("Saved secret key is hidden. Enter a new value to replace it.")
+        : "",
+    });
+    const chalClearSecretCheckbox = el("input", {
+      id: "set-chal-clear-secret",
+      type: "checkbox",
+    });
+    const chalClearSecretWrap = checkboxField(
+      "Clear saved secret key",
+      chalClearSecretCheckbox
+    );
+    chalClearSecretWrap.hidden = !hasSavedChallengeSecret;
     const chalDiffInput = el("input", {
       id: "set-chal-diff",
       type: "number",
@@ -7517,6 +8862,25 @@
     if (chalCfg.score_threshold != null) {
       chalScoreInput.value = String(chalCfg.score_threshold);
     }
+    const chalCaptchaWrap = el(
+      "div",
+      { class: "form-grid" },
+      field("Site key", chalSiteKeyInput),
+      field("Secret key", chalSecretKeyInput),
+      chalClearSecretWrap
+    );
+    const chalDiffWrap = field(
+      "Difficulty (leading zero bits)",
+      chalDiffInput,
+      "8–24 bits (default 16). Higher values slow down bots more."
+    );
+    function syncChalProvider() {
+      const isPow = chalProviderSelect.value === "pow";
+      chalCaptchaWrap.hidden = isPow;
+      chalDiffWrap.hidden = !isPow;
+    }
+    chalProviderSelect.addEventListener("change", syncChalProvider);
+    syncChalProvider();
 
     const challengeSection = el(
       "section",
@@ -7527,14 +8891,12 @@
         chalEnabledCheckbox,
         "Require browsers to solve a lightweight SHA-256 Proof-of-Work challenge and receive an HMAC-signed cookie."
       ),
+      field("Challenge provider", chalProviderSelect),
+      chalCaptchaWrap,
       el(
         "div",
         { class: "form-grid form-grid-3" },
-        field(
-          "Difficulty (leading zero bits)",
-          chalDiffInput,
-          "8–24 bits (default 16). Higher values slow down bots more."
-        ),
+        chalDiffWrap,
         field(
           "Pass cookie TTL (seconds)",
           chalTtlInput,
@@ -7570,6 +8932,8 @@
       el("option", { value: "off", text: "Off (do not inspect request bodies)" })
     );
     biModeSelect.value = ["auto", "custom", "off"].includes(biCfg.mode) ? biCfg.mode : "auto";
+    const biMultipartCheckbox = el("input", { id: "set-bi-multipart", type: "checkbox" });
+    biMultipartCheckbox.checked = Boolean(biCfg.inspect_multipart);
     const biExcludedInput = el("textarea", {
       id: "set-bi-excluded",
       rows: "2",
@@ -7618,7 +8982,12 @@
       el("h3", { id: "set-body-mode-title", text: "Body inspection mode" }),
       field("Body inspection mode", biModeSelect),
       biExcludedField,
-      biTypesField
+      biTypesField,
+      checkboxField(
+        "Inspect multipart/form-data fields & filenames (skips binary uploads)",
+        biMultipartCheckbox,
+        "Scans form field names, values, and filenames while skipping binary file payloads."
+      )
     );
     body.appendChild(bodyModeSection);
 
@@ -7736,7 +9105,154 @@
         "Response body inspection is skipped for compressed responses."
       )
     );
+    const BUILTIN_LEAK_RULES = [
+      { id: "resp-leak-card", label: "Credit card numbers (Luhn)" },
+      { id: "resp-leak-api-key", label: "API keys & JWTs" },
+      { id: "resp-leak-private-key", label: "Private keys (PEM)" },
+      { id: "resp-leak-stack-trace", label: "Stack traces" },
+      { id: "resp-leak-db-error", label: "Database errors" },
+    ];
+    const rpDisabledSet = new Set(
+      Array.isArray(rpCfg.disabled_builtin_rules)
+        ? rpCfg.disabled_builtin_rules.map((id) => String(id).toLowerCase())
+        : []
+    );
+    const rpBuiltinBoxes = {};
+    const rpBuiltinGrid = el("div", { class: "cat-grid" });
+    for (const rule of BUILTIN_LEAK_RULES) {
+      const box = el("input", { id: `set-rp-${rule.id}`, type: "checkbox" });
+      box.checked = !rpDisabledSet.has(rule.id);
+      rpBuiltinBoxes[rule.id] = box;
+      rpBuiltinGrid.appendChild(checkboxField(rule.label, box));
+    }
+    const rpCustomInput = el("textarea", {
+      id: "set-rp-custom-rules",
+      rows: "3",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "leak-iban | IBAN | \\b[A-Z]{2}\\d{2}[A-Z0-9]{11,30}\\b",
+    });
+    rpCustomInput.value = Array.isArray(rpCfg.custom_rules)
+      ? rpCfg.custom_rules.map((r) => `${r.id} | ${r.name} | ${r.pattern}`).join("\n")
+      : "";
+    responseProtectionSection.appendChild(
+      el("div", { class: "field" }, el("label", { text: "Built-in response leak rules" }), rpBuiltinGrid)
+    );
+    responseProtectionSection.appendChild(
+      field(
+        "Custom leak patterns (id | name | regex, one per line)",
+        rpCustomInput,
+        "Each custom regex is masked in place (or logged in Monitor mode)."
+      )
+    );
     body.appendChild(responseProtectionSection);
+
+    const compCfg = settings && settings.compression ? settings.compression : {};
+    const compEnabledCheckbox = el("input", { id: "set-comp-enabled", type: "checkbox" });
+    compEnabledCheckbox.checked = Boolean(compCfg.enabled);
+    const compGzipCheckbox = el("input", { id: "set-comp-gzip", type: "checkbox" });
+    compGzipCheckbox.checked = compCfg.gzip !== false;
+    const compBrotliCheckbox = el("input", { id: "set-comp-brotli", type: "checkbox" });
+    compBrotliCheckbox.checked = compCfg.brotli !== false;
+    const compMinBytesInput = el("input", {
+      id: "set-comp-min-bytes",
+      type: "number",
+      min: "0",
+      step: "1",
+      placeholder: "1024",
+    });
+    compMinBytesInput.value = String(compCfg.min_bytes != null ? compCfg.min_bytes : 1024);
+    const DEFAULT_COMP_TYPES = [
+      "text/",
+      "application/json",
+      "application/javascript",
+      "text/javascript",
+      "application/xml",
+      "text/xml",
+      "image/svg+xml",
+    ];
+    const compTypesInput = el("textarea", {
+      id: "set-comp-types",
+      rows: "3",
+      spellcheck: false,
+      class: "mono",
+      placeholder: "text/\napplication/json",
+    });
+    compTypesInput.value = Array.isArray(compCfg.content_types)
+      ? compCfg.content_types.join("\n")
+      : DEFAULT_COMP_TYPES.join("\n");
+    const compressionSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-comp-title" },
+      el("h3", { id: "set-comp-title", text: "Response compression" }),
+      checkboxField(
+        "Enable on-the-fly response compression",
+        compEnabledCheckbox,
+        "Compress matching response bodies with Brotli or Gzip based on Accept-Encoding."
+      ),
+      el(
+        "div",
+        { class: "form-grid form-grid-upstream" },
+        checkboxField("Enable Gzip", compGzipCheckbox),
+        checkboxField("Enable Brotli", compBrotliCheckbox),
+        field(
+          "Minimum response size (bytes)",
+          compMinBytesInput,
+          "Responses smaller than this threshold are sent uncompressed (default 1024)."
+        )
+      ),
+      field(
+        "Compressible content types (one per line)",
+        compTypesInput,
+        "Prefixes like text/ or exact media types like application/json."
+      )
+    );
+    body.appendChild(compressionSection);
+
+    const fpCfg = settings && settings.fingerprint ? settings.fingerprint : {};
+    const fpEnabledCheckbox = el("input", { id: "set-fp-enabled", type: "checkbox" });
+    fpEnabledCheckbox.checked = Boolean(fpCfg.enabled);
+    const fpBlockedJa4hInput = el("textarea", {
+      id: "set-fp-blocked-ja4h",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+    });
+    fpBlockedJa4hInput.value = Array.isArray(fpCfg.blocked_ja4h)
+      ? fpCfg.blocked_ja4h.join("\n")
+      : "";
+    const fpChallengeJa4hInput = el("textarea", {
+      id: "set-fp-challenge-ja4h",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+    });
+    fpChallengeJa4hInput.value = Array.isArray(fpCfg.challenge_ja4h)
+      ? fpCfg.challenge_ja4h.join("\n")
+      : "";
+    const fpBlockedTlsInput = el("textarea", {
+      id: "set-fp-blocked-tls",
+      rows: "2",
+      spellcheck: false,
+      class: "mono",
+    });
+    fpBlockedTlsInput.value = Array.isArray(fpCfg.blocked_tls_profiles)
+      ? fpCfg.blocked_tls_profiles.join("\n")
+      : "";
+    const fingerprintSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-fp-title" },
+      el("h3", { id: "set-fp-title", text: "Client fingerprinting (JA4H / TLS)" }),
+      checkboxField(
+        "Enable client fingerprint policy",
+        fpEnabledCheckbox,
+        "Block or challenge clients matching configured JA4H HTTP or TLS profiles."
+      ),
+      field("Blocked JA4H fingerprints (one per line)", fpBlockedJa4hInput),
+      field("Challenged JA4H fingerprints (one per line)", fpChallengeJa4hInput),
+      field("Blocked TLS profiles (one per line)", fpBlockedTlsInput)
+    );
+    body.appendChild(fingerprintSection);
 
     const acmeCfg = acme || {};
     const acmeEmailInput = el("input", {
@@ -7784,24 +9300,30 @@
     body.appendChild(acmeSection);
 
     const alCfg = settings && settings.alerting ? settings.alerting : {};
+    const hasSavedWebhook = Boolean(alCfg.has_webhook_url);
+    const hasSavedTgToken = Boolean(alCfg.has_telegram_bot_token);
     const alEnabledCheckbox = el("input", { id: "set-al-enabled", type: "checkbox" });
     alEnabledCheckbox.checked = Boolean(alCfg.enabled);
     const alWebhookInput = el("input", {
       id: "set-al-webhook",
       type: "text",
-      placeholder: "https://example.com/webhook",
+      placeholder: hasSavedWebhook
+        ? t("Leave empty to keep saved value.")
+        : "https://example.com/webhook",
       spellcheck: false,
       autocomplete: "off",
     });
-    if (alCfg.webhook_url) alWebhookInput.value = String(alCfg.webhook_url);
+    const alClearWebhookCheckbox = el("input", { id: "set-al-clear-webhook", type: "checkbox" });
     const alTgTokenInput = el("input", {
       id: "set-al-tg-token",
       type: "password",
-      placeholder: "Telegram bot token",
+      placeholder: hasSavedTgToken
+        ? t("Leave empty to keep saved value.")
+        : "Telegram bot token",
       spellcheck: false,
       autocomplete: "off",
     });
-    if (alCfg.telegram_bot_token) alTgTokenInput.value = String(alCfg.telegram_bot_token);
+    const alClearTgTokenCheckbox = el("input", { id: "set-al-clear-tg-token", type: "checkbox" });
     const alTgChatInput = el("input", {
       id: "set-al-tg-chat",
       type: "text",
@@ -7958,13 +9480,23 @@
         alEnabledCheckbox,
         "Requires a webhook URL or a Telegram bot token and chat ID."
       ),
-      field("Webhook URL", alWebhookInput, "Optional HTTP(S) endpoint that receives alert JSON payloads."),
+      field(
+        hasSavedWebhook ? `${t("Webhook URL")} (${t("Saved")})` : "Webhook URL",
+        alWebhookInput,
+        "Optional HTTP(S) endpoint that receives alert JSON payloads."
+      ),
+      hasSavedWebhook ? checkboxField("Clear saved webhook URL", alClearWebhookCheckbox) : null,
       el(
         "div",
         { class: "form-grid form-grid-upstream" },
-        field("Telegram bot token", alTgTokenInput, "Optional Telegram bot token from BotFather."),
+        field(
+          hasSavedTgToken ? `${t("Telegram bot token")} (${t("Saved")})` : "Telegram bot token",
+          alTgTokenInput,
+          "Optional Telegram bot token from BotFather."
+        ),
         field("Telegram chat ID", alTgChatInput, "Chat ID or @channel receiving Telegram alerts.")
       ),
+      hasSavedTgToken ? checkboxField("Clear saved Telegram token", alClearTgTokenCheckbox) : null,
       el(
         "div",
         { class: "form-grid form-grid-3" },
@@ -8449,6 +9981,24 @@
           return;
         }
       }
+      const chalProvider = chalProviderSelect.value || "pow";
+      const chalSiteKey = chalSiteKeyInput.value.trim();
+      const chalSecretKey = chalSecretKeyInput.value.trim();
+      const chalClearSecret = hasSavedChallengeSecret && chalClearSecretCheckbox.checked;
+      const effectiveHasChalSecret =
+        Boolean(chalSecretKey) || (hasSavedChallengeSecret && !chalClearSecret);
+      if (chalEnabledCheckbox.checked && chalProvider !== "pow") {
+        if (!chalSiteKey || /\s/.test(chalSiteKey)) {
+          setFieldError(errorNode, "Challenge site key is required for CAPTCHA providers.");
+          chalSiteKeyInput.focus();
+          return;
+        }
+        if (!effectiveHasChalSecret || /\s/.test(chalSecretKey)) {
+          setFieldError(errorNode, "Challenge secret key is required for CAPTCHA providers.");
+          chalSecretKeyInput.focus();
+          return;
+        }
+      }
       const parsedGlobalBi = validateBodyInspectionInputs(biExcludedInput, biTypesInput, errorNode);
       if (!parsedGlobalBi) return;
       let rules;
@@ -8488,6 +10038,39 @@
           return;
         }
       }
+      const rpCustomRules = [];
+      for (const line of splitLines(rpCustomInput.value)) {
+        const parts = line.split("|").map((p) => p.trim());
+        if (parts.length < 3 || !parts[0] || !parts[1] || !parts.slice(2).join("|").trim()) {
+          setFieldError(errorNode, "Custom leak rule must be in 'id | name | regex' format.");
+          rpCustomInput.focus();
+          return;
+        }
+        rpCustomRules.push({
+          id: parts[0],
+          name: parts[1],
+          pattern: parts.slice(2).join("|").trim(),
+          enabled: true,
+        });
+      }
+      const rpDisabledBuiltins = BUILTIN_LEAK_RULES.filter(
+        (rule) => !rpBuiltinBoxes[rule.id].checked
+      ).map((rule) => rule.id);
+      const compMinRaw = compMinBytesInput.value.trim();
+      const compMinBytes = compMinRaw === "" ? 1024 : Number(compMinRaw);
+      if (!Number.isInteger(compMinBytes) || compMinBytes < 0) {
+        setFieldError(errorNode, "Compression minimum size must be a non-negative integer.");
+        compMinBytesInput.focus();
+        return;
+      }
+      const compTypes = splitLines(compTypesInput.value);
+      for (const ct of compTypes) {
+        if (!/^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+*-]*$/.test(ct)) {
+          setFieldError(errorNode, "Invalid content type in compression list.");
+          compTypesInput.focus();
+          return;
+        }
+      }
       const acmeEmail = acmeEmailInput.value.trim();
       const acmeDirectory = acmeDirectoryInput.value.trim();
       if (
@@ -8519,15 +10102,19 @@
       const alWebhook = alWebhookInput.value.trim();
       const alToken = alTgTokenInput.value.trim();
       const alChat = alTgChatInput.value.trim();
+      const alClearWebhook = hasSavedWebhook && alClearWebhookCheckbox.checked;
+      const alClearToken = hasSavedTgToken && alClearTgTokenCheckbox.checked;
+      const effectiveHasWebhook = Boolean(alWebhook) || (hasSavedWebhook && !alClearWebhook);
+      const effectiveHasToken = Boolean(alToken) || (hasSavedTgToken && !alClearToken);
       if (alWebhook && (!/^https?:\/\/\S+$/.test(alWebhook) || /[\r\n]/.test(alWebhook))) {
         setFieldError(errorNode, "Webhook URL must start with http:// or https:// and contain no whitespace.");
         alWebhookInput.focus();
         return;
       }
-      if (alToken || alChat) {
-        if (!alToken || !alChat) {
+      if (effectiveHasToken || alChat) {
+        if (!effectiveHasToken || !alChat) {
           setFieldError(errorNode, "Both Telegram bot token and chat ID are required.");
-          (alToken ? alTgChatInput : alTgTokenInput).focus();
+          (effectiveHasToken ? alTgChatInput : alTgTokenInput).focus();
           return;
         }
         if (/\s/.test(alToken) || /\s/.test(alChat)) {
@@ -8667,6 +10254,13 @@
           burst_size: burst,
           uri_requests_per_second: uriRps,
           uri_burst_size: uriBurst,
+          rules: settings && settings.rate_limit && Array.isArray(settings.rate_limit.rules)
+            ? settings.rate_limit.rules
+            : [],
+          brute_force:
+            settings && settings.rate_limit && Array.isArray(settings.rate_limit.brute_force)
+              ? settings.rate_limit.brute_force
+              : [],
         },
         blacklist_ips: splitLines(blacklistInput.value),
         allowlist_ips: splitLines(allowlistInput.value),
@@ -8694,6 +10288,9 @@
         },
         challenge: {
           enabled: chalEnabledCheckbox.checked,
+          provider: chalProvider,
+          site_key: chalSiteKey || null,
+          secret_key: chalSecretKey || null,
           difficulty_bits: chalDiff,
           cookie_ttl_secs: chalTtl,
           score_threshold: chalScore,
@@ -8704,6 +10301,7 @@
           mode: biModeSelect.value,
           content_types: parsedGlobalBi.contentTypes,
           excluded_paths: parsedGlobalBi.excludedPaths,
+          inspect_multipart: biMultipartCheckbox.checked,
         },
         request_headers: {
           enabled: rhEnabledCheckbox.checked,
@@ -8718,6 +10316,21 @@
           mode: rpModeSelect.value === "monitor" ? "monitor" : "mask",
           max_inspect_bytes: rpMaxBytes,
           content_types: rpTypes,
+          custom_rules: rpCustomRules,
+          disabled_builtin_rules: rpDisabledBuiltins,
+        },
+        fingerprint: {
+          enabled: fpEnabledCheckbox.checked,
+          blocked_ja4h: splitLines(fpBlockedJa4hInput.value),
+          challenge_ja4h: splitLines(fpChallengeJa4hInput.value),
+          blocked_tls_profiles: splitLines(fpBlockedTlsInput.value),
+        },
+        compression: {
+          enabled: compEnabledCheckbox.checked,
+          gzip: compGzipCheckbox.checked,
+          brotli: compBrotliCheckbox.checked,
+          min_bytes: compMinBytes,
+          content_types: compTypes,
         },
         alerting: {
           enabled: alEnabled,
@@ -8761,6 +10374,18 @@
             fail_open: icapFailOpenCheckbox.checked,
           },
         },
+        connection_pool:
+          settings && settings.connection_pool
+            ? settings.connection_pool
+            : {
+                idle_timeout_secs: null,
+                tcp_keepalive_idle_secs: null,
+                tcp_keepalive_interval_secs: null,
+                tcp_keepalive_count: null,
+              },
+        clear_webhook_url: alClearWebhook,
+        clear_telegram_bot_token: alClearToken,
+        clear_challenge_secret_key: chalClearSecret,
       };
 
       setPending(saveBtn, true, "Saving…", "Save settings");
@@ -8828,6 +10453,289 @@
         feedStatus && Array.isArray(feedStatus.feeds) ? feedStatus.feeds : []
       )
     );
+
+    // ---- Operations & Security tools (Faz 3) ----
+    const opsPanel = el("section", { class: "panel", "aria-labelledby": "ops-tools-title" });
+    opsPanel.appendChild(
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Operations & Security" }),
+          el("h2", { id: "ops-tools-title", text: "WAF dry-run rule tester" })
+        )
+      )
+    );
+    const drMethod = el(
+      "select",
+      { id: "dr-method" },
+      el("option", { value: "GET", text: "GET" }),
+      el("option", { value: "POST", text: "POST" }),
+      el("option", { value: "PUT", text: "PUT" }),
+      el("option", { value: "DELETE", text: "DELETE" })
+    );
+    const drHost = el("input", { id: "dr-host", type: "text", placeholder: "app.example.com" });
+    const drPath = el("input", { id: "dr-path", type: "text", value: "/", class: "mono" });
+    const drQuery = el("input", { id: "dr-query", type: "text", placeholder: "q=1 OR 1=1", class: "mono" });
+    const drContentType = el("input", { id: "dr-ct", type: "text", placeholder: "application/json", class: "mono" });
+    const drHeaders = el("textarea", { id: "dr-headers", rows: "2", class: "mono", placeholder: "User-Agent: sqlmap/1.7" });
+    const drBody = el("textarea", { id: "dr-body", rows: "2", class: "mono" });
+    const drResult = el("div", { class: "hint", role: "status" });
+    const drBtn = el("button", {
+      type: "button",
+      class: "btn btn-primary",
+      text: "Run WAF test",
+      onclick: async () => {
+        const hdrs = drHeaders.value
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const idx = line.indexOf(":");
+            return idx > 0 ? [line.slice(0, idx).trim(), line.slice(idx + 1).trim()] : null;
+          })
+          .filter(Boolean);
+        setPending(drBtn, true, "Loading…", "Run WAF test");
+        try {
+          const res = await api("/api/waf/test", {
+            method: "POST",
+            body: {
+              method: drMethod.value,
+              host: drHost.value.trim() || null,
+              path: drPath.value.trim() || "/",
+              query: drQuery.value.trim() || null,
+              headers: hdrs,
+              content_type: drContentType.value.trim() || null,
+              body: drBody.value || null,
+            },
+          });
+          clear(drResult);
+          const rules = Array.isArray(res.matched_rules)
+            ? res.matched_rules.map((r) => `${r.id} (+${r.score})`).join(", ")
+            : "";
+          drResult.appendChild(
+            badge(res.blocked ? "block" : res.would_block ? "monitor" : "allow", res.blocked ? "danger" : res.would_block ? "warn" : "ok")
+          );
+          drResult.appendChild(
+            el("span", {
+              class: "mono",
+              text: ` score=${res.score} mode=${res.mode} ja4h=${res.ja4h}${rules ? ` · ${rules}` : ""}`,
+            })
+          );
+        } catch (err) {
+          if (err.status !== 401) {
+            clear(drResult);
+            drResult.appendChild(el("span", { class: "error-text", text: err.message || t("Failed to run WAF test.") }));
+          }
+        } finally {
+          setPending(drBtn, false, "Loading…", "Run WAF test");
+        }
+      },
+    });
+    opsPanel.appendChild(
+      el(
+        "div",
+        { class: "form-body" },
+        el("p", {
+          class: "hint",
+          text: "Test a synthetic HTTP request against the live WAF without logging, alerting, or banning.",
+        }),
+        el("div", { class: "form-grid form-grid-3" }, field("Method", drMethod), field("Host", drHost), field("Path", drPath)),
+        el("div", { class: "form-grid" }, field("Query string", drQuery), field("Content-Type", drContentType)),
+        field("Headers (Name: Value, one per line)", drHeaders),
+        field("Request body", drBody),
+        el("div", { class: "form-actions" }, drBtn, drResult)
+      )
+    );
+    body.appendChild(opsPanel);
+
+    // Change admin password
+    const pwPanel = el("section", { class: "panel", "aria-labelledby": "pw-panel-title" });
+    pwPanel.appendChild(
+      el("div", { class: "panel-head" }, el("div", null, el("h2", { id: "pw-panel-title", text: "Change admin password" })))
+    );
+    const pwCur = el("input", { id: "pw-current", type: "password", autocomplete: "current-password" });
+    const pwNew = el("input", { id: "pw-new", type: "password", autocomplete: "new-password" });
+    const pwConf = el("input", { id: "pw-confirm", type: "password", autocomplete: "new-password" });
+    const pwErr = el("p", { class: "field-error", role: "alert", hidden: true });
+    const pwBtn = el("button", {
+      type: "button",
+      class: "btn btn-primary",
+      text: "Update password",
+      onclick: async () => {
+        setFieldError(pwErr, "");
+        if (pwNew.value !== pwConf.value) {
+          setFieldError(pwErr, "New passwords do not match.");
+          return;
+        }
+        setPending(pwBtn, true, "Saving…", "Update password");
+        try {
+          await api("/api/account/password", {
+            method: "POST",
+            body: { current_password: pwCur.value, new_password: pwNew.value },
+          });
+          pwCur.value = "";
+          pwNew.value = "";
+          pwConf.value = "";
+          toast("Password updated and other sessions revoked.", "ok");
+        } catch (err) {
+          if (err.status !== 401) setFieldError(pwErr, err.message || "Failed to update password.");
+        } finally {
+          setPending(pwBtn, false, "Saving…", "Update password");
+        }
+      },
+    });
+    pwPanel.appendChild(
+      el(
+        "div",
+        { class: "form-body" },
+        el("p", { class: "hint", text: "Revokes all other active sessions after saving." }),
+        el("div", { class: "form-grid form-grid-3" }, field("Current password", pwCur), field("New password", pwNew), field("Confirm new password", pwConf)),
+        pwErr,
+        el("div", { class: "form-actions" }, pwBtn)
+      )
+    );
+    body.appendChild(pwPanel);
+
+    // Config backup & restore
+    const brPanel = el("section", { class: "panel", "aria-labelledby": "br-panel-title" });
+    brPanel.appendChild(
+      el("div", { class: "panel-head" }, el("div", null, el("h2", { id: "br-panel-title", text: "Config backup & restore" })))
+    );
+    const brText = el("textarea", { id: "br-json", rows: "4", class: "mono", spellcheck: false });
+    const brErr = el("p", { class: "field-error", role: "alert", hidden: true });
+    const dlBtn = el("button", {
+      type: "button",
+      class: "btn",
+      text: "Download backup (JSON)",
+      onclick: async () => {
+        try {
+          const data = await api("/api/backup");
+          const text = JSON.stringify(data, null, 2);
+          brText.value = text;
+          const blob = new Blob([text], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "rwaf-backup.json";
+          a.click();
+          URL.revokeObjectURL(url);
+        } catch (err) {
+          if (err.status !== 401) setFieldError(brErr, err.message || "Failed to export backup.");
+        }
+      },
+    });
+    const restoreBtn = el("button", {
+      type: "button",
+      class: "btn btn-danger-ghost",
+      text: "Restore configuration",
+      onclick: async () => {
+        setFieldError(brErr, "");
+        let parsed;
+        try {
+          parsed = JSON.parse(brText.value);
+        } catch (err) {
+          setFieldError(brErr, "Invalid JSON backup payload.");
+          return;
+        }
+        const ok = await confirmDialog({
+          title: "Restore configuration",
+          message: t(
+            "Replace current hosts and settings with the pasted backup? Admin account, certificates, and omitted secrets will be preserved."
+          ),
+          confirmLabel: "Restore configuration",
+        });
+        if (!ok) return;
+        setPending(restoreBtn, true, "Saving…", "Restore configuration");
+        try {
+          await api("/api/restore", { method: "POST", body: parsed });
+          toast("Configuration restored.", "ok");
+          navigate("settings");
+        } catch (err) {
+          if (err.status !== 401) setFieldError(brErr, err.message || "Failed to restore configuration.");
+        } finally {
+          setPending(restoreBtn, false, "Saving…", "Restore configuration");
+        }
+      },
+    });
+    brPanel.appendChild(
+      el(
+        "div",
+        { class: "form-body" },
+        el("p", {
+          class: "hint",
+          text: "Download a sanitized JSON backup (secrets redacted) or restore hosts and settings while preserving existing secrets, admin account, and certificates.",
+        }),
+        field("Backup JSON payload", brText),
+        brErr,
+        el("div", { class: "form-actions" }, dlBtn, restoreBtn)
+      )
+    );
+    body.appendChild(brPanel);
+
+    // Admin audit log
+    const auditPanel = el("section", { class: "panel", "aria-labelledby": "audit-panel-title" });
+    const auditBody = el("div", { class: "panel-body-flush" });
+    async function loadAudit() {
+      clear(auditBody);
+      try {
+        const res = await api("/api/audit");
+        const entries = res && Array.isArray(res.entries) ? res.entries : [];
+        if (!entries.length) {
+          auditBody.appendChild(el("div", { class: "empty-state" }, el("p", { class: "muted", text: "No audit entries yet." })));
+          return;
+        }
+        const table = el("table", { class: "data-table" });
+        table.appendChild(
+          el(
+            "thead",
+            null,
+            el(
+              "tr",
+              null,
+              el("th", { scope: "col", text: "Time" }),
+              el("th", { scope: "col", text: "User" }),
+              el("th", { scope: "col", text: "Action" }),
+              el("th", { scope: "col", text: "Target" }),
+              el("th", { scope: "col", text: "Detail" })
+            )
+          )
+        );
+        const tbody = el("tbody");
+        for (const item of entries.slice(0, 50)) {
+          tbody.appendChild(
+            el(
+              "tr",
+              null,
+              el("td", { class: "mono", text: formatLogTime(item.timestamp_unix) }),
+              el("td", { text: item.username || "—" }),
+              el("td", { class: "mono", text: item.action || "—" }),
+              el("td", { class: "mono", text: item.target || "—" }),
+              el("td", { text: item.detail || "—" })
+            )
+          );
+        }
+        table.appendChild(tbody);
+        auditBody.appendChild(el("div", { class: "table-wrap" }, table));
+      } catch (err) {
+        if (err.status !== 401) {
+          auditBody.appendChild(el("p", { class: "field-error", text: err.message || t("Failed to load audit log.") }));
+        }
+      }
+    }
+    auditPanel.appendChild(
+      el(
+        "div",
+        { class: "panel-head" },
+        el("div", null, el("h2", { id: "audit-panel-title", text: "Admin audit log" })),
+        el("button", { type: "button", class: "btn btn-small", text: "Refresh", onclick: () => void loadAudit() })
+      )
+    );
+    auditPanel.appendChild(auditBody);
+    body.appendChild(auditPanel);
+    void loadAudit();
   }
 
   /* ---------- Boot ---------- */
@@ -8855,7 +10763,8 @@
     if (session && session.authenticated) {
       adoptSession(session);
       showShell();
-      navigate("dashboard");
+      const initialView = window.location.hash.replace(/^#/, "");
+      navigate(initialView || "dashboard", { fromHash: Boolean(initialView) });
       return;
     }
     showAuth("login");

@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Beyhan Oğur
 <#
@@ -156,7 +156,14 @@ set "RWAF_CONFIG=%~dp0config.json"
         $action = New-ScheduledTaskAction -Execute $cmdPath -WorkingDirectory $DataDir
         $trigger = New-ScheduledTaskTrigger -AtStartup
         $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-        Register-ScheduledTask -TaskName "rwaf" -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+        $taskSettings = New-ScheduledTaskSettingsSet `
+            -ExecutionTimeLimit ([TimeSpan]::Zero) `
+            -RestartCount 999 `
+            -RestartInterval (New-TimeSpan -Minutes 1) `
+            -AllowStartIfOnBatteries `
+            -DontStopIfGoingOnBatteries `
+            -StartWhenAvailable
+        Register-ScheduledTask -TaskName "rwaf" -Action $action -Trigger $trigger -Principal $principal -Settings $taskSettings -Force | Out-Null
         Start-ScheduledTask -TaskName "rwaf"
         Write-Host "[install] Scheduled Task 'rwaf' registered and started (runs at boot as SYSTEM)"
     }

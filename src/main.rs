@@ -129,7 +129,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         config.web.listen,
     );
 
-    let _web_handle = web::start(config.web.listen).map_err(|err| {
+    let control_runtime = tokio::runtime::Builder::new_multi_thread()
+        .thread_name("rwaf-control")
+        .enable_all()
+        .build()
+        .map_err(|err| {
+            tracing::error!(error = %err, "control runtime init failed");
+            format!("control runtime init failed: {err}")
+        })?;
+
+    web::spawn_on(config.web.listen, control_runtime.handle()).map_err(|err| {
         tracing::error!(
             web_listen = %config.web.listen,
             error = %err,
@@ -153,7 +162,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         drop(restart_tx);
         Arc::new(AdminState::new(Arc::clone(&runtime)))
     };
-    let _admin_handle = admin::start(config.admin.listen, admin_state).map_err(|err| {
+    admin::spawn_on(config.admin.listen, admin_state, control_runtime.handle()).map_err(|err| {
         tracing::error!(
             admin_listen = %config.admin.listen,
             error = %err,
@@ -165,33 +174,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         )
     })?;
 
-    let background_runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|err| {
-            tracing::error!(error = %err, "background runtime init failed");
-            format!("background runtime init failed: {err}")
-        })?;
-    let _acme_handle = background_runtime.spawn(rwaf::acme::renewal_loop(Arc::clone(&runtime)));
-    let _feeds_handle = background_runtime.spawn(rwaf::feeds::refresh_loop(Arc::clone(&runtime)));
+    let _acme_handle = control_runtime.spawn(rwaf::acme::renewal_loop(Arc::clone(&runtime)));
+    rwaf::acme::recover_pending_certificates(&runtime);
+    let _feeds_handle = control_runtime.spawn(rwaf::feeds::refresh_loop(Arc::clone(&runtime)));
     let _hc_handle =
-        background_runtime.spawn(rwaf::routes::health_check_loop(Arc::clone(&runtime.routes)));
+        control_runtime.spawn(rwaf::routes::health_check_loop(Arc::clone(&runtime.routes)));
     if let Some(icap) = &config.icap {
-        let _icap_handle = background_runtime.spawn(rwaf::icap::server_loop(
+        let _icap_handle = control_runtime.spawn(rwaf::icap::server_loop(
             icap.listen,
             Arc::clone(&runtime.waf),
         ));
     }
-    let _state_watch_handle = background_runtime.spawn(rwaf::runtime::state_file_watch_loop(
+    let _state_watch_handle = control_runtime.spawn(rwaf::runtime::state_file_watch_loop(
         Arc::clone(&runtime),
         config.storage.path.clone(),
     ));
     #[cfg(unix)]
     let _sighup_handle =
-        background_runtime.spawn(rwaf::runtime::sighup_reload_loop(Arc::clone(&runtime)));
-    let _log_handle = background_runtime.spawn(rwaf::logs::writer_loop(log_writer));
+        control_runtime.spawn(rwaf::runtime::sighup_reload_loop(Arc::clone(&runtime)));
+    let _log_handle = control_runtime.spawn(rwaf::logs::writer_loop(log_writer));
     let _honeypot_handle =
-        background_runtime.spawn(rwaf::honeypot::server_loop(runtime.honeypot.clone()));
+        control_runtime.spawn(rwaf::honeypot::server_loop(runtime.honeypot.clone()));
 
     let mut server = Server::new(Some(Opt::parse_args())).map_err(|err| {
         tracing::error!(error = %err, "pingora server init failed");

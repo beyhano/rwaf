@@ -206,6 +206,14 @@ struct AssetJson {
     browser_download_url: String,
 }
 
+const CHECKSUMS_ASSET_NAME: &str = "SHA256SUMS.txt";
+const ALLOWED_GITHUB_DOWNLOAD_HOSTS: [&str; 4] = [
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+];
+
 #[derive(Debug, Clone)]
 pub struct ReleaseInfo {
     pub tag: String,
@@ -213,6 +221,108 @@ pub struct ReleaseInfo {
     pub html_url: String,
     pub asset_name: String,
     pub asset_url: String,
+    pub checksums_url: Option<String>,
+}
+
+fn url_host(raw: &str) -> Option<(bool, &str)> {
+    let (is_https, rest) = if let Some(rest) = raw.strip_prefix("https://") {
+        (true, rest)
+    } else {
+        let rest = raw.strip_prefix("http://")?;
+        (false, rest)
+    };
+    let authority = rest.split('/').next()?;
+    let authority = authority.split('?').next()?.split('#').next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = if let Some(stripped) = authority.strip_prefix('[') {
+        stripped.split(']').next()?
+    } else {
+        authority.split(':').next()?
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some((is_https, host))
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+fn validate_download_url(url: &str, api_url: &str) -> Result<(), UpdateError> {
+    let (is_https, host) = url_host(url)
+        .ok_or_else(|| UpdateError::Http(format!("invalid release download URL '{url}'")))?;
+    let host_lower = host.to_ascii_lowercase();
+    if is_https && ALLOWED_GITHUB_DOWNLOAD_HOSTS.contains(&host_lower.as_str()) {
+        return Ok(());
+    }
+    if let Some((_, api_host)) = url_host(api_url)
+        && is_loopback_host(api_host)
+        && api_host.eq_ignore_ascii_case(host)
+    {
+        return Ok(());
+    }
+    Err(UpdateError::Http(format!(
+        "refusing untrusted release download URL host '{host}'"
+    )))
+}
+
+fn parse_sha256sums(content: &str, asset_name: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(hash) = parts.next() else {
+            continue;
+        };
+        let Some(file) = parts.next() else {
+            continue;
+        };
+        let normalized = file.trim_start_matches('*').trim_start_matches("./");
+        if normalized == asset_name
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(bytes);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push(char::from(HEX[usize::from(byte >> 4)]));
+        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    out
+}
+
+fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<(), UpdateError> {
+    let actual = sha256_hex(bytes);
+    let expected = expected_hex.trim().to_ascii_lowercase();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(UpdateError::Archive(
+            "invalid SHA256 checksum format in SHA256SUMS.txt".to_string(),
+        ));
+    }
+    let mut diff = 0u8;
+    for (a, b) in actual.bytes().zip(expected.bytes()) {
+        diff |= a ^ b;
+    }
+    if diff != 0 {
+        return Err(UpdateError::Archive(format!(
+            "SHA256 checksum mismatch for downloaded archive (expected {expected}, got {actual})"
+        )));
+    }
+    Ok(())
 }
 
 /// Parses a GitHub release JSON document and selects the asset matching
@@ -224,6 +334,11 @@ pub fn parse_release_json(json: &str, asset_name: &str) -> Result<ReleaseInfo, U
     if tag.is_empty() {
         return Err(UpdateError::Json("release tag_name is empty".to_string()));
     }
+    let checksums_url = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == CHECKSUMS_ASSET_NAME)
+        .map(|asset| asset.browser_download_url.clone());
     let asset = release
         .assets
         .into_iter()
@@ -236,6 +351,7 @@ pub fn parse_release_json(json: &str, asset_name: &str) -> Result<ReleaseInfo, U
         html_url: release.html_url,
         asset_name: asset.name,
         asset_url: asset.browser_download_url,
+        checksums_url,
     })
 }
 
@@ -525,7 +641,22 @@ pub fn apply_update() -> Result<UpdateResult, UpdateError> {
             message: format!("already up to date (v{})", crate::VERSION),
         });
     }
+    let api_url = release_api_url();
+    validate_download_url(&release.asset_url, &api_url)?;
+    let checksums_url = release.checksums_url.as_deref().ok_or_else(|| {
+        UpdateError::Archive("release is missing SHA256SUMS.txt; refusing unverified update".into())
+    })?;
+    validate_download_url(checksums_url, &api_url)?;
+    let checksums_text = fetch_text(checksums_url)?;
+    let expected_hash =
+        parse_sha256sums(&checksums_text, &release.asset_name).ok_or_else(|| {
+            UpdateError::Archive(format!(
+                "SHA256SUMS.txt does not contain checksum for {}",
+                release.asset_name
+            ))
+        })?;
     let archive_bytes = download_asset(&release.asset_url)?;
+    verify_sha256(&archive_bytes, &expected_hash)?;
     let binary = extract_binary_from_archive(&archive_bytes, spec.format, spec.binary_name)?;
     if binary.is_empty() {
         return Err(UpdateError::Archive(
@@ -826,5 +957,47 @@ mod tests {
             .map(|entry| entry.file_name())
             .collect();
         assert_eq!(leftovers.len(), 1);
+    }
+
+    #[test]
+    fn validates_download_urls_and_sha256_checksums() {
+        let api = "https://api.github.com/repos/beyhano/rwaf/releases/latest";
+        assert!(
+            validate_download_url(
+                "https://github.com/beyhano/rwaf/releases/download/v1.0.0/rwaf.tar.gz",
+                api
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_download_url("https://objects.githubusercontent.com/abc/rwaf.tar.gz", api)
+                .is_ok()
+        );
+        assert!(
+            validate_download_url("http://github.com/beyhano/rwaf/releases/rwaf.tar.gz", api)
+                .is_err()
+        );
+        assert!(validate_download_url("https://evil.example/rwaf.tar.gz", api).is_err());
+        assert!(
+            validate_download_url(
+                "http://127.0.0.1:9999/rwaf.tar.gz",
+                "http://127.0.0.1:9999/latest"
+            )
+            .is_ok()
+        );
+
+        let payload = b"rwaf-archive-bytes";
+        let expected = sha256_hex(payload);
+        let sums = format!(
+            "{expected}  rwaf-x86_64-unknown-linux-gnu.tar.gz\n{}\n",
+            "0".repeat(64) + "  other.tar.gz"
+        );
+        assert_eq!(
+            parse_sha256sums(&sums, "rwaf-x86_64-unknown-linux-gnu.tar.gz").as_deref(),
+            Some(expected.as_str())
+        );
+        assert!(parse_sha256sums(&sums, "missing.tar.gz").is_none());
+        assert!(verify_sha256(payload, &expected).is_ok());
+        assert!(verify_sha256(b"tampered", &expected).is_err());
     }
 }

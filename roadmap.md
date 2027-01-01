@@ -1,6 +1,32 @@
 # rwaf Roadmap
 
-Status as of v0.13.5 (2026-12-31).
+Status as of v0.13.6 (2027-01-01).
+
+## Completed in v0.13.6 — security hardening, reverse proxy core, WAF depth, and observability
+
+- [x] **Faz 0 (Security & Correctness):** HTTP/2 upstream ALPN/h2c wiring, ICAP
+  `RESPMOD` and compressed leak fixes, alerting secret redaction, multi-XFF and
+  decompression hardening, strict single-label wildcard matching, bounded
+  `temporary_bans`, CSV formula neutralization, persistent `SyslogTransport`,
+  parallel `JoinSet` health checks, 4 MiB `/api/crs/import` limit, mandatory
+  `SHA256SUMS.txt` verification in `src/update.rs`, and Windows task settings.
+- [x] **Faz 1 (Reverse Proxy Core):** `HostType` (`proxy`/`redirect`/`block_404`),
+  `force_https`, path-route URI rewriting, exact-first single-label wildcards,
+  pending ACME recovery, `weighted_round_robin`/`least_connections`/`ip_hash`,
+  passive 5xx circuit breaker, gzip/brotli compression, custom headers, and
+  CORS preflight handling with EN/TR/DE admin UI.
+- [x] **Faz 2 (Enterprise WAF Depth):** JA4H/TLS fingerprinting
+  (`src/fingerprint.rs`), expanded normalization transforms, chained rules,
+  structured JSON/XML/multipart inspection, 11 built-in WAF categories, CRS
+  chains/`@pmFromFile`/`SecRuleRemoveById`/`SecRuleUpdateActionById`, scoped
+  rate limits and brute-force auto-bans, Turnstile/hCaptcha challenge
+  providers, custom leak rules, and live GeoIP reload (`POST /api/geoip/reload`).
+- [x] **Faz 3 (Observability, Admin Ops & CI):** Prometheus `/metrics`
+  (`src/metrics.rs`), W3C `traceparent` propagation, unified `rwaf-control`
+  Tokio runtime, session TTL/cap/`Secure`/security headers, bounded `AuditLog`
+  (`GET /api/audit`), `/healthz`, `/readyz`, password change, redacted backup
+  and preserving restore, WAF dry-run tester (`POST /api/waf/test`), admin UI
+  hash routing/expiry badges/ops panels, Windows CI, and `rustsec/audit-check`.
 
 ## Completed in v0.13.5 — built-in honeypot server
 

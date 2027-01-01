@@ -2,14 +2,15 @@
 // Copyright 2026 Beyhan Oğur
 use crate::normalize;
 use crate::state::{
-    ChallengeSettings, MAX_CHALLENGE_DIFFICULTY_BITS, MIN_CHALLENGE_DIFFICULTY_BITS,
+    ChallengeProvider, ChallengeSettings, MAX_CHALLENGE_DIFFICULTY_BITS,
+    MIN_CHALLENGE_DIFFICULTY_BITS,
 };
 use arc_swap::ArcSwap;
 use hmac::{Hmac, KeyInit, Mac};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -133,16 +134,8 @@ pub fn sanitize_redirect(raw: &str) -> String {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct JsonSubmission {
-    token: String,
-    solution: String,
-    #[serde(default)]
-    redirect: String,
-}
-
 /// Parses a challenge submission body (`application/x-www-form-urlencoded` or `application/json`).
-/// Returns `(token, solution, redirect)`.
+/// Returns `(token, solution_or_captcha_response, redirect)`.
 pub fn parse_submission_body(
     body: &[u8],
     content_type: Option<&str>,
@@ -152,9 +145,23 @@ pub fn parse_submission_body(
         .map(|s| s.trim().to_ascii_lowercase())
         .unwrap_or_default();
     if media_type == "application/json" || media_type.ends_with("+json") {
-        let parsed: JsonSubmission = serde_json::from_slice(body).ok()?;
-        let redirect = sanitize_redirect(&parsed.redirect);
-        return Some((parsed.token, parsed.solution, redirect));
+        let parsed: serde_json::Value = serde_json::from_slice(body).ok()?;
+        let token = parsed.get("token")?.as_str()?.to_string();
+        let solution = parsed
+            .get("solution")
+            .or_else(|| parsed.get("cf-turnstile-response"))
+            .or_else(|| parsed.get("h-captcha-response"))
+            .or_else(|| parsed.get("captcha_response"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let redirect = sanitize_redirect(
+            parsed
+                .get("redirect")
+                .and_then(|v| v.as_str())
+                .unwrap_or("/"),
+        );
+        return Some((token, solution, redirect));
     }
 
     let raw = std::str::from_utf8(body).ok()?;
@@ -169,7 +176,11 @@ pub fn parse_submission_body(
         let value = normalize::decode_query(value);
         match key.as_ref() {
             "token" => token = Some(value.into_owned()),
-            "solution" => solution = Some(value.into_owned()),
+            "solution" | "cf-turnstile-response" | "h-captcha-response" | "captcha_response" => {
+                if !value.is_empty() {
+                    solution = Some(value.into_owned());
+                }
+            }
             "redirect" => redirect = sanitize_redirect(value.as_ref()),
             _ => {}
         }
@@ -190,6 +201,110 @@ fn escape_html(input: &str) -> String {
         }
     }
     out
+}
+
+/// Renders a challenge page according to the active [`ChallengeSettings`]
+/// provider (`pow`, `turnstile`, or `hcaptcha`).
+pub fn render_challenge_html_for_settings(
+    settings: &ChallengeSettings,
+    token: &str,
+    redirect_path: &str,
+    request_id: &str,
+) -> String {
+    match settings.provider {
+        ChallengeProvider::Pow => {
+            render_challenge_html(token, settings.difficulty_bits, redirect_path, request_id)
+        }
+        ChallengeProvider::Turnstile | ChallengeProvider::Hcaptcha => {
+            let safe_token = escape_html(token);
+            let safe_redirect = escape_html(&sanitize_redirect(redirect_path));
+            let safe_request_id = escape_html(request_id);
+            let safe_site_key = escape_html(settings.site_key.as_deref().unwrap_or(""));
+            let (script_url, widget_class, title) = match settings.provider {
+                ChallengeProvider::Turnstile => (
+                    "https://challenges.cloudflare.com/turnstile/v0/api.js",
+                    "cf-turnstile",
+                    "Cloudflare Turnstile",
+                ),
+                _ => ("https://js.hcaptcha.com/1/api.js", "h-captcha", "hCaptcha"),
+            };
+            format!(
+                r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Verifying your browser — rwaf</title>
+<script src="{script_url}" async defer></script>
+<style>
+*{{box-sizing:border-box}}
+body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#0a0d10;color:#e8eef3;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;line-height:1.5}}
+main{{width:min(460px,100%);padding:28px;background:#11171d;border:1px solid #24303a;border-top:2px solid #ffb454;border-radius:2px}}
+.code{{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.82rem;letter-spacing:.14em;text-transform:uppercase;color:#ffb454}}
+h1{{margin:8px 0 12px;font-size:1.35rem;font-weight:650}}
+p{{margin:0 0 14px;color:#9aa9b6;font-size:.9rem}}
+button{{margin-top:14px;padding:9px 16px;background:#ffb454;color:#0a0d10;border:0;border-radius:2px;font-weight:600;cursor:pointer}}
+.meta{{margin-top:16px;padding-top:12px;border-top:1px solid #24303a;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.75rem;color:#7f8e9b}}
+</style>
+</head>
+<body>
+<main>
+<p class="code">Security check</p>
+<h1>Complete verification ({title})</h1>
+<p>Please complete the challenge below to continue.</p>
+<form method="POST" action="{CHALLENGE_VERIFY_PATH}">
+<input type="hidden" name="token" value="{safe_token}">
+<input type="hidden" name="redirect" value="{safe_redirect}">
+<div class="{widget_class}" data-sitekey="{safe_site_key}"></div>
+<button type="submit">Continue</button>
+</form>
+<div class="meta">Request ID: {safe_request_id}</div>
+</main>
+</body>
+</html>"#
+            )
+        }
+    }
+}
+
+/// Verifies a Cloudflare Turnstile or hCaptcha response token against the
+/// provider's official HTTPS siteverify endpoint.
+pub fn verify_captcha_siteverify(
+    provider: ChallengeProvider,
+    secret_key: &str,
+    response_token: &str,
+    remote_ip: IpAddr,
+) -> Result<bool, String> {
+    let endpoint = match provider {
+        ChallengeProvider::Turnstile => "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        ChallengeProvider::Hcaptcha => "https://api.hcaptcha.com/siteverify",
+        ChallengeProvider::Pow => return Err("pow provider does not use siteverify".to_string()),
+    };
+    crate::update::install_crypto_provider();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .new_agent();
+    let form = [
+        ("secret", secret_key),
+        ("response", response_token),
+        ("remoteip", &remote_ip.to_string()),
+    ];
+    let mut resp = agent
+        .post(endpoint)
+        .send_form(form)
+        .map_err(|err| format!("captcha siteverify request failed: {err}"))?;
+    let raw = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|err| format!("captcha siteverify read failed: {err}"))?;
+    let body: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|err| format!("captcha siteverify invalid JSON: {err}"))?;
+    Ok(body
+        .get("success")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false))
 }
 
 /// Renders the standalone dark-theme JavaScript Proof-of-Work challenge page.
@@ -441,18 +556,14 @@ impl JsChallengeEngine {
         (token, difficulty)
     }
 
-    /// Verifies a client's signed token and SHA-256 Proof-of-Work solution.
-    pub fn verify_submission(
+    /// Verifies only the HMAC-signed challenge token (expiry, IP, host, difficulty).
+    pub fn verify_token_only(
         &self,
         token: &str,
-        solution: &str,
         client_ip: IpAddr,
         host: &str,
         now_unix: i64,
     ) -> bool {
-        if solution.is_empty() || solution.len() > 64 {
-            return false;
-        }
         let mut parts = token.split('.');
         let (Some(issued_str), Some(nonce), Some(diff_str), Some(tag_hex), None) = (
             parts.next(),
@@ -483,9 +594,27 @@ impl JsChallengeEngine {
         let Some(expected_tag) = self.sign(msg.as_bytes()) else {
             return false;
         };
-        if !constant_time_eq(&provided_tag, &expected_tag) {
+        constant_time_eq(&provided_tag, &expected_tag)
+    }
+
+    /// Verifies a client's signed token and SHA-256 Proof-of-Work solution.
+    pub fn verify_submission(
+        &self,
+        token: &str,
+        solution: &str,
+        client_ip: IpAddr,
+        host: &str,
+        now_unix: i64,
+    ) -> bool {
+        if solution.is_empty() || solution.len() > 64 {
             return false;
         }
+        if !self.verify_token_only(token, client_ip, host, now_unix) {
+            return false;
+        }
+        let Some(difficulty) = token.split('.').nth(2).and_then(|s| s.parse::<u8>().ok()) else {
+            return false;
+        };
         let mut hasher = Sha256::new();
         hasher.update(token.as_bytes());
         hasher.update(b":");
@@ -505,6 +634,7 @@ mod tests {
             difficulty_bits: bits,
             cookie_ttl_secs: 600,
             score_threshold: Some(4),
+            ..Default::default()
         }
     }
 
@@ -636,7 +766,59 @@ mod tests {
             difficulty_bits: 12,
             cookie_ttl_secs: 600,
             score_threshold: Some(1),
+            ..Default::default()
         });
         assert!(!engine.should_challenge_score(10));
+    }
+
+    #[test]
+    fn turnstile_and_hcaptcha_rendering_and_submission_parsing() {
+        let turnstile = ChallengeSettings {
+            enabled: true,
+            provider: ChallengeProvider::Turnstile,
+            site_key: Some("site-123".to_string()),
+            secret_key: Some("secret-456".to_string()),
+            ..Default::default()
+        };
+        let html = render_challenge_html_for_settings(&turnstile, "tok", "/ok", "req-1");
+        assert!(html.contains("cf-turnstile"));
+        assert!(html.contains("data-sitekey=\"site-123\""));
+
+        let hcap = ChallengeSettings {
+            provider: ChallengeProvider::Hcaptcha,
+            ..turnstile
+        };
+        let h_html = render_challenge_html_for_settings(&hcap, "tok", "/ok", "req-2");
+        assert!(h_html.contains("h-captcha"));
+
+        let parsed = parse_submission_body(
+            b"token=t1&cf-turnstile-response=resp-abc&redirect=%2Fhome",
+            Some("application/x-www-form-urlencoded"),
+        )
+        .unwrap();
+        assert_eq!(
+            parsed,
+            (
+                "t1".to_string(),
+                "resp-abc".to_string(),
+                "/home".to_string()
+            )
+        );
+
+        let parsed_hc = parse_submission_body(
+            br#"{"token":"t2","h-captcha-response":"hc-xyz","redirect":"/dash"}"#,
+            Some("application/json"),
+        )
+        .unwrap();
+        assert_eq!(
+            parsed_hc,
+            ("t2".to_string(), "hc-xyz".to_string(), "/dash".to_string())
+        );
+
+        let engine = JsChallengeEngine::new(None, &hcap);
+        let ip: IpAddr = "198.51.100.1".parse().unwrap();
+        let (tok, _) = engine.issue_challenge_token(ip, "app.test", 1_700_000_000);
+        assert!(engine.verify_token_only(&tok, ip, "app.test", 1_700_000_010));
+        assert!(!engine.verify_token_only(&tok, ip, "other.test", 1_700_000_010));
     }
 }

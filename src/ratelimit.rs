@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Beyhan Oğur
-use crate::state::IpEntry;
+use crate::state::{BruteForceRule, IpEntry, RateLimitAction, ScopedRateLimitRule};
 use arc_swap::ArcSwap;
 use dashmap::DashMap;
 use ipnet::IpNet;
@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrafficVerdict {
     Allow,
     Allowlisted,
@@ -21,6 +21,11 @@ pub enum TrafficVerdict {
     TemporaryBanned,
     RateLimited,
     UriRateLimited,
+    ScopedRateLimited {
+        rule_id: String,
+        action: RateLimitAction,
+        ban_ttl_secs: Option<u64>,
+    },
 }
 
 #[derive(Debug)]
@@ -158,6 +163,149 @@ impl CmsQuota {
     }
 }
 
+struct CompiledRateRule {
+    id: String,
+    host_exact: Option<String>,
+    host_wildcard_suffix: Option<String>,
+    path_prefix: Option<String>,
+    methods: Vec<String>,
+    limiter: CmsQuota,
+    action: RateLimitAction,
+    ban_ttl_secs: Option<u64>,
+}
+
+impl CompiledRateRule {
+    fn from_config(cfg: &ScopedRateLimitRule) -> Option<Self> {
+        if !cfg.enabled || cfg.requests_per_second == 0 {
+            return None;
+        }
+        let burst = cfg.burst_size.unwrap_or(cfg.requests_per_second).max(1);
+        let (host_exact, host_wildcard_suffix) = parse_host_pattern(cfg.host.as_deref());
+        let path_prefix = cfg
+            .path_prefix
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let methods = cfg
+            .methods
+            .iter()
+            .map(|m| m.trim().to_ascii_uppercase())
+            .filter(|m| !m.is_empty())
+            .collect();
+        Some(Self {
+            id: cfg.id.clone(),
+            host_exact,
+            host_wildcard_suffix,
+            path_prefix,
+            methods,
+            limiter: CmsQuota::new(cfg.requests_per_second, burst),
+            action: cfg.action,
+            ban_ttl_secs: cfg.ban_ttl_secs,
+        })
+    }
+
+    fn matches(&self, host: &str, path: &str, method: &str) -> bool {
+        if !host_matches(
+            self.host_exact.as_deref(),
+            self.host_wildcard_suffix.as_deref(),
+            host,
+        ) {
+            return false;
+        }
+        if let Some(prefix) = self.path_prefix.as_deref()
+            && !path.starts_with(prefix)
+        {
+            return false;
+        }
+        self.methods.is_empty() || self.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+    }
+}
+
+struct CompiledBruteForceRule {
+    id: String,
+    host_exact: Option<String>,
+    host_wildcard_suffix: Option<String>,
+    path_prefix: String,
+    methods: Vec<String>,
+    status_codes: Vec<u16>,
+    max_failures: u32,
+    window: Duration,
+    ban_ttl: Duration,
+}
+
+impl CompiledBruteForceRule {
+    fn from_config(cfg: &BruteForceRule) -> Option<Self> {
+        if !cfg.enabled || cfg.max_failures == 0 || cfg.window_secs == 0 || cfg.ban_ttl_secs == 0 {
+            return None;
+        }
+        let (host_exact, host_wildcard_suffix) = parse_host_pattern(cfg.host.as_deref());
+        let methods = cfg
+            .methods
+            .iter()
+            .map(|m| m.trim().to_ascii_uppercase())
+            .filter(|m| !m.is_empty())
+            .collect();
+        Some(Self {
+            id: cfg.id.clone(),
+            host_exact,
+            host_wildcard_suffix,
+            path_prefix: cfg.path_prefix.trim().to_string(),
+            methods,
+            status_codes: cfg.status_codes.clone(),
+            max_failures: cfg.max_failures,
+            window: Duration::from_secs(cfg.window_secs),
+            ban_ttl: Duration::from_secs(cfg.ban_ttl_secs),
+        })
+    }
+
+    fn matches(&self, host: &str, path: &str, method: &str, status: u16) -> bool {
+        if !host_matches(
+            self.host_exact.as_deref(),
+            self.host_wildcard_suffix.as_deref(),
+            host,
+        ) {
+            return false;
+        }
+        if !path.starts_with(&self.path_prefix) {
+            return false;
+        }
+        if !self.methods.is_empty() && !self.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+        {
+            return false;
+        }
+        self.status_codes.contains(&status)
+    }
+}
+
+fn parse_host_pattern(raw: Option<&str>) -> (Option<String>, Option<String>) {
+    let Some(host) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return (None, None);
+    };
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if let Some(suffix) = lower.strip_prefix("*.") {
+        (None, Some(format!(".{suffix}")))
+    } else {
+        (Some(lower), None)
+    }
+}
+
+fn host_matches(exact: Option<&str>, wildcard_suffix: Option<&str>, host: &str) -> bool {
+    if exact.is_none() && wildcard_suffix.is_none() {
+        return true;
+    }
+    let normalized = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if let Some(ex) = exact {
+        return normalized == ex;
+    }
+    if let Some(suffix) = wildcard_suffix
+        && let Some(prefix) = normalized.strip_suffix(suffix)
+    {
+        return !prefix.is_empty() && !prefix.contains('.');
+    }
+    false
+}
+
 pub struct TrafficGuard {
     allowlist: IpSet,
     blacklist: IpSet,
@@ -165,6 +313,8 @@ pub struct TrafficGuard {
     trusted_proxies: IpSet,
     ip_limiter: CmsQuota,
     uri_limiter: Option<CmsQuota>,
+    scoped_rules: Vec<CompiledRateRule>,
+    brute_force_rules: Vec<CompiledBruteForceRule>,
 }
 
 impl TrafficGuard {
@@ -219,6 +369,33 @@ impl TrafficGuard {
         uri_requests_per_second: Option<u32>,
         uri_burst_size: Option<u32>,
     ) -> Result<Self, GuardError> {
+        Self::with_full_config(
+            allowlist,
+            blacklist,
+            feed_blacklist,
+            trusted_proxies,
+            requests_per_second,
+            burst_size,
+            uri_requests_per_second,
+            uri_burst_size,
+            &[],
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_full_config(
+        allowlist: &[IpEntry],
+        blacklist: &[IpEntry],
+        feed_blacklist: &[IpEntry],
+        trusted_proxies: &[IpEntry],
+        requests_per_second: u32,
+        burst_size: u32,
+        uri_requests_per_second: Option<u32>,
+        uri_burst_size: Option<u32>,
+        scoped_rules: &[ScopedRateLimitRule],
+        brute_force_rules: &[BruteForceRule],
+    ) -> Result<Self, GuardError> {
         if requests_per_second == 0 {
             return Err(GuardError::ZeroRate);
         }
@@ -239,6 +416,14 @@ impl TrafficGuard {
             trusted_proxies: IpSet::from_entries(trusted_proxies),
             ip_limiter: CmsQuota::new(requests_per_second, burst_size),
             uri_limiter,
+            scoped_rules: scoped_rules
+                .iter()
+                .filter_map(CompiledRateRule::from_config)
+                .collect(),
+            brute_force_rules: brute_force_rules
+                .iter()
+                .filter_map(CompiledBruteForceRule::from_config)
+                .collect(),
         })
     }
 
@@ -304,6 +489,16 @@ impl TrafficGuard {
     }
 
     pub fn check_request(&self, ip: IpAddr, host: &str, path: &str) -> TrafficVerdict {
+        self.check_request_scoped(ip, host, path, "GET")
+    }
+
+    pub fn check_request_scoped(
+        &self,
+        ip: IpAddr,
+        host: &str,
+        path: &str,
+        method: &str,
+    ) -> TrafficVerdict {
         if self.allowlist.contains(ip) {
             return TrafficVerdict::Allowlisted;
         }
@@ -312,6 +507,15 @@ impl TrafficGuard {
         }
         if self.feed_blacklist.contains(ip) {
             return TrafficVerdict::FeedBlocked;
+        }
+        for rule in &self.scoped_rules {
+            if rule.matches(host, path, method) && !rule.limiter.check(&(ip, host, path, method)) {
+                return TrafficVerdict::ScopedRateLimited {
+                    rule_id: rule.id.clone(),
+                    action: rule.action,
+                    ban_ttl_secs: rule.ban_ttl_secs,
+                };
+            }
         }
         if !self.ip_limiter.check(&ip) {
             return TrafficVerdict::RateLimited;
@@ -325,13 +529,18 @@ impl TrafficGuard {
     }
 }
 
+const MAX_TEMPORARY_BANS: usize = 50_000;
+const MAX_BRUTE_FORCE_KEYS: usize = 50_000;
+
 /// Lock-free holder for the active traffic guard so settings changes can be
 /// applied live via [`DynamicGuard::replace`] without restarting the proxy.
 pub struct DynamicGuard {
     inner: ArcSwap<TrafficGuard>,
-    /// Runtime bans from honeypot hits. `None` means permanent; `Some(until)`
-    /// means the ban expires at that instant.
+    /// Runtime bans from honeypot hits or brute-force triggers. `None` means
+    /// permanent; `Some(until)` means the ban expires at that instant.
     temporary_bans: DashMap<IpAddr, Option<Instant>>,
+    /// Per `(client_ip, rule_id)` auth-failure counter `(count, window_expires)`.
+    brute_force_hits: DashMap<(IpAddr, String), (u32, Instant)>,
 }
 
 impl DynamicGuard {
@@ -339,13 +548,86 @@ impl DynamicGuard {
         Self {
             inner: ArcSwap::from_pointee(guard),
             temporary_bans: DashMap::new(),
+            brute_force_hits: DashMap::new(),
         }
     }
 
+    /// Evaluates brute-force rules against a completed response status. Returns
+    /// `Some((rule_id, ban_ttl_secs))` when the failure threshold is reached and
+    /// the client IP has been temporarily banned.
+    pub fn record_auth_failure(
+        &self,
+        ip: IpAddr,
+        host: &str,
+        path: &str,
+        method: &str,
+        status: u16,
+    ) -> Option<(String, u64)> {
+        let guard = self.inner.load();
+        if guard.is_allowlisted(ip) || guard.brute_force_rules.is_empty() {
+            return None;
+        }
+        let now = Instant::now();
+        for rule in &guard.brute_force_rules {
+            if !rule.matches(host, path, method, status) {
+                continue;
+            }
+            let key = (ip, rule.id.clone());
+            if self.brute_force_hits.len() >= MAX_BRUTE_FORCE_KEYS
+                && !self.brute_force_hits.contains_key(&key)
+            {
+                self.brute_force_hits.retain(|_, (_, exp)| now < *exp);
+                if self.brute_force_hits.len() >= MAX_BRUTE_FORCE_KEYS {
+                    continue;
+                }
+            }
+            let count = {
+                let mut entry = self
+                    .brute_force_hits
+                    .entry(key.clone())
+                    .or_insert((0, now + rule.window));
+                if now >= entry.1 {
+                    *entry = (1, now + rule.window);
+                } else {
+                    entry.0 = entry.0.saturating_add(1);
+                }
+                entry.0
+            };
+            if count >= rule.max_failures {
+                self.brute_force_hits.remove(&key);
+                self.ban_temporarily(ip, Some(rule.ban_ttl));
+                return Some((rule.id.clone(), rule.ban_ttl.as_secs()));
+            }
+        }
+        None
+    }
+
     /// Bans a client IP at runtime; `None` duration means permanent until
-    /// restart or manual removal (not persisted).
+    /// restart or manual removal (not persisted). Bounds table size by
+    /// sweeping expired entries and evicting the earliest-expiring entry when
+    /// still at capacity.
     pub fn ban_temporarily(&self, ip: IpAddr, duration: Option<Duration>) {
-        let until = duration.map(|ttl| Instant::now() + ttl);
+        let now = Instant::now();
+        if self.temporary_bans.len() >= MAX_TEMPORARY_BANS && !self.temporary_bans.contains_key(&ip)
+        {
+            self.temporary_bans
+                .retain(|_, until| until.is_none_or(|exp| now < exp));
+            if self.temporary_bans.len() >= MAX_TEMPORARY_BANS {
+                let victim = self
+                    .temporary_bans
+                    .iter()
+                    .min_by_key(|entry| {
+                        entry
+                            .value()
+                            .unwrap_or(now + Duration::from_secs(365 * 86_400))
+                    })
+                    .map(|entry| *entry.key());
+                if let Some(key) = victim {
+                    self.temporary_bans.remove(&key);
+                }
+            }
+        }
+        let until = duration.map(|ttl| now + ttl);
         self.temporary_bans.insert(ip, until);
     }
 
@@ -387,6 +669,16 @@ impl DynamicGuard {
     }
 
     pub fn check_request(&self, ip: IpAddr, host: &str, path: &str) -> TrafficVerdict {
+        self.check_request_scoped(ip, host, path, "GET")
+    }
+
+    pub fn check_request_scoped(
+        &self,
+        ip: IpAddr,
+        host: &str,
+        path: &str,
+        method: &str,
+    ) -> TrafficVerdict {
         let guard = self.inner.load();
         if guard.is_allowlisted(ip) {
             return TrafficVerdict::Allowlisted;
@@ -394,7 +686,7 @@ impl DynamicGuard {
         if self.is_temporarily_banned(ip) {
             return TrafficVerdict::TemporaryBanned;
         }
-        guard.check_request(ip, host, path)
+        guard.check_request_scoped(ip, host, path, method)
     }
 
     pub fn replace(&self, guard: TrafficGuard) {
@@ -693,5 +985,76 @@ mod tests {
 
         dynamic.replace(TrafficGuard::new(HashSet::new(), 100, 100).unwrap());
         assert_eq!(dynamic.check(client), TrafficVerdict::Allow);
+    }
+
+    #[test]
+    fn scoped_rate_limit_and_brute_force_auto_ban() {
+        let scoped = ScopedRateLimitRule {
+            id: "api-post".to_string(),
+            name: "API POST".to_string(),
+            enabled: true,
+            host: Some("*.example.com".to_string()),
+            path_prefix: Some("/api/".to_string()),
+            methods: vec!["POST".to_string()],
+            requests_per_second: 1,
+            burst_size: Some(1),
+            action: RateLimitAction::Challenge,
+            ban_ttl_secs: Some(60),
+        };
+        let bf = BruteForceRule {
+            id: "login-bf".to_string(),
+            name: "Login BF".to_string(),
+            enabled: true,
+            host: None,
+            path_prefix: "/login".to_string(),
+            methods: vec!["POST".to_string()],
+            status_codes: vec![401],
+            max_failures: 2,
+            window_secs: 60,
+            ban_ttl_secs: 120,
+        };
+        let guard = DynamicGuard::new(
+            TrafficGuard::with_full_config(
+                &[],
+                &[],
+                &[],
+                &[],
+                100,
+                100,
+                None,
+                None,
+                &[scoped],
+                &[bf],
+            )
+            .unwrap(),
+        );
+        let client = ip("198.51.100.42");
+        assert_eq!(
+            guard.check_request_scoped(client, "app.example.com", "/api/items", "POST"),
+            TrafficVerdict::Allow
+        );
+        assert!(matches!(
+            guard.check_request_scoped(client, "app.example.com", "/api/items", "POST"),
+            TrafficVerdict::ScopedRateLimited {
+                action: RateLimitAction::Challenge,
+                ..
+            }
+        ));
+        assert_eq!(
+            guard.check_request_scoped(client, "app.example.com", "/api/items", "GET"),
+            TrafficVerdict::Allow
+        );
+
+        let bf_ip = ip("203.0.113.55");
+        assert!(
+            guard
+                .record_auth_failure(bf_ip, "app.example.com", "/login", "POST", 401)
+                .is_none()
+        );
+        assert_eq!(
+            guard.record_auth_failure(bf_ip, "app.example.com", "/login", "POST", 401),
+            Some(("login-bf".to_string(), 120))
+        );
+        assert_eq!(guard.check(bf_ip), TrafficVerdict::TemporaryBanned);
     }
 }

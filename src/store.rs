@@ -245,9 +245,10 @@ mod tests {
     use super::*;
     use crate::config::RuleConfig;
     use crate::state::{
-        AdminAccount, CertSource, CertStatus, CertificateRecord,
-        DEFAULT_BODY_INSPECTION_LIMIT_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES, ProxyHost,
-        RateLimitSettings, SecurityHeadersSettings, UpstreamScheme, WafMode, WafSettings,
+        AdminAccount, CertSource, CertStatus, CertificateRecord, CorsConfig, CustomHeadersConfig,
+        DEFAULT_BODY_INSPECTION_LIMIT_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES,
+        DEFAULT_REDIRECT_STATUS, HostType, LoadBalancingAlgorithm, ProxyHost, RateLimitSettings,
+        SecurityHeadersSettings, UpstreamScheme, WafMode, WafSettings,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Barrier};
@@ -309,6 +310,17 @@ mod tests {
                 max_request_body_bytes: Some(2 * 1024 * 1024),
                 path_routes: Vec::new(),
                 upstream_tls: None,
+                host_type: HostType::Proxy,
+                force_https: false,
+                redirect_to: None,
+                redirect_status: DEFAULT_REDIRECT_STATUS,
+                redirect_preserve_path: true,
+                upstream_host_header: None,
+                lb_algorithm: LoadBalancingAlgorithm::WeightedRoundRobin,
+                passive_max_fails: None,
+                passive_fail_timeout_secs: None,
+                custom_headers: CustomHeadersConfig::default(),
+                cors: CorsConfig::default(),
             }],
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),
@@ -328,6 +340,7 @@ mod tests {
                     burst_size: Some(150),
                     uri_requests_per_second: None,
                     uri_burst_size: None,
+                    ..Default::default()
                 },
                 blacklist_ips: vec!["10.0.0.5".parse().unwrap()],
                 allowlist_ips: Vec::new(),
@@ -350,6 +363,7 @@ mod tests {
                 security_headers: SecurityHeadersSettings::default(),
                 geoip: crate::state::GeoIpSettings::default(),
                 challenge: crate::state::ChallengeSettings::default(),
+                fingerprint: crate::state::FingerprintSettings::default(),
                 rule_mode: crate::state::RuleMode::Auto,
                 disabled_builtin_categories: Vec::new(),
                 body_inspection: crate::state::BodyInspectionSettings::default(),
@@ -360,6 +374,7 @@ mod tests {
                 syslog: crate::state::SyslogSettings::default(),
                 icap: crate::state::IcapSettings::default(),
                 connection_pool: crate::state::ConnectionPoolSettings::default(),
+                compression: crate::state::CompressionSettings::default(),
             },
             acme_account: Some("{\"account\":\"secret\"}".to_string()),
             acme: None,

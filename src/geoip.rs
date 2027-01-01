@@ -6,7 +6,7 @@ use maxminddb::geoip2::Country;
 use std::collections::HashSet;
 use std::fmt;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,28 +142,39 @@ impl GeoIpPolicy {
 }
 
 pub struct DynamicGeoIp {
-    db: GeoIpDb,
+    db: ArcSwap<GeoIpDb>,
+    db_path: Option<PathBuf>,
     policy: ArcSwap<GeoIpPolicy>,
 }
 
 impl DynamicGeoIp {
     pub fn new(db: GeoIpDb, settings: &GeoIpSettings) -> Self {
+        Self::new_with_path(db, None, settings)
+    }
+
+    pub fn new_with_path(db: GeoIpDb, db_path: Option<PathBuf>, settings: &GeoIpSettings) -> Self {
         Self {
-            db,
+            db: ArcSwap::from_pointee(db),
+            db_path,
             policy: ArcSwap::from_pointee(GeoIpPolicy::from_settings(settings)),
         }
     }
 
+    pub fn db_path(&self) -> Option<&Path> {
+        self.db_path.as_deref()
+    }
+
     pub fn is_loaded(&self) -> bool {
-        self.db.is_loaded()
+        self.db.load().is_loaded()
     }
 
     pub fn evaluate(&self, ip: IpAddr) -> (Option<String>, GeoIpAction) {
         let policy = self.policy.load();
-        if !policy.is_active() || !self.db.is_loaded() {
+        let db = self.db.load();
+        if !policy.is_active() || !db.is_loaded() {
             return (None, GeoIpAction::Allow);
         }
-        let country = self.db.lookup_country(ip);
+        let country = db.lookup_country(ip);
         let action = policy.evaluate(country.as_deref());
         (country, action)
     }
@@ -171,6 +182,17 @@ impl DynamicGeoIp {
     pub fn replace_policy(&self, settings: &GeoIpSettings) {
         self.policy
             .store(Arc::new(GeoIpPolicy::from_settings(settings)));
+    }
+
+    /// Hot-reloads the configured MaxMind `.mmdb` file atomically. Preserves
+    /// the previously loaded database if reopening fails.
+    pub fn reload_db(&self) -> Result<bool, GeoIpError> {
+        let Some(path) = self.db_path.as_deref() else {
+            return Ok(false);
+        };
+        let next = GeoIpDb::open_file(path)?;
+        self.db.store(Arc::new(next));
+        Ok(true)
     }
 }
 
@@ -241,5 +263,28 @@ mod tests {
     fn open_file_returns_error_on_missing_db() {
         let err = GeoIpDb::open_file(Path::new("/nonexistent/GeoLite2-Country.mmdb"));
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn reload_db_handles_missing_path_and_preserves_old_db_on_error() {
+        let no_path = DynamicGeoIp::new(GeoIpDb::empty(), &GeoIpSettings::default());
+        assert!(!no_path.reload_db().unwrap());
+
+        let mut map = HashMap::new();
+        let tr_ip: IpAddr = "198.51.100.7".parse().unwrap();
+        map.insert(tr_ip, "TR".to_string());
+        let geo = DynamicGeoIp::new_with_path(
+            GeoIpDb::with_overrides(map),
+            Some(PathBuf::from("/nonexistent/broken.mmdb")),
+            &GeoIpSettings {
+                blocked_countries: vec!["TR".to_string()],
+                ..Default::default()
+            },
+        );
+        assert!(geo.reload_db().is_err());
+        assert_eq!(
+            geo.evaluate(tr_ip),
+            (Some("TR".to_string()), GeoIpAction::Block)
+        );
     }
 }

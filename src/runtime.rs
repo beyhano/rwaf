@@ -47,7 +47,7 @@ pub fn build_guard(state: &AppState) -> Result<TrafficGuard, GuardError> {
             feed_entries.extend(cache.entries.iter().copied());
         }
     }
-    TrafficGuard::with_config_and_feeds(
+    TrafficGuard::with_full_config(
         &settings.allowlist_ips,
         &settings.blacklist_ips,
         &feed_entries,
@@ -56,6 +56,8 @@ pub fn build_guard(state: &AppState) -> Result<TrafficGuard, GuardError> {
         burst_size,
         settings.rate_limit.uri_requests_per_second,
         settings.rate_limit.uri_burst_size,
+        &settings.rate_limit.rules,
+        &settings.rate_limit.brute_force,
     )
 }
 
@@ -242,11 +244,11 @@ impl Runtime {
         let certs = CertStore::from_state(&state)?;
         let waf = WafEngine::from_settings(&state.settings)?;
         let guard = build_guard(&state)?;
-        let geoip_db = match geoip_config {
-            Some(cfg) => GeoIpDb::open_file(&cfg.db_path)?,
-            None => GeoIpDb::empty(),
+        let (geoip_db, geoip_path) = match geoip_config {
+            Some(cfg) => (GeoIpDb::open_file(&cfg.db_path)?, Some(cfg.db_path)),
+            None => (GeoIpDb::empty(), None),
         };
-        let geoip = DynamicGeoIp::new(geoip_db, &state.settings.geoip);
+        let geoip = DynamicGeoIp::new_with_path(geoip_db, geoip_path, &state.settings.geoip);
         let js_challenge =
             JsChallengeEngine::new(state.challenge_secret.as_deref(), &state.settings.challenge);
         let logs = logs.unwrap_or_else(|| LogStore::in_memory(DEFAULT_RING_CAPACITY));
@@ -360,7 +362,8 @@ impl Runtime {
             new_state.challenge_secret = Some(self.js_challenge.secret_hex().to_string());
         }
 
-        let routes = RouteTable::try_from_state(&new_state)?;
+        let previous_routes = self.routes.load();
+        let routes = RouteTable::try_from_state_preserving(&new_state, Some(&previous_routes))?;
         let certs = CertStore::from_state(&new_state)?;
         // Compile the rule set up front so invalid regex rules fail before the
         // state is persisted; the live engine is updated after persistence.
@@ -456,6 +459,14 @@ pub async fn sighup_reload_loop(runtime: Arc<Runtime>) {
             Err(err) => tracing::warn!(
                 error = %err,
                 "failed to reload persisted state after SIGHUP"
+            ),
+        }
+        match runtime.geoip.reload_db() {
+            Ok(true) => tracing::info!("GeoIP database reloaded after SIGHUP"),
+            Ok(false) => {}
+            Err(err) => tracing::warn!(
+                error = %err,
+                "failed to reload GeoIP database after SIGHUP"
             ),
         }
     }
@@ -567,6 +578,17 @@ mod tests {
                 max_request_body_bytes: None,
                 path_routes: Vec::new(),
                 upstream_tls: None,
+                host_type: crate::state::HostType::Proxy,
+                force_https: false,
+                redirect_to: None,
+                redirect_status: crate::state::DEFAULT_REDIRECT_STATUS,
+                redirect_preserve_path: true,
+                upstream_host_header: None,
+                lb_algorithm: crate::state::LoadBalancingAlgorithm::WeightedRoundRobin,
+                passive_max_fails: None,
+                passive_fail_timeout_secs: None,
+                custom_headers: crate::state::CustomHeadersConfig::default(),
+                cors: crate::state::CorsConfig::default(),
             }],
             certificates: Vec::new(),
             settings: WafSettings {
@@ -575,6 +597,7 @@ mod tests {
                     burst_size: Some(100),
                     uri_requests_per_second: None,
                     uri_burst_size: None,
+                    ..Default::default()
                 },
                 blacklist_ips: vec!["10.0.0.5".parse().expect("parse blacklist ip")],
                 allowlist_ips: Vec::new(),
@@ -597,6 +620,7 @@ mod tests {
                 security_headers: SecurityHeadersSettings::default(),
                 geoip: crate::state::GeoIpSettings::default(),
                 challenge: crate::state::ChallengeSettings::default(),
+                fingerprint: crate::state::FingerprintSettings::default(),
                 rule_mode: crate::state::RuleMode::Auto,
                 disabled_builtin_categories: Vec::new(),
                 body_inspection: crate::state::BodyInspectionSettings::default(),
@@ -607,6 +631,7 @@ mod tests {
                 syslog: crate::state::SyslogSettings::default(),
                 icap: crate::state::IcapSettings::default(),
                 connection_pool: crate::state::ConnectionPoolSettings::default(),
+                compression: crate::state::CompressionSettings::default(),
             },
             acme_account: None,
             acme: None,
@@ -750,6 +775,17 @@ mod tests {
             max_request_body_bytes: None,
             path_routes: Vec::new(),
             upstream_tls: None,
+            host_type: crate::state::HostType::Proxy,
+            force_https: false,
+            redirect_to: None,
+            redirect_status: crate::state::DEFAULT_REDIRECT_STATUS,
+            redirect_preserve_path: true,
+            upstream_host_header: None,
+            lb_algorithm: crate::state::LoadBalancingAlgorithm::WeightedRoundRobin,
+            passive_max_fails: None,
+            passive_fail_timeout_secs: None,
+            custom_headers: crate::state::CustomHeadersConfig::default(),
+            cors: crate::state::CorsConfig::default(),
         });
         assert!(matches!(
             runtime.apply(duplicate_domains),
@@ -891,6 +927,17 @@ mod tests {
                 max_request_body_bytes: None,
                 path_routes: Vec::new(),
                 upstream_tls: None,
+                host_type: crate::state::HostType::Proxy,
+                force_https: false,
+                redirect_to: None,
+                redirect_status: crate::state::DEFAULT_REDIRECT_STATUS,
+                redirect_preserve_path: true,
+                upstream_host_header: None,
+                lb_algorithm: crate::state::LoadBalancingAlgorithm::WeightedRoundRobin,
+                passive_max_fails: None,
+                passive_fail_timeout_secs: None,
+                custom_headers: crate::state::CustomHeadersConfig::default(),
+                cors: crate::state::CorsConfig::default(),
             }],
             certificates: vec![active_cert("cert-1", &["example.test"])],
             settings: baseline_state().settings,
@@ -998,6 +1045,17 @@ mod tests {
                     max_request_body_bytes: None,
                     path_routes: Vec::new(),
                     upstream_tls: None,
+                    host_type: crate::state::HostType::Proxy,
+                    force_https: false,
+                    redirect_to: None,
+                    redirect_status: crate::state::DEFAULT_REDIRECT_STATUS,
+                    redirect_preserve_path: true,
+                    upstream_host_header: None,
+                    lb_algorithm: crate::state::LoadBalancingAlgorithm::WeightedRoundRobin,
+                    passive_max_fails: None,
+                    passive_fail_timeout_secs: None,
+                    custom_headers: crate::state::CustomHeadersConfig::default(),
+                    cors: crate::state::CorsConfig::default(),
                 };
                 barrier.wait();
                 runtime

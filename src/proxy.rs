@@ -2,21 +2,28 @@
 // Copyright 2026 Beyhan Oğur
 use crate::alerts::AlertManager;
 use crate::challenges::AcmeChallenges;
+use crate::fingerprint::{FingerprintAction, compute_ja4h, compute_tls_profile};
 use crate::geoip::{DynamicGeoIp, GeoIpAction};
 use crate::icap::{IcapMethod, IcapOutcome, IcapService};
 use crate::js_challenge::{
     CHALLENGE_VERIFY_PATH, JsChallengeEngine, MAX_CHALLENGE_SUBMIT_BYTES, parse_submission_body,
-    render_challenge_html, sanitize_redirect,
+    render_challenge_html_for_settings, sanitize_redirect, verify_captcha_siteverify,
 };
 use crate::logs::{LogAction, LogEntry, LogStore};
 use crate::ratelimit::{DynamicGuard, TrafficVerdict};
 use crate::response::{
-    ResponseBodyDecoder, ResponseEncoding, apply_security_headers, build_block_response,
-    build_upstream_error_response, decode_compressed_body, inspect_response_body_leaks,
-    negotiate_format, parse_response_encoding, sanitize_upstream_request_headers,
+    ResponseBodyDecoder, ResponseBodyEncoder, ResponseEncoding, apply_cors_headers,
+    apply_custom_request_headers, apply_custom_response_headers, apply_security_headers,
+    build_block_response, build_upstream_error_response, decode_compressed_body,
+    inspect_response_body_leaks_with_rules, is_compressible_content_type, match_cors_origin,
+    negotiate_compression, negotiate_format, parse_response_encoding,
+    sanitize_upstream_request_headers,
 };
 use crate::routes::{HostRoute, RouteTable};
-use crate::state::{ConnectionPoolSettings, HoneypotSettings, ResponseInspectMode, UpstreamScheme};
+use crate::state::{
+    ChallengeProvider, ChallengeSettings, ConnectionPoolSettings, HoneypotSettings, HostType,
+    RateLimitAction, ResponseInspectMode, UpstreamScheme,
+};
 use crate::syslog::SyslogSink;
 use crate::waf::{MatchedRule, WafEngine};
 use arc_swap::ArcSwap;
@@ -56,6 +63,7 @@ pub fn pre_waf_decision(guard: &DynamicGuard, client_ip: Option<IpAddr>) -> Traf
         TrafficVerdict::TemporaryBanned => TrafficDecision::HoneypotBan,
         TrafficVerdict::RateLimited => TrafficDecision::RateLimit,
         TrafficVerdict::UriRateLimited => TrafficDecision::UriRateLimit,
+        TrafficVerdict::ScopedRateLimited { .. } => TrafficDecision::RateLimit,
     }
 }
 
@@ -76,6 +84,7 @@ pub fn pre_waf_request_decision(
         TrafficVerdict::TemporaryBanned => TrafficDecision::HoneypotBan,
         TrafficVerdict::RateLimited => TrafficDecision::RateLimit,
         TrafficVerdict::UriRateLimited => TrafficDecision::UriRateLimit,
+        TrafficVerdict::ScopedRateLimited { .. } => TrafficDecision::RateLimit,
     }
 }
 
@@ -196,8 +205,73 @@ pub fn generate_request_id() -> String {
     )
 }
 
+/// Builds or continues a W3C `traceparent` header (`00-<32hex>-<16hex>-<2hex>`).
+/// Preserves the incoming `trace_id` and flags when valid, generating a fresh
+/// non-zero `span_id`; otherwise starts a new trace with sampled flag `01`.
+pub fn build_or_continue_traceparent(incoming: Option<&str>) -> String {
+    static SPAN_FALLBACK: AtomicU64 = AtomicU64::new(1);
+    let hex_encode = |bytes: &[u8]| -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for &b in bytes {
+            out.push(char::from(HEX[usize::from(b >> 4)]));
+            out.push(char::from(HEX[usize::from(b & 0x0f)]));
+        }
+        out
+    };
+    let random_nonzero = |buf: &mut [u8]| {
+        if getrandom::fill(buf).is_err() || buf.iter().all(|&b| b == 0) {
+            let seq = SPAN_FALLBACK.fetch_add(1, Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1);
+            let seed = nanos ^ seq ^ u64::from(std::process::id()).rotate_left(13);
+            for (i, byte) in buf.iter_mut().enumerate() {
+                *byte = ((seed >> ((i % 8) * 8)) as u8) ^ u8::try_from(i + 1).unwrap_or(1);
+            }
+            if buf.iter().all(|&b| b == 0)
+                && let Some(last) = buf.last_mut()
+            {
+                *last = 1;
+            }
+        }
+    };
+    let mut span_bytes = [0u8; 8];
+    random_nonzero(&mut span_bytes);
+    let span_id = hex_encode(&span_bytes);
+
+    let is_lower_hex = |s: &str, len: usize| {
+        s.len() == len
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    if let Some(raw) = incoming.map(str::trim) {
+        let mut parts = raw.split('-');
+        if let (Some("00"), Some(trace_id), Some(parent_id), Some(flags), None) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) && is_lower_hex(trace_id, 32)
+            && is_lower_hex(parent_id, 16)
+            && is_lower_hex(flags, 2)
+            && trace_id.bytes().any(|b| b != b'0')
+            && parent_id.bytes().any(|b| b != b'0')
+        {
+            return format!("00-{trace_id}-{span_id}-{flags}");
+        }
+    }
+    let mut trace_bytes = [0u8; 16];
+    random_nonzero(&mut trace_bytes);
+    let trace_id = hex_encode(&trace_bytes);
+    format!("00-{trace_id}-{span_id}-01")
+}
+
 pub struct RequestCtx {
     pub request_id: String,
+    pub traceparent: Option<String>,
     pub started_at: std::time::Instant,
     pub method: String,
     pub req_path: String,
@@ -224,7 +298,9 @@ pub struct RequestCtx {
     pub waf_engine: Option<Arc<WafEngine>>,
     pub body_inspect_limit: Option<usize>,
     pub body_is_form_urlencoded: bool,
+    pub body_content_type: Option<String>,
     pub request_body_encoding: Option<ResponseEncoding>,
+    pub request_body_encoding_unsupported: bool,
     pub body_inspect_buf: Vec<u8>,
     pub pre_read_replay: Option<Vec<u8>>,
     pub waf_pre_read_capture: Option<Vec<u8>>,
@@ -240,6 +316,29 @@ pub struct RequestCtx {
     pub response_inspect_finished: bool,
     pub response_inspect_buffer: Vec<u8>,
     pub response_decode: Option<ResponseBodyDecoder>,
+    pub response_encode: Option<ResponseBodyEncoder>,
+    pub request_origin: Option<String>,
+    pub active_conn_tracked: bool,
+    pub ja4h: Option<String>,
+}
+
+/// Joins all non-empty values for a repeated HTTP header using `", "` so
+/// multi-header `X-Forwarded-For` chains cannot bypass trusted-proxy parsing.
+fn joined_header_values(req: &RequestHeader, name: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for value in req.headers.get_all(name) {
+        if let Ok(text) = value.to_str() {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed);
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
 }
 
 /// Builds the outbound `X-Forwarded-For` value. When the direct peer is
@@ -383,14 +482,18 @@ impl RwafProxy {
         ctx.waf_engine.as_deref().unwrap_or(&self.engine)
     }
 
-    fn record_response_leaks(&self, ctx: &mut RequestCtx, ids: &[&'static str]) {
+    fn record_response_leaks(&self, ctx: &mut RequestCtx, ids: &[String]) {
         if ids.is_empty() {
             return;
         }
         for id in ids {
-            if !ctx.matched_rules.iter().any(|rule| rule.id.as_ref() == *id) {
+            if !ctx
+                .matched_rules
+                .iter()
+                .any(|rule| rule.id.as_ref() == id.as_str())
+            {
                 ctx.matched_rules.push(MatchedRule {
-                    id: Arc::from(*id),
+                    id: Arc::from(id.as_str()),
                     category: Arc::from("response_leak"),
                     score: 0,
                 });
@@ -410,7 +513,9 @@ impl RwafProxy {
     }
 
     fn finalize_response_leaks(&self, ctx: &mut RequestCtx, mask: bool) {
-        let ids = inspect_response_body_leaks(&mut ctx.response_inspect_buffer, mask);
+        let rules = self.engine.compiled_leak_rules();
+        let ids =
+            inspect_response_body_leaks_with_rules(&mut ctx.response_inspect_buffer, mask, &rules);
         self.record_response_leaks(ctx, &ids);
     }
 
@@ -581,6 +686,42 @@ fn unix_now_secs() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
         .unwrap_or(0)
+}
+
+fn configure_pool_peer(
+    pool: &crate::routes::UpstreamPool,
+    endpoint: &crate::routes::UpstreamEndpoint,
+    pool_cfg: &ConnectionPoolSettings,
+) -> HttpPeer {
+    let tls = pool.scheme == UpstreamScheme::Https;
+    let sni = if tls {
+        pool.upstream_tls
+            .as_ref()
+            .and_then(|t| t.sni.clone())
+            .unwrap_or_else(|| endpoint.host.clone())
+    } else {
+        String::new()
+    };
+    let mut peer = HttpPeer::new((endpoint.host.as_str(), endpoint.port), tls, sni);
+    peer.options.connection_timeout = Some(pool.connect_timeout);
+    peer.options.read_timeout = Some(pool.read_timeout);
+    peer.options.write_timeout = Some(pool.write_timeout);
+    if pool.upstream_http2 {
+        peer.options.set_http_version(2, 2);
+    }
+    if tls && let Some(tls_cfg) = &pool.upstream_tls {
+        if tls_cfg.insecure_skip_verify {
+            peer.options.verify_cert = false;
+            peer.options.verify_hostname = false;
+        } else if let Some(ca) = &tls_cfg.ca {
+            peer.options.ca = Some(Arc::clone(ca));
+        }
+        if let Some(cert_key) = &tls_cfg.client_cert_key {
+            peer.client_cert_key = Some(Arc::clone(cert_key));
+        }
+    }
+    apply_connection_pool_options(&mut peer, pool_cfg);
+    peer
 }
 
 fn apply_connection_pool_options(peer: &mut HttpPeer, settings: &ConnectionPoolSettings) {
@@ -817,8 +958,8 @@ async fn write_acme_challenge(
 
 async fn write_js_challenge_response(
     session: &mut Session,
+    settings: &ChallengeSettings,
     token: &str,
-    difficulty_bits: u8,
     redirect_path: &str,
     request_id: &str,
 ) -> Result<()> {
@@ -835,7 +976,7 @@ async fn write_js_challenge_response(
     if negotiate_format(accept) == crate::response::ResponseFormat::Json {
         return write_block_response(session, 403, "js_challenge", request_id).await;
     }
-    let body = render_challenge_html(token, difficulty_bits, redirect_path, request_id);
+    let body = render_challenge_html_for_settings(settings, token, redirect_path, request_id);
     let mut header = ResponseHeader::build(403, None)?;
     header.insert_header("X-Request-Id", request_id)?;
     header.insert_header("X-Rwaf-Challenge", "required")?;
@@ -888,7 +1029,37 @@ async fn handle_challenge_submission(
         return Ok((false, 403, "invalid_challenge"));
     };
     let now_unix = unix_now_secs();
-    if !engine.verify_submission(&token, &solution, ip, host_key, now_unix) {
+    let cfg = engine.settings();
+    let valid = match cfg.provider {
+        ChallengeProvider::Pow => {
+            engine.verify_submission(&token, &solution, ip, host_key, now_unix)
+        }
+        ChallengeProvider::Turnstile | ChallengeProvider::Hcaptcha => {
+            if !engine.verify_token_only(&token, ip, host_key, now_unix) || solution.is_empty() {
+                false
+            } else {
+                let provider = cfg.provider;
+                let secret = cfg.secret_key.clone().unwrap_or_default();
+                let resp_token = solution.clone();
+                match tokio::task::spawn_blocking(move || {
+                    verify_captcha_siteverify(provider, &secret, &resp_token, ip)
+                })
+                .await
+                {
+                    Ok(Ok(ok)) => ok,
+                    Ok(Err(err)) => {
+                        tracing::warn!(request_id, error = %err, "captcha verification error");
+                        false
+                    }
+                    Err(err) => {
+                        tracing::warn!(request_id, error = %err, "captcha verification task failed");
+                        false
+                    }
+                }
+            }
+        }
+    };
+    if !valid {
         log_blocked(request_id, Some(ip), "invalid_challenge", 0, &[]);
         write_block_response(session, 403, "invalid_challenge", request_id).await?;
         return Ok((false, 403, "invalid_challenge"));
@@ -936,6 +1107,7 @@ impl ProxyHttp for RwafProxy {
     fn new_ctx(&self) -> Self::CTX {
         RequestCtx {
             request_id: generate_request_id(),
+            traceparent: None,
             started_at: std::time::Instant::now(),
             method: String::new(),
             req_path: String::new(),
@@ -962,7 +1134,9 @@ impl ProxyHttp for RwafProxy {
             waf_engine: None,
             body_inspect_limit: None,
             body_is_form_urlencoded: false,
+            body_content_type: None,
             request_body_encoding: None,
+            request_body_encoding_unsupported: false,
             body_inspect_buf: Vec::new(),
             pre_read_replay: None,
             waf_pre_read_capture: None,
@@ -978,6 +1152,10 @@ impl ProxyHttp for RwafProxy {
             response_inspect_finished: false,
             response_inspect_buffer: Vec::new(),
             response_decode: None,
+            response_encode: None,
+            request_origin: None,
+            active_conn_tracked: false,
+            ja4h: None,
         }
     }
 
@@ -988,6 +1166,12 @@ impl ProxyHttp for RwafProxy {
         let req_path = session.req_header().uri.path().to_owned();
         ctx.method = session.req_header().method.as_str().to_owned();
         ctx.req_path = req_path.clone();
+        let incoming_tp = session
+            .req_header()
+            .headers
+            .get("traceparent")
+            .and_then(|v| v.to_str().ok());
+        ctx.traceparent = Some(build_or_continue_traceparent(incoming_tp));
         if req_path.starts_with(ACME_CHALLENGE_PREFIX) {
             ctx.log_reason = "acme_challenge";
             let key_authorization =
@@ -1025,33 +1209,51 @@ impl ProxyHttp for RwafProxy {
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("https"));
         ctx.is_https = tls_terminated || forwarded_https;
 
-        let xff = session
-            .req_header()
-            .headers
-            .get("x-forwarded-for")
-            .and_then(|value| value.to_str().ok());
+        let xff = joined_header_values(session.req_header(), "x-forwarded-for");
         let x_real_ip = session
             .req_header()
             .headers
             .get("x-real-ip")
             .and_then(|value| value.to_str().ok());
-        let client_ip = self.guard.resolve_client_ip(peer_ip, xff, x_real_ip);
+        let client_ip = self
+            .guard
+            .resolve_client_ip(peer_ip, xff.as_deref(), x_real_ip);
         ctx.client_ip = client_ip;
-        ctx.request_body_encoding = parse_response_encoding(
+        match parse_response_encoding(
             session
                 .req_header()
                 .headers
                 .get("content-encoding")
                 .and_then(|value| value.to_str().ok()),
-        )
-        .unwrap_or(None);
+        ) {
+            Ok(encoding) => {
+                ctx.request_body_encoding = encoding;
+                ctx.request_body_encoding_unsupported = false;
+            }
+            Err(_) => {
+                ctx.request_body_encoding = None;
+                ctx.request_body_encoding_unsupported = true;
+            }
+        }
 
         let raw_host = request_host(session.req_header()).map(str::to_owned);
         ctx.original_host = raw_host.clone();
         let host_key = normalized_host_key(raw_host.as_deref());
-        let allowlisted =
-            match pre_waf_request_decision(&self.guard, client_ip, &host_key, &req_path) {
-                TrafficDecision::Blacklist => {
+        let ja4h = compute_ja4h(session.req_header());
+        let tls_profile = session
+            .digest()
+            .and_then(|digest| digest.ssl_digest.as_ref())
+            .map(|ssl| compute_tls_profile(Some(ssl.version.as_ref()), Some(ssl.cipher.as_ref())))
+            .unwrap_or_else(|| compute_tls_profile(None, None));
+        ctx.ja4h = Some(ja4h.clone());
+
+        let allowlisted = match client_ip {
+            None => false,
+            Some(ip) => match self
+                .guard
+                .check_request_scoped(ip, &host_key, &req_path, &ctx.method)
+            {
+                TrafficVerdict::Blacklisted => {
                     log_blocked(&ctx.request_id, client_ip, "blacklist", 0, &[]);
                     ctx.blocked = true;
                     ctx.log_action = LogAction::Block;
@@ -1060,7 +1262,7 @@ impl ProxyHttp for RwafProxy {
                     write_block_response(session, 403, "blacklist", &ctx.request_id).await?;
                     return Ok(true);
                 }
-                TrafficDecision::IpFeedBlocked => {
+                TrafficVerdict::FeedBlocked => {
                     log_blocked(&ctx.request_id, client_ip, "ip_feed", 0, &[]);
                     ctx.blocked = true;
                     ctx.log_action = LogAction::Block;
@@ -1069,7 +1271,7 @@ impl ProxyHttp for RwafProxy {
                     write_block_response(session, 403, "ip_feed", &ctx.request_id).await?;
                     return Ok(true);
                 }
-                TrafficDecision::HoneypotBan => {
+                TrafficVerdict::TemporaryBanned => {
                     log_blocked(&ctx.request_id, client_ip, "honeypot_ban", 0, &[]);
                     ctx.blocked = true;
                     ctx.log_action = LogAction::Block;
@@ -1078,7 +1280,7 @@ impl ProxyHttp for RwafProxy {
                     write_block_response(session, 403, "honeypot_ban", &ctx.request_id).await?;
                     return Ok(true);
                 }
-                TrafficDecision::RateLimit => {
+                TrafficVerdict::RateLimited => {
                     log_blocked(&ctx.request_id, client_ip, "rate_limit", 0, &[]);
                     ctx.blocked = true;
                     ctx.log_action = LogAction::Block;
@@ -1087,7 +1289,7 @@ impl ProxyHttp for RwafProxy {
                     write_block_response(session, 429, "rate_limit", &ctx.request_id).await?;
                     return Ok(true);
                 }
-                TrafficDecision::UriRateLimit => {
+                TrafficVerdict::UriRateLimited => {
                     log_blocked(&ctx.request_id, client_ip, "uri_rate_limit", 0, &[]);
                     ctx.blocked = true;
                     ctx.log_action = LogAction::Block;
@@ -1096,11 +1298,66 @@ impl ProxyHttp for RwafProxy {
                     write_block_response(session, 429, "uri_rate_limit", &ctx.request_id).await?;
                     return Ok(true);
                 }
-                TrafficDecision::Allowlist => true,
-                TrafficDecision::Allow => false,
-            };
+                TrafficVerdict::ScopedRateLimited {
+                    rule_id,
+                    action,
+                    ban_ttl_secs,
+                } => {
+                    match action {
+                        RateLimitAction::Challenge if self.js_challenge.is_enabled() => {
+                            let chal_cfg = self.js_challenge.settings();
+                            let (token, _) = self.js_challenge.issue_challenge_token(
+                                ip,
+                                &host_key,
+                                unix_now_secs(),
+                            );
+                            let redirect_target = session
+                                .req_header()
+                                .uri
+                                .path_and_query()
+                                .map(|pq| pq.as_str().to_owned())
+                                .unwrap_or_else(|| req_path.clone());
+                            ctx.blocked = true;
+                            ctx.log_action = LogAction::Challenge;
+                            ctx.log_reason = "scoped_rate_limit";
+                            ctx.block_status = Some(403);
+                            write_js_challenge_response(
+                                session,
+                                &chal_cfg,
+                                &token,
+                                &redirect_target,
+                                &ctx.request_id,
+                            )
+                            .await?;
+                            return Ok(true);
+                        }
+                        RateLimitAction::Ban => {
+                            let ttl = ban_ttl_secs.map(std::time::Duration::from_secs);
+                            self.guard.ban_temporarily(ip, ttl);
+                        }
+                        _ => {}
+                    }
+                    tracing::warn!(
+                        request_id = %ctx.request_id,
+                        client_ip = %ip,
+                        rule_id = %rule_id,
+                        reason = "scoped_rate_limit",
+                        "request blocked by scoped rate limit"
+                    );
+                    ctx.blocked = true;
+                    ctx.log_action = LogAction::Block;
+                    ctx.log_reason = "scoped_rate_limit";
+                    ctx.block_status = Some(429);
+                    write_block_response(session, 429, "rate_limit", &ctx.request_id).await?;
+                    return Ok(true);
+                }
+                TrafficVerdict::Allowlisted => true,
+                TrafficVerdict::Allow => false,
+            },
+        };
 
-        if req_path == CHALLENGE_VERIFY_PATH
+        if self.js_challenge.is_enabled()
+            && req_path == CHALLENGE_VERIFY_PATH
             && session
                 .req_header()
                 .method
@@ -1127,6 +1384,63 @@ impl ProxyHttp for RwafProxy {
             return Ok(true);
         }
 
+        if !allowlisted {
+            let fp_engine = self.engine.fingerprint_engine();
+            if fp_engine.is_active() {
+                match fp_engine.evaluate(&ja4h, &tls_profile) {
+                    FingerprintAction::Block => {
+                        log_blocked(&ctx.request_id, client_ip, "fingerprint_block", 0, &[]);
+                        ctx.blocked = true;
+                        ctx.log_action = LogAction::Block;
+                        ctx.log_reason = "fingerprint_block";
+                        ctx.block_status = Some(403);
+                        write_block_response(session, 403, "fingerprint_block", &ctx.request_id)
+                            .await?;
+                        return Ok(true);
+                    }
+                    FingerprintAction::Challenge if self.js_challenge.is_enabled() => {
+                        if let Some(ip) = client_ip {
+                            let cookie = session
+                                .req_header()
+                                .headers
+                                .get("cookie")
+                                .and_then(|v| v.to_str().ok());
+                            let now_unix = unix_now_secs();
+                            if !self
+                                .js_challenge
+                                .has_valid_pass_cookie(cookie, ip, &host_key, now_unix)
+                            {
+                                let chal_cfg = self.js_challenge.settings();
+                                let (token, _) = self
+                                    .js_challenge
+                                    .issue_challenge_token(ip, &host_key, now_unix);
+                                let redirect_target = session
+                                    .req_header()
+                                    .uri
+                                    .path_and_query()
+                                    .map(|pq| pq.as_str().to_owned())
+                                    .unwrap_or_else(|| req_path.clone());
+                                ctx.blocked = true;
+                                ctx.log_action = LogAction::Challenge;
+                                ctx.log_reason = "fingerprint_challenge";
+                                ctx.block_status = Some(403);
+                                write_js_challenge_response(
+                                    session,
+                                    &chal_cfg,
+                                    &token,
+                                    &redirect_target,
+                                    &ctx.request_id,
+                                )
+                                .await?;
+                                return Ok(true);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         let host_route = raw_host
             .as_deref()
             .and_then(|host| self.routes.load().lookup_host_header(host));
@@ -1134,6 +1448,123 @@ impl ProxyHttp for RwafProxy {
             .as_deref()
             .and_then(|route| route.match_path_route(&req_path));
         ctx.host_route = host_route;
+        ctx.request_origin = session
+            .req_header()
+            .headers
+            .get("origin")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        if let Some(route) = ctx.host_route.as_ref().map(Arc::clone) {
+            let pq = session
+                .req_header()
+                .uri
+                .path_and_query()
+                .map(|p| p.as_str().to_owned())
+                .unwrap_or_else(|| req_path.clone());
+            match route.host_type {
+                HostType::Block404 => {
+                    ctx.blocked = true;
+                    ctx.log_action = LogAction::Block;
+                    ctx.log_reason = "host_404";
+                    ctx.block_status = Some(404);
+                    write_block_response(session, 404, "not_found", &ctx.request_id).await?;
+                    return Ok(true);
+                }
+                HostType::Redirect => {
+                    let base = route
+                        .redirect_to
+                        .as_deref()
+                        .unwrap_or("/")
+                        .trim()
+                        .trim_end_matches('/');
+                    let location = if route.redirect_preserve_path {
+                        format!("{base}{pq}")
+                    } else {
+                        route
+                            .redirect_to
+                            .as_deref()
+                            .unwrap_or("/")
+                            .trim()
+                            .to_string()
+                    };
+                    let status = route.redirect_status;
+                    let mut header = ResponseHeader::build(status, None)?;
+                    header.insert_header("X-Request-Id", ctx.request_id.as_str())?;
+                    header.insert_header("Location", location)?;
+                    header.insert_header("Content-Length", "0")?;
+                    header.insert_header("Cache-Control", "no-store")?;
+                    ctx.blocked = true;
+                    ctx.log_action = LogAction::Allow;
+                    ctx.log_reason = "host_redirect";
+                    ctx.block_status = Some(status);
+                    session.set_keepalive(None);
+                    session
+                        .write_response_header(Box::new(header), true)
+                        .await?;
+                    return Ok(true);
+                }
+                HostType::Proxy => {
+                    if route.force_https && !ctx.is_https {
+                        let clean_host = raw_host
+                            .as_deref()
+                            .map(str::trim)
+                            .unwrap_or(host_key.as_str());
+                        let host_only = match clean_host.rsplit_once(':') {
+                            Some((h, p))
+                                if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) =>
+                            {
+                                h
+                            }
+                            _ => clean_host,
+                        };
+                        let status = if matches!(ctx.method.as_str(), "GET" | "HEAD") {
+                            301
+                        } else {
+                            308
+                        };
+                        let location = format!("https://{host_only}{pq}");
+                        let mut header = ResponseHeader::build(status, None)?;
+                        header.insert_header("X-Request-Id", ctx.request_id.as_str())?;
+                        header.insert_header("Location", location)?;
+                        header.insert_header("Content-Length", "0")?;
+                        header.insert_header("Cache-Control", "no-store")?;
+                        ctx.blocked = true;
+                        ctx.log_action = LogAction::Allow;
+                        ctx.log_reason = "force_https";
+                        ctx.block_status = Some(status);
+                        session.set_keepalive(None);
+                        session
+                            .write_response_header(Box::new(header), true)
+                            .await?;
+                        return Ok(true);
+                    }
+                    if route.cors.enabled
+                        && ctx.method.eq_ignore_ascii_case("OPTIONS")
+                        && session
+                            .req_header()
+                            .headers
+                            .get("access-control-request-method")
+                            .is_some()
+                        && let Some(origin) = ctx.request_origin.as_deref()
+                        && let Some(allow_origin) = match_cors_origin(origin, &route.cors)
+                    {
+                        let mut header = ResponseHeader::build(204, None)?;
+                        header.insert_header("X-Request-Id", ctx.request_id.as_str())?;
+                        apply_cors_headers(&mut header, allow_origin, &route.cors, true)?;
+                        header.insert_header("Content-Length", "0")?;
+                        ctx.blocked = true;
+                        ctx.log_action = LogAction::Allow;
+                        ctx.log_reason = "cors_preflight";
+                        ctx.block_status = Some(204);
+                        session.set_keepalive(None);
+                        session
+                            .write_response_header(Box::new(header), true)
+                            .await?;
+                        return Ok(true);
+                    }
+                }
+            }
+        }
         ctx.max_request_body_bytes =
             effective_max_body_bytes(&self.engine, ctx.host_route.as_deref());
 
@@ -1208,7 +1639,7 @@ impl ProxyHttp for RwafProxy {
                     now_unix,
                 )
             {
-                let (token, bits) = self
+                let (token, _bits) = self
                     .js_challenge
                     .issue_challenge_token(ip, &host_key, now_unix);
                 log_blocked(&ctx.request_id, Some(ip), "js_challenge", 0, &[]);
@@ -1216,10 +1647,11 @@ impl ProxyHttp for RwafProxy {
                 ctx.log_action = LogAction::Challenge;
                 ctx.log_reason = "js_challenge";
                 ctx.block_status = Some(403);
+                let chal_cfg = self.js_challenge.settings();
                 write_js_challenge_response(
                     session,
+                    &chal_cfg,
                     &token,
-                    bits,
                     &redirect_target,
                     &ctx.request_id,
                 )
@@ -1278,6 +1710,7 @@ impl ProxyHttp for RwafProxy {
             if should_inspect {
                 ctx.body_inspect_limit = inspect_limit;
                 ctx.body_is_form_urlencoded = is_form;
+                ctx.body_content_type = content_type.map(str::to_owned);
             }
             ctx.risk_score = verdict.score;
             ctx.matched_rules = verdict.matched;
@@ -1336,6 +1769,22 @@ impl ProxyHttp for RwafProxy {
                 && let Some(inspect_limit) = ctx.body_inspect_limit
                 && !session.is_body_empty()
             {
+                if ctx.request_body_encoding_unsupported {
+                    log_blocked(
+                        &ctx.request_id,
+                        client_ip,
+                        "invalid_content_encoding",
+                        ctx.risk_score,
+                        &ctx.matched_rules,
+                    );
+                    ctx.blocked = true;
+                    ctx.log_action = LogAction::Block;
+                    ctx.log_reason = "invalid_content_encoding";
+                    ctx.block_status = Some(400);
+                    write_block_response(session, 400, "invalid_content_encoding", &ctx.request_id)
+                        .await?;
+                    return Ok(true);
+                }
                 let pre_read_limit = inspect_limit.min(PINGORA_RETRY_BUFFER_LIMIT);
                 let should_pre_read = match parsed_content_length {
                     Some(Ok(0)) => false,
@@ -1417,9 +1866,9 @@ impl ProxyHttp for RwafProxy {
                                 return Ok(true);
                             }
                         };
-                        let body_verdict = self.active_waf(ctx).inspect_body(
+                        let body_verdict = self.active_waf(ctx).inspect_body_structured(
                             scan_bytes.as_ref(),
-                            ctx.body_is_form_urlencoded,
+                            ctx.body_content_type.as_deref(),
                             ctx.risk_score,
                             &ctx.matched_rules,
                         );
@@ -1518,7 +1967,7 @@ impl ProxyHttp for RwafProxy {
                     now_unix,
                 )
             {
-                let (token, bits) = self
+                let (token, _bits) = self
                     .js_challenge
                     .issue_challenge_token(ip, &host_key, now_unix);
                 log_blocked(
@@ -1532,10 +1981,11 @@ impl ProxyHttp for RwafProxy {
                 ctx.log_action = LogAction::Challenge;
                 ctx.log_reason = "js_challenge_score";
                 ctx.block_status = Some(403);
+                let chal_cfg = self.js_challenge.settings();
                 write_js_challenge_response(
                     session,
+                    &chal_cfg,
                     &token,
-                    bits,
                     &redirect_target,
                     &ctx.request_id,
                 )
@@ -1628,9 +2078,9 @@ impl ProxyHttp for RwafProxy {
                         return Err(Error::new(ErrorType::HTTPStatus(400)));
                     }
                 };
-                let verdict = self.active_waf(ctx).inspect_body(
+                let verdict = self.active_waf(ctx).inspect_body_structured(
                     scan_bytes.as_ref(),
-                    ctx.body_is_form_urlencoded,
+                    ctx.body_content_type.as_deref(),
                     ctx.risk_score,
                     &ctx.matched_rules,
                 );
@@ -1762,6 +2212,12 @@ impl ProxyHttp for RwafProxy {
             && let Some(idx) = ctx.selected_upstream
         {
             let pool = route.pool_for(ctx.selected_path_route);
+            if ctx.active_conn_tracked
+                && let Some(ep) = pool.upstreams.get(idx)
+            {
+                ep.dec_active();
+                ctx.active_conn_tracked = false;
+            }
             pool.mark_unhealthy(idx);
             if !ctx.tried_upstreams.contains(&idx) {
                 ctx.tried_upstreams.push(idx);
@@ -1796,34 +2252,16 @@ impl ProxyHttp for RwafProxy {
         }
         if let Some(route) = &ctx.host_route {
             let pool = route.pool_for(ctx.selected_path_route);
-            let (idx, endpoint) = pool.select_upstream(&ctx.tried_upstreams);
+            let (idx, endpoint) = pool.select_upstream_for_client(
+                &ctx.tried_upstreams,
+                ctx.client_ip,
+                unix_now_secs(),
+            );
+            endpoint.inc_active();
+            ctx.active_conn_tracked = true;
             ctx.selected_upstream = Some(idx);
-            let tls = pool.scheme == UpstreamScheme::Https;
-            let sni = if tls {
-                pool.upstream_tls
-                    .as_ref()
-                    .and_then(|t| t.sni.clone())
-                    .unwrap_or_else(|| endpoint.host.clone())
-            } else {
-                String::new()
-            };
-            let mut peer = HttpPeer::new((endpoint.host.as_str(), endpoint.port), tls, sni);
-            peer.options.connection_timeout = Some(pool.connect_timeout);
-            peer.options.read_timeout = Some(pool.read_timeout);
-            peer.options.write_timeout = Some(pool.write_timeout);
-            if tls && let Some(tls_cfg) = &pool.upstream_tls {
-                if tls_cfg.insecure_skip_verify {
-                    peer.options.verify_cert = false;
-                    peer.options.verify_hostname = false;
-                } else if let Some(ca) = &tls_cfg.ca {
-                    peer.options.ca = Some(Arc::clone(ca));
-                }
-                if let Some(cert_key) = &tls_cfg.client_cert_key {
-                    peer.client_cert_key = Some(Arc::clone(cert_key));
-                }
-            }
             let pool_cfg = self.engine.connection_pool();
-            apply_connection_pool_options(&mut peer, &pool_cfg);
+            let peer = configure_pool_peer(pool, endpoint, &pool_cfg);
             return Ok(Box::new(peer));
         }
         ctx.selected_upstream = None;
@@ -1842,11 +2280,7 @@ impl ProxyHttp for RwafProxy {
     where
         Self::CTX: Send + Sync,
     {
-        let existing_xff = upstream_request
-            .headers
-            .get("x-forwarded-for")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
+        let existing_xff = joined_header_values(upstream_request, "x-forwarded-for");
         let req_headers_settings = self.engine.request_headers();
         sanitize_upstream_request_headers(
             upstream_request,
@@ -1854,6 +2288,9 @@ impl ProxyHttp for RwafProxy {
             ctx.peer_trusted,
         );
         upstream_request.insert_header("X-Request-Id", ctx.request_id.as_str())?;
+        if let Some(tp) = ctx.traceparent.as_deref() {
+            upstream_request.insert_header("traceparent", tp)?;
+        }
         if let Some(client_ip) = ctx.client_ip {
             upstream_request.insert_header("X-Real-IP", client_ip.to_string())?;
         }
@@ -1868,6 +2305,49 @@ impl ProxyHttp for RwafProxy {
         )?;
         if let Some(host) = &ctx.original_host {
             upstream_request.insert_header("X-Forwarded-Host", host.as_str())?;
+        }
+        if !ctx.route_to_honeypot
+            && let Some(route) = &ctx.host_route
+        {
+            if let Some(pr_idx) = ctx.selected_path_route
+                && let Some(pr) = route.path_routes.get(pr_idx)
+            {
+                let pq = upstream_request
+                    .uri
+                    .path_and_query()
+                    .map(|p| p.as_str().to_owned())
+                    .unwrap_or_else(|| upstream_request.uri.path().to_owned());
+                if let Some(rewritten) = pr.rewrite_uri(&pq)
+                    && let Ok(new_uri) = rewritten.parse::<axum::http::Uri>()
+                {
+                    upstream_request.set_uri(new_uri);
+                }
+            }
+            let pool = route.pool_for(ctx.selected_path_route);
+            if let Some(host_override) = pool.upstream_host_header.as_deref() {
+                let target_host = if host_override == "$upstream" {
+                    ctx.selected_upstream
+                        .and_then(|idx| pool.upstreams.get(idx))
+                        .map(|ep| {
+                            let default_port = if pool.scheme == UpstreamScheme::Https {
+                                443
+                            } else {
+                                80
+                            };
+                            if ep.port == default_port {
+                                ep.host.clone()
+                            } else {
+                                format!("{}:{}", ep.host, ep.port)
+                            }
+                        })
+                } else {
+                    Some(host_override.to_string())
+                };
+                if let Some(h) = target_host {
+                    upstream_request.insert_header("Host", h)?;
+                }
+            }
+            apply_custom_request_headers(upstream_request, &route.custom_headers)?;
         }
         if ctx.route_to_honeypot {
             upstream_request.insert_header("X-Rwaf-Honeypot", "1")?;
@@ -1885,12 +2365,55 @@ impl ProxyHttp for RwafProxy {
         Self::CTX: Send + Sync,
     {
         let cfg = self.engine.response_inspection();
+        let compression = self.engine.compression();
         let icap_cfg = self.icap.client_settings();
         let icap_respmod = icap_cfg.enabled && icap_cfg.response_modification;
-        if !cfg.enabled && !icap_respmod {
+        let status = upstream_response.status.as_u16();
+        // Passive 5xx circuit breaker update.
+        if !ctx.route_to_honeypot
+            && let Some(route) = &ctx.host_route
+            && let Some(idx) = ctx.selected_upstream
+        {
+            let pool = route.pool_for(ctx.selected_path_route);
+            if let Some(ep) = pool.upstreams.get(idx) {
+                if status >= 500 {
+                    if let Some(max_fails) = pool.passive_max_fails {
+                        ep.record_passive_failure(
+                            max_fails,
+                            pool.passive_fail_timeout_secs,
+                            unix_now_secs(),
+                        );
+                    }
+                } else {
+                    ep.record_success();
+                }
+            }
+        }
+        if let Some(ip) = ctx.client_ip {
+            let host_key = normalized_host_key(ctx.original_host.as_deref());
+            if let Some((rule_id, ban_ttl)) =
+                self.guard
+                    .record_auth_failure(ip, &host_key, &ctx.req_path, &ctx.method, status)
+            {
+                tracing::warn!(
+                    request_id = %ctx.request_id,
+                    client_ip = %ip,
+                    rule_id = %rule_id,
+                    ban_ttl_secs = ban_ttl,
+                    status,
+                    "client temporarily banned by brute-force protection"
+                );
+            }
+        }
+        if !cfg.enabled && !icap_respmod && !compression.enabled {
             return Ok(());
         }
-        let status = upstream_response.status.as_u16();
+        let had_content_encoding = upstream_response
+            .headers
+            .get("content-encoding")
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .is_some_and(|value| !value.is_empty() && !value.eq_ignore_ascii_case("identity"));
         if cfg.enabled && cfg.hide_upstream_errors && status >= 500 {
             let accept = session
                 .req_header()
@@ -1977,22 +2500,69 @@ impl ProxyHttp for RwafProxy {
         }
         if icap_respmod
             && !ctx.response_hide_5xx
+            && !had_content_encoding
+            && ctx.response_decode.is_none()
             && status != 204
             && status != 304
             && !(100..200).contains(&status)
             && !ctx.method.eq_ignore_ascii_case("HEAD")
         {
-            let encoding = upstream_response
+            ctx.icap_response_head = Some(response_head_bytes(upstream_response));
+            ctx.icap_response_active = true;
+            ctx.icap_response_buffer.clear();
+            upstream_response.remove_header("content-length");
+        }
+        // Optional on-the-fly response compression (also re-compresses bodies decoded for leak inspection).
+        if compression.enabled
+            && !ctx.response_hide_5xx
+            && !ctx.icap_response_active
+            && !ctx.method.eq_ignore_ascii_case("HEAD")
+            && (200..300).contains(&status)
+            && status != 204
+            && status != 206
+            && (!had_content_encoding || ctx.response_decode.is_some())
+            && upstream_response.headers.get("content-range").is_none()
+        {
+            let no_transform = upstream_response
                 .headers
-                .get("content-encoding")
-                .and_then(|value| value.to_str().ok())
-                .map(str::trim)
-                .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("identity"));
-            if encoding.is_none() {
-                ctx.icap_response_head = Some(response_head_bytes(upstream_response));
-                ctx.icap_response_active = true;
-                ctx.icap_response_buffer.clear();
+                .get("cache-control")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.to_ascii_lowercase().contains("no-transform"));
+            let length_ok = ctx.response_decode.is_some()
+                || upstream_response
+                    .headers
+                    .get("content-length")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .is_none_or(|len| len >= compression.min_bytes);
+            let ct = upstream_response
+                .headers
+                .get("content-type")
+                .and_then(|v| v.to_str().ok());
+            let accept_enc = session
+                .req_header()
+                .headers
+                .get("accept-encoding")
+                .and_then(|v| v.to_str().ok());
+            if !no_transform
+                && length_ok
+                && is_compressible_content_type(ct, &compression.content_types)
+                && let Some(encoding) = negotiate_compression(accept_enc, &compression)
+            {
+                upstream_response.insert_header("Content-Encoding", encoding.header_value())?;
+                upstream_response.append_header("Vary", "Accept-Encoding")?;
                 upstream_response.remove_header("content-length");
+                if let Some(etag) = upstream_response
+                    .headers
+                    .get("etag")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+                    && !etag.starts_with("W/")
+                    && !etag.starts_with("w/")
+                {
+                    upstream_response.insert_header("ETag", format!("W/{etag}"))?;
+                }
+                ctx.response_encode = Some(ResponseBodyEncoder::new(encoding));
             }
         }
         Ok(())
@@ -2118,7 +2688,8 @@ impl ProxyHttp for RwafProxy {
                 let limit = final_body.len().min(max_inspect);
                 if limit > 0 {
                     let mut prefix = final_body[..limit].to_vec();
-                    let ids = inspect_response_body_leaks(&mut prefix, mask);
+                    let rules = self.engine.compiled_leak_rules();
+                    let ids = inspect_response_body_leaks_with_rules(&mut prefix, mask, &rules);
                     if !ids.is_empty() {
                         self.record_response_leaks(ctx, &ids);
                         final_body[..limit].copy_from_slice(&prefix);
@@ -2138,6 +2709,21 @@ impl ProxyHttp for RwafProxy {
             return Ok(None);
         }
         if !ctx.response_inspect_active && ctx.response_decode.is_none() {
+            if let Some(encoder) = ctx.response_encode.as_mut() {
+                let incoming = body.take();
+                let mut encoded = Vec::new();
+                if let Some(chunk) = incoming.as_ref() {
+                    encoded.extend_from_slice(&encoder.feed(chunk));
+                }
+                if end_of_stream && let Some(encoder) = ctx.response_encode.take() {
+                    encoded.extend_from_slice(&encoder.finish());
+                }
+                *body = if encoded.is_empty() {
+                    None
+                } else {
+                    Some(Bytes::from(encoded))
+                };
+            }
             return Ok(None);
         }
         let cfg = self.engine.response_inspection();
@@ -2197,6 +2783,13 @@ impl ProxyHttp for RwafProxy {
             ctx.response_decode = None;
         }
 
+        if let Some(encoder) = ctx.response_encode.as_mut() {
+            output = encoder.feed(&output);
+        }
+        if end_of_stream && let Some(encoder) = ctx.response_encode.take() {
+            output.extend_from_slice(&encoder.finish());
+        }
+
         *body = if output.is_empty() {
             None
         } else {
@@ -2215,8 +2808,22 @@ impl ProxyHttp for RwafProxy {
         Self::CTX: Send + Sync,
     {
         upstream_response.insert_header("X-Request-Id", ctx.request_id.as_str())?;
+        if let Some(tp) = ctx.traceparent.as_deref() {
+            upstream_response.insert_header("traceparent", tp)?;
+        }
         let security_headers = self.engine.security_headers();
         apply_security_headers(upstream_response, &security_headers, ctx.is_https)?;
+        if !ctx.route_to_honeypot
+            && let Some(route) = &ctx.host_route
+        {
+            apply_custom_response_headers(upstream_response, &route.custom_headers)?;
+            if route.cors.enabled
+                && let Some(origin) = ctx.request_origin.as_deref()
+                && let Some(allow_origin) = match_cors_origin(origin, &route.cors)
+            {
+                apply_cors_headers(upstream_response, allow_origin, &route.cors, false)?;
+            }
+        }
         Ok(())
     }
 
@@ -2224,6 +2831,16 @@ impl ProxyHttp for RwafProxy {
     where
         Self::CTX: Send + Sync,
     {
+        if ctx.active_conn_tracked
+            && let Some(route) = &ctx.host_route
+            && let Some(idx) = ctx.selected_upstream
+        {
+            let pool = route.pool_for(ctx.selected_path_route);
+            if let Some(ep) = pool.upstreams.get(idx) {
+                ep.dec_active();
+            }
+            ctx.active_conn_tracked = false;
+        }
         let ip = client_ip_text(ctx.client_ip);
         let status = session
             .response_written()
@@ -2251,6 +2868,7 @@ impl ProxyHttp for RwafProxy {
             risk_score: ctx.risk_score,
             matched_rules: ctx.matched_rules.iter().map(|r| r.id.to_string()).collect(),
             latency_ms,
+            ja4h: ctx.ja4h.clone(),
         };
         let _ = self.logs.record(entry.clone());
         self.alerts.observe(&entry);
@@ -2513,6 +3131,17 @@ mod tests {
                     max_request_body_bytes: Some(512),
                     path_routes: Vec::new(),
                     upstream_tls: None,
+                    host_type: HostType::Proxy,
+                    force_https: false,
+                    redirect_to: None,
+                    redirect_status: crate::state::DEFAULT_REDIRECT_STATUS,
+                    redirect_preserve_path: true,
+                    upstream_host_header: None,
+                    lb_algorithm: crate::state::LoadBalancingAlgorithm::WeightedRoundRobin,
+                    passive_max_fails: None,
+                    passive_fail_timeout_secs: None,
+                    custom_headers: crate::state::CustomHeadersConfig::default(),
+                    cors: crate::state::CorsConfig::default(),
                 },
                 crate::state::ProxyHost {
                     id: "h2".to_string(),
@@ -2536,6 +3165,17 @@ mod tests {
                     max_request_body_bytes: None,
                     path_routes: Vec::new(),
                     upstream_tls: None,
+                    host_type: HostType::Proxy,
+                    force_https: false,
+                    redirect_to: None,
+                    redirect_status: crate::state::DEFAULT_REDIRECT_STATUS,
+                    redirect_preserve_path: true,
+                    upstream_host_header: None,
+                    lb_algorithm: crate::state::LoadBalancingAlgorithm::WeightedRoundRobin,
+                    passive_max_fails: None,
+                    passive_fail_timeout_secs: None,
+                    custom_headers: crate::state::CustomHeadersConfig::default(),
+                    cors: crate::state::CorsConfig::default(),
                 },
             ],
             ..Default::default()
@@ -2634,5 +3274,108 @@ mod tests {
                     .all(|(i, c)| matches!(i, 8 | 13 | 18 | 23) || c.is_ascii_hexdigit())
             );
         }
+    }
+
+    #[test]
+    fn build_or_continue_traceparent_generates_and_continues_w3c_traces() {
+        let fresh = build_or_continue_traceparent(None);
+        let parts: Vec<&str> = fresh.split('-').collect();
+        assert_eq!(parts.len(), 4, "tp={fresh}");
+        assert_eq!(parts[0], "00");
+        assert_eq!(parts[1].len(), 32);
+        assert_eq!(parts[2].len(), 16);
+        assert_eq!(parts[3], "01");
+
+        let incoming = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00";
+        let cont = build_or_continue_traceparent(Some(incoming));
+        let cparts: Vec<&str> = cont.split('-').collect();
+        assert_eq!(cparts[1], "4bf92f3577b34da6a3ce929d0e0e4736");
+        assert_ne!(cparts[2], "00f067aa0ba902b7");
+        assert_eq!(cparts[3], "00");
+
+        let invalid = build_or_continue_traceparent(Some(
+            "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+        ));
+        assert_ne!(&invalid[3..35], "00000000000000000000000000000000");
+    }
+
+    #[test]
+    fn configure_pool_peer_wires_http2_and_insecure_skip_verify() {
+        let mut h = crate::state::ProxyHost {
+            id: "h2".to_string(),
+            domains: vec!["grpc.test".to_string()],
+            scheme: UpstreamScheme::Https,
+            upstream_host: "127.0.0.1".to_string(),
+            upstream_port: 8443,
+            extra_upstreams: Vec::new(),
+            connect_timeout_ms: None,
+            read_timeout_ms: None,
+            write_timeout_ms: None,
+            health_check_interval_secs: None,
+            health_check_http: None,
+            certificate_id: None,
+            waf_enabled: true,
+            challenge_enabled: false,
+            waf_policy: None,
+            enabled: true,
+            max_request_body_bytes: None,
+            path_routes: Vec::new(),
+            upstream_tls: Some(crate::state::UpstreamTlsConfig {
+                insecure_skip_verify: true,
+                ..Default::default()
+            }),
+            upstream_weight: 1,
+            upstream_http2: true,
+            host_type: HostType::Proxy,
+            force_https: false,
+            redirect_to: None,
+            redirect_status: crate::state::DEFAULT_REDIRECT_STATUS,
+            redirect_preserve_path: true,
+            upstream_host_header: None,
+            lb_algorithm: crate::state::LoadBalancingAlgorithm::WeightedRoundRobin,
+            passive_max_fails: None,
+            passive_fail_timeout_secs: None,
+            custom_headers: crate::state::CustomHeadersConfig::default(),
+            cors: crate::state::CorsConfig::default(),
+        };
+        let state = crate::state::AppState {
+            hosts: vec![h.clone()],
+            ..Default::default()
+        };
+        let table = RouteTable::try_from_state(&state).unwrap();
+        let route = table.lookup("grpc.test").unwrap();
+        let peer = configure_pool_peer(
+            &route.default_pool,
+            &route.default_pool.upstreams[0],
+            &ConnectionPoolSettings::default(),
+        );
+        assert_eq!(peer.options.alpn, pingora::protocols::ALPN::H2);
+        assert!(!peer.options.verify_cert);
+        assert!(!peer.options.verify_hostname);
+
+        h.upstream_http2 = false;
+        let state_h1 = crate::state::AppState {
+            hosts: vec![h],
+            ..Default::default()
+        };
+        let table_h1 = RouteTable::try_from_state(&state_h1).unwrap();
+        let route_h1 = table_h1.lookup("grpc.test").unwrap();
+        let peer_h1 = configure_pool_peer(
+            &route_h1.default_pool,
+            &route_h1.default_pool.upstreams[0],
+            &ConnectionPoolSettings::default(),
+        );
+        assert_eq!(peer_h1.options.alpn, pingora::protocols::ALPN::H1);
+    }
+
+    #[test]
+    fn joined_header_values_concatenates_repeated_xff_headers() {
+        let mut req = RequestHeader::build("GET", b"/", None).unwrap();
+        req.append_header("X-Forwarded-For", "1.2.3.4").unwrap();
+        req.append_header("X-Forwarded-For", " 5.6.7.8 ").unwrap();
+        assert_eq!(
+            joined_header_values(&req, "x-forwarded-for").as_deref(),
+            Some("1.2.3.4, 5.6.7.8")
+        );
     }
 }

@@ -516,6 +516,7 @@ mod tests {
             risk_score: 6,
             matched_rules: vec!["sqli-tautology".to_string()],
             latency_ms: 1,
+            ja4h: None,
         }
     }
 

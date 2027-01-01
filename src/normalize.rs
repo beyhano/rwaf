@@ -116,13 +116,19 @@ pub fn baseline_scan_variants(input: &str, is_path: bool) -> Vec<std::borrow::Co
     if hardened.as_ref().contains("/*") || hardened.as_ref().contains("*/") {
         let mut comment_transforms = transforms.clone();
         comment_transforms.push(Transform::ReplaceComments);
-        let replaced = apply_transforms(input, &comment_transforms);
+        let mut replaced = apply_transforms(input, &comment_transforms);
+        if let Some(folded) = fold_unicode_confusables(replaced.as_ref()) {
+            replaced = std::borrow::Cow::Owned(folded);
+        }
         if replaced.as_ref() != input && !variants.iter().any(|v| v.as_ref() == replaced.as_ref()) {
             variants.push(std::borrow::Cow::Owned(replaced.into_owned()));
         }
         let mut remove_transforms = transforms;
         remove_transforms.push(Transform::RemoveComments);
-        let removed = apply_transforms(input, &remove_transforms);
+        let mut removed = apply_transforms(input, &remove_transforms);
+        if let Some(folded) = fold_unicode_confusables(removed.as_ref()) {
+            removed = std::borrow::Cow::Owned(folded);
+        }
         if removed.as_ref() != input && !variants.iter().any(|v| v.as_ref() == removed.as_ref()) {
             variants.push(std::borrow::Cow::Owned(removed.into_owned()));
         }
@@ -148,6 +154,10 @@ pub enum Transform {
     ReplaceComments,
     RemoveCommentsChar,
     JsDecode,
+    CmdLine,
+    Base64Decode,
+    HexDecode,
+    NormalizePathWin,
 }
 
 impl Transform {
@@ -166,6 +176,10 @@ impl Transform {
         Self::ReplaceComments,
         Self::RemoveCommentsChar,
         Self::JsDecode,
+        Self::CmdLine,
+        Self::Base64Decode,
+        Self::HexDecode,
+        Self::NormalizePathWin,
     ];
 
     /// Parses a canonical (snake_case) or CRS (`htmlEntityDecode`, etc.)
@@ -193,6 +207,10 @@ impl Transform {
             "replacecomments" => Some(Self::ReplaceComments),
             "removecommentschar" => Some(Self::RemoveCommentsChar),
             "jsdecode" => Some(Self::JsDecode),
+            "cmdline" => Some(Self::CmdLine),
+            "base64decode" | "base64decodeext" => Some(Self::Base64Decode),
+            "hexdecode" => Some(Self::HexDecode),
+            "normalizepathwin" => Some(Self::NormalizePathWin),
             _ => None,
         }
     }
@@ -213,6 +231,10 @@ impl Transform {
             Self::ReplaceComments => "replace_comments",
             Self::RemoveCommentsChar => "remove_comments_char",
             Self::JsDecode => "js_decode",
+            Self::CmdLine => "cmd_line",
+            Self::Base64Decode => "base64_decode",
+            Self::HexDecode => "hex_decode",
+            Self::NormalizePathWin => "normalize_path_win",
         }
     }
 
@@ -319,6 +341,8 @@ fn normalize_path_slashes(input: &str) -> Option<String> {
         && !input.contains("//")
         && !input.contains("/./")
         && !input.contains("/../")
+        && !input.ends_with("/..")
+        && !input.ends_with("/.")
     {
         return None;
     }
@@ -453,6 +477,21 @@ fn decode_js_escapes(input: &str) -> Option<String> {
                         continue;
                     }
                 }
+                'u' if i + 2 < chars.len() && chars[i + 2] == '{' => {
+                    if let Some(rel_end) = chars[i + 3..].iter().position(|c| *c == '}')
+                        && (1..=6).contains(&rel_end)
+                    {
+                        let hex: String = chars[i + 3..i + 3 + rel_end].iter().collect();
+                        if let Ok(code) = u32::from_str_radix(&hex, 16)
+                            && let Some(ch) = char::from_u32(code)
+                        {
+                            out.push(ch);
+                            i += 4 + rel_end;
+                            changed = true;
+                            continue;
+                        }
+                    }
+                }
                 'u' if i + 5 < chars.len() => {
                     let hex: String = chars[i + 2..i + 6].iter().collect();
                     if let Ok(code) = u32::from_str_radix(&hex, 16)
@@ -526,12 +565,128 @@ pub fn apply_transforms<'a>(input: &'a str, transforms: &[Transform]) -> Cow<'a,
             Transform::ReplaceComments => strip_block_comments(current.as_ref(), " "),
             Transform::RemoveCommentsChar => remove_comment_chars(current.as_ref()),
             Transform::JsDecode => decode_js_escapes(current.as_ref()),
+            Transform::CmdLine => transform_cmd_line(current.as_ref()),
+            Transform::Base64Decode => decode_base64_lossy(current.as_ref()),
+            Transform::HexDecode => decode_hex_lossy(current.as_ref()),
+            Transform::NormalizePathWin => normalize_path_slashes(current.as_ref()),
         };
         if let Some(next) = next {
             current = Cow::Owned(next);
         }
     }
     current
+}
+
+/// Normalizes command-line obfuscation: strips quotes/backslashes/carets,
+/// collapses spaces/tabs/`;`/`,`/`(` to a single space, and lowercases.
+fn transform_cmd_line(input: &str) -> Option<String> {
+    let mut out = String::with_capacity(input.len());
+    let mut pending_space = false;
+    for ch in input.chars() {
+        if matches!(ch, '"' | '\'' | '\\' | '^') {
+            continue;
+        }
+        if ch == ' ' || ch == '\t' || ch == ';' || ch == ',' || ch == '(' {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if pending_space {
+            out.push(' ');
+            pending_space = false;
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    (out != input).then_some(out)
+}
+
+/// Pure-Rust RFC 4648 base64 decoder (ignores ASCII whitespace and tolerates
+/// missing `=` padding). Returns decoded UTF-8 lossily when valid.
+fn decode_base64_lossy(input: &str) -> Option<String> {
+    let mut vals: Vec<u8> = Vec::with_capacity(input.len());
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() || b == b'=' {
+            continue;
+        }
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        vals.push(v);
+    }
+    if vals.len() < 2 || vals.len() % 4 == 1 {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::with_capacity((vals.len() * 3) / 4);
+    let mut i = 0;
+    while i + 1 < vals.len() {
+        let a = vals[i];
+        let b = vals[i + 1];
+        out.push((a << 2) | (b >> 4));
+        if i + 2 < vals.len() {
+            let c = vals[i + 2];
+            out.push((b << 4) | (c >> 2));
+            if i + 3 < vals.len() {
+                let d = vals[i + 3];
+                out.push((c << 6) | d);
+            }
+        }
+        i += 4;
+    }
+    let decoded = String::from_utf8_lossy(&out).into_owned();
+    (decoded != input).then_some(decoded)
+}
+
+/// Decodes `\xHH` / `0xHH` sequences, or a pure even-length hex string.
+fn decode_hex_lossy(input: &str) -> Option<String> {
+    let hex_val = |b: u8| -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    };
+    let bytes = input.as_bytes();
+    if bytes.len() >= 2
+        && bytes.len().is_multiple_of(2)
+        && bytes.iter().all(|b| b.is_ascii_hexdigit())
+    {
+        let mut out = Vec::with_capacity(bytes.len() / 2);
+        let mut i = 0;
+        while i + 1 < bytes.len() {
+            let hi = hex_val(bytes[i])?;
+            let lo = hex_val(bytes[i + 1])?;
+            out.push((hi << 4) | lo);
+            i += 2;
+        }
+        let decoded = String::from_utf8_lossy(&out).into_owned();
+        return (decoded != input).then_some(decoded);
+    }
+    if !input.contains("\\x") && !input.contains("\\X") && !input.contains("0x") {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let mut changed = false;
+    while i < bytes.len() {
+        if i + 3 < bytes.len()
+            && ((bytes[i] == b'\\' && (bytes[i + 1] == b'x' || bytes[i + 1] == b'X'))
+                || (bytes[i] == b'0' && (bytes[i + 1] == b'x' || bytes[i + 1] == b'X')))
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 2]), hex_val(bytes[i + 3]))
+        {
+            out.push((hi << 4) | lo);
+            i += 4;
+            changed = true;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    changed.then(|| String::from_utf8_lossy(&out).into_owned())
 }
 
 #[cfg(test)]
@@ -687,5 +842,44 @@ mod tests {
         let clean = baseline_scan_variants("/hello", true);
         assert_eq!(clean.len(), 1);
         assert_eq!(clean[0].as_ref(), "/hello");
+    }
+
+    #[test]
+    fn faz2_transforms_and_normalization_edge_cases() {
+        assert_eq!(
+            apply_transforms(r#"c^m"d".e'x'e /c  whoami"#, &[Transform::CmdLine]).as_ref(),
+            "cmd.exe /c whoami"
+        );
+        assert_eq!(
+            apply_transforms("PHNjcmlwdD4=", &[Transform::Base64Decode]).as_ref(),
+            "<script>"
+        );
+        assert_eq!(
+            apply_transforms("3c7363726970743e", &[Transform::HexDecode]).as_ref(),
+            "<script>"
+        );
+        assert_eq!(
+            apply_transforms(r"\x3cscript\x3e", &[Transform::HexDecode]).as_ref(),
+            "<script>"
+        );
+        assert_eq!(
+            apply_transforms(r"\a\b\..\c", &[Transform::NormalizePathWin]).as_ref(),
+            "/a/c"
+        );
+        assert_eq!(
+            apply_transforms("/a/b/..", &[Transform::NormalizePath]).as_ref(),
+            "/a"
+        );
+        assert_eq!(
+            apply_transforms(r"\u{3c}script\u{3e}", &[Transform::JsDecode]).as_ref(),
+            "<script>"
+        );
+        let homoglyph_comment = baseline_scan_variants("un\u{FF49}on/**/select", false);
+        assert!(
+            homoglyph_comment
+                .iter()
+                .any(|v| v.as_ref() == "union select"),
+            "{homoglyph_comment:?}"
+        );
     }
 }

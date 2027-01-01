@@ -90,6 +90,18 @@ pub struct LogsConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ChainCondition {
+    pub kind: RuleKind,
+    #[serde(default)]
+    pub target: RuleTarget,
+    pub pattern: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transforms: Vec<String>,
+    #[serde(default)]
+    pub negate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RuleConfig {
     pub id: String,
     pub category: String,
@@ -104,6 +116,8 @@ pub struct RuleConfig {
     pub transforms: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crs_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chain: Vec<ChainCondition>,
 }
 
 impl Default for RuleConfig {
@@ -118,6 +132,7 @@ impl Default for RuleConfig {
             paranoia_level: None,
             transforms: Vec::new(),
             crs_id: None,
+            chain: Vec::new(),
         }
     }
 }

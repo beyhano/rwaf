@@ -319,7 +319,9 @@ items.
 | `src/waf.rs` | `RuleSpec`, Aho-Corasick prefilter, `RegexSet` deep rules, anomaly scoring, live settings reload, builtin rules |
 | `src/ratelimit.rs` | `governor` GCRA keyed limiter (DashMap-backed), sorted-range IP allow/block/feed sets, `DynamicGuard` live swap |
 | `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, WAF/GeoIP/JS challenge/honeypot routing, upstream_peer pool selection, upstream_request_filter header hygiene, response_filter security headers, upstream 5xx hiding, fail_to_proxy custom error pages, response_body_filter compressed leak masking, UUID `X-Request-Id`, structured logs |
-| `src/web.rs` | Embedded Axum default router + server lifecycle (bind errors surfaced cleanly) |
+| `src/fingerprint.rs` | JA4H HTTP request fingerprinting, TLS profile computation, and `FingerprintEngine` |
+| `src/metrics.rs` | Prometheus text exposition renderer for `/metrics` |
+| `src/web.rs` | Embedded Axum default router + server lifecycle (`spawn_on`, bind errors surfaced cleanly) |
 | `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`) with Türkçe/English/Deutsch i18n, compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |
 | `README.md` / `CHANGELOG.md` / `roadmap.md` / `LICENSE` / `NOTICE` | User documentation, release notes, roadmap and Apache-2.0 license files |
@@ -330,7 +332,9 @@ items.
 
 - `.github/workflows/ci.yml` — on pushes to `main` and pull requests: `cargo fmt --check`,
   `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, and
-  `node --check admin-ui/app.js` on `ubuntu-latest`.
+  `node --check admin-ui/app.js` on `ubuntu-latest`, plus `windows-check`
+  (`windows-latest`, `cargo test --locked`) and `security-audit`
+  (`rustsec/audit-check@v2`).
 - `.github/workflows/release.yml` — on pushes to `main`, `v*` tags, and manual dispatch:
   builds release binaries for `x86_64-unknown-linux-gnu`,
   `aarch64-unknown-linux-gnu` (64-bit Raspberry Pi), `armv7-unknown-linux-gnueabihf`

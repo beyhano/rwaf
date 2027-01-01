@@ -620,6 +620,43 @@ pub async fn check_and_renew(runtime: &Arc<Runtime>) -> Result<(), AcmeError> {
     Ok(())
 }
 
+/// Recovers orphaned `CertStatus::Pending` ACME certificates on startup.
+/// When ACME is configured, re-spawns issuance; otherwise marks them as
+/// `CertStatus::Error` so they do not stay permanently stuck in pending state.
+pub fn recover_pending_certificates(runtime: &Arc<Runtime>) {
+    let pending: Vec<String> = runtime
+        .state
+        .load()
+        .certificates
+        .iter()
+        .filter(|cert| cert.source == CertSource::Acme && cert.status == CertStatus::Pending)
+        .map(|cert| cert.id.clone())
+        .collect();
+    if pending.is_empty() {
+        return;
+    }
+    let acme_enabled = runtime.acme_config().is_some();
+    for cert_id in pending {
+        if acme_enabled {
+            tracing::info!(
+                certificate_id = %cert_id,
+                "resuming pending ACME certificate issuance after restart"
+            );
+            spawn_issuance(Arc::clone(runtime), cert_id);
+        } else if let Err(err) = mark_certificate_error(
+            runtime,
+            &cert_id,
+            "ACME issuance interrupted by restart (ACME is disabled)",
+        ) {
+            tracing::warn!(
+                certificate_id = %cert_id,
+                error = %err,
+                "failed to mark orphaned pending ACME certificate as error"
+            );
+        }
+    }
+}
+
 /// Background renewal task. Task 8 (main wiring) spawns this on a Tokio
 /// runtime; it waits briefly before the first check and then checks every 12
 /// hours.
@@ -1056,5 +1093,27 @@ mod tests {
                 .get(&rcgen::DnType::CommonName)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn recover_pending_certificates_marks_orphaned_pending_as_error_without_acme() {
+        let state = AppState {
+            certificates: vec![CertificateRecord {
+                id: "cert-pending".to_string(),
+                domains: vec!["orphan.test".to_string()],
+                cert_pem: String::new(),
+                key_pem: String::new(),
+                source: CertSource::Acme,
+                not_after_unix: None,
+                status: CertStatus::Pending,
+                last_error: None,
+            }],
+            ..AppState::default()
+        };
+        let (_dir, _path, runtime) = runtime_with_state("recover-pending", state, None);
+        recover_pending_certificates(&runtime);
+        let snapshot = runtime.state.load();
+        assert_eq!(snapshot.certificates[0].status, CertStatus::Error);
+        assert!(snapshot.certificates[0].last_error.is_some());
     }
 }

@@ -169,14 +169,129 @@ fn severity_from_json_line(line: &str) -> u8 {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TransportKey {
+    protocol: SyslogProtocol,
+    host: String,
+    port: u16,
+    insecure_skip_verify: bool,
+}
+
+impl TransportKey {
+    fn from_settings(settings: &SyslogSettings) -> Self {
+        Self {
+            protocol: settings.protocol,
+            host: settings.host.trim().to_string(),
+            port: settings.port,
+            insecure_skip_verify: settings.insecure_skip_verify,
+        }
+    }
+}
+
+enum TransportConn {
+    Udp {
+        socket: UdpSocket,
+        target: SocketAddr,
+    },
+    Tcp(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+struct SyslogTransport {
+    key: Option<TransportKey>,
+    conn: Option<TransportConn>,
+}
+
+impl SyslogTransport {
+    fn new() -> Self {
+        Self {
+            key: None,
+            conn: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.key = None;
+        self.conn = None;
+    }
+
+    fn ensure_connected(&mut self, settings: &SyslogSettings) -> Result<(), String> {
+        let next_key = TransportKey::from_settings(settings);
+        if self.key.as_ref() == Some(&next_key) && self.conn.is_some() {
+            return Ok(());
+        }
+        self.reset();
+        let conn = open_syslog_transport(settings)?;
+        self.key = Some(next_key);
+        self.conn = Some(conn);
+        Ok(())
+    }
+
+    fn write_message(&mut self, message: &str) -> Result<(), String> {
+        let Some(conn) = self.conn.as_mut() else {
+            return Err("syslog transport not connected".to_string());
+        };
+        match conn {
+            TransportConn::Udp { socket, target } => {
+                socket
+                    .send_to(message.as_bytes(), *target)
+                    .map_err(|err| format!("send syslog udp: {err}"))?;
+                Ok(())
+            }
+            TransportConn::Tcp(stream) => {
+                let mut framed = String::with_capacity(message.len() + 1);
+                framed.push_str(message);
+                framed.push('\n');
+                stream
+                    .write_all(framed.as_bytes())
+                    .map_err(|err| format!("write syslog tcp: {err}"))?;
+                stream
+                    .flush()
+                    .map_err(|err| format!("flush syslog tcp: {err}"))?;
+                Ok(())
+            }
+            TransportConn::Tls(tls) => {
+                let mut framed = String::with_capacity(message.len() + 1);
+                framed.push_str(message);
+                framed.push('\n');
+                tls.write_all(framed.as_bytes())
+                    .map_err(|err| format!("write syslog tls: {err}"))?;
+                tls.flush()
+                    .map_err(|err| format!("flush syslog tls: {err}"))?;
+                Ok(())
+            }
+        }
+    }
+
+    fn send(&mut self, settings: &SyslogSettings, message: &str) -> Result<(), String> {
+        let had_conn = self.conn.is_some()
+            && self.key.as_ref() == Some(&TransportKey::from_settings(settings));
+        self.ensure_connected(settings)?;
+        match self.write_message(message) {
+            Ok(()) => Ok(()),
+            Err(_) if had_conn => {
+                self.reset();
+                self.ensure_connected(settings)?;
+                self.write_message(message)
+            }
+            Err(err) => {
+                self.reset();
+                Err(err)
+            }
+        }
+    }
+}
+
 fn syslog_worker_loop(
     receiver: Receiver<SyslogRecord>,
     settings: Arc<ArcSwap<SyslogSettings>>,
     errors: Arc<AtomicU64>,
 ) {
+    let mut transport = SyslogTransport::new();
     for record in receiver {
         let cfg = settings.load().as_ref().clone();
         if !cfg.enabled {
+            transport.reset();
             continue;
         }
         let message = match record.payload {
@@ -186,7 +301,7 @@ fn syslog_worker_loop(
         };
         let formatted =
             format_syslog_message(&cfg, record.timestamp_unix, record.severity, &message);
-        if send_syslog_message(&cfg, &formatted).is_err() {
+        if transport.send(&cfg, &formatted).is_err() {
             errors.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -255,7 +370,7 @@ fn resolve_target(host: &str, port: u16) -> Result<SocketAddr, String> {
         .ok_or_else(|| "syslog target resolved to no address".to_string())
 }
 
-fn send_syslog_message(settings: &SyslogSettings, message: &str) -> Result<(), String> {
+fn open_syslog_transport(settings: &SyslogSettings) -> Result<TransportConn, String> {
     let host = settings.host.trim();
     let target = resolve_target(host, settings.port)?;
     match settings.protocol {
@@ -269,26 +384,14 @@ fn send_syslog_message(settings: &SyslogSettings, message: &str) -> Result<(), S
             socket
                 .set_write_timeout(Some(SYSLOG_SEND_TIMEOUT))
                 .map_err(|err| format!("syslog udp timeout: {err}"))?;
-            socket
-                .send_to(message.as_bytes(), target)
-                .map_err(|err| format!("send syslog udp: {err}"))?;
-            Ok(())
+            Ok(TransportConn::Udp { socket, target })
         }
         SyslogProtocol::Tcp => {
-            let mut stream = TcpStream::connect_timeout(&target, SYSLOG_SEND_TIMEOUT)
+            let stream = TcpStream::connect_timeout(&target, SYSLOG_SEND_TIMEOUT)
                 .map_err(|err| format!("connect syslog tcp: {err}"))?;
             let _ = stream.set_write_timeout(Some(SYSLOG_SEND_TIMEOUT));
             let _ = stream.set_read_timeout(Some(SYSLOG_SEND_TIMEOUT));
-            let mut framed = String::with_capacity(message.len() + 1);
-            framed.push_str(message);
-            framed.push('\n');
-            stream
-                .write_all(framed.as_bytes())
-                .map_err(|err| format!("write syslog tcp: {err}"))?;
-            stream
-                .flush()
-                .map_err(|err| format!("flush syslog tcp: {err}"))?;
-            Ok(())
+            Ok(TransportConn::Tcp(stream))
         }
         SyslogProtocol::Tls => {
             crate::update::install_crypto_provider();
@@ -310,17 +413,17 @@ fn send_syslog_message(settings: &SyslogSettings, message: &str) -> Result<(), S
             };
             let connection = rustls::ClientConnection::new(client_config, server_name)
                 .map_err(|err| format!("syslog tls handshake init: {err}"))?;
-            let mut tls = rustls::StreamOwned::new(connection, stream);
-            let mut framed = String::with_capacity(message.len() + 1);
-            framed.push_str(message);
-            framed.push('\n');
-            tls.write_all(framed.as_bytes())
-                .map_err(|err| format!("write syslog tls: {err}"))?;
-            tls.flush()
-                .map_err(|err| format!("flush syslog tls: {err}"))?;
-            Ok(())
+            Ok(TransportConn::Tls(Box::new(rustls::StreamOwned::new(
+                connection, stream,
+            ))))
         }
     }
+}
+
+#[cfg(test)]
+fn send_syslog_message(settings: &SyslogSettings, message: &str) -> Result<(), String> {
+    let mut transport = SyslogTransport::new();
+    transport.send(settings, message)
 }
 
 /// `tracing_subscriber` writer that tees JSON application log lines to stdout

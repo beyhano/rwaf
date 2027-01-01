@@ -4,6 +4,70 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.13.6] - 2027-01-01
+
+### Added
+
+- **Reverse proxy core:** `HostType` (`proxy`, `redirect`, `block_404`),
+  `force_https` redirects (`301`/`302`/`307`/`308`) with
+  `redirect_preserve_path`, path-route URI rewriting (`strip_prefix`,
+  `rewrite_prefix`, `upstream_host_header` with `$upstream`), exact-first
+  single-label wildcard matching in `CertStore` and `RouteTable`, pending ACME
+  certificate recovery (`acme::recover_pending_certificates`),
+  `weighted_round_robin` / `least_connections` / `ip_hash` load balancing,
+  passive 5xx circuit breaking, preserved pool state across reloads
+  (`RouteTable::try_from_state_preserving`), on-the-fly gzip/brotli response
+  compression, custom request/response headers, and CORS preflight handling
+  with EN/TR/DE admin UI controls.
+- **Enterprise WAF depth:** new `src/fingerprint.rs` module computing JA4H
+  fingerprints (logged on `LogEntry::ja4h`) and TLS profiles; expanded
+  normalization transforms (`CmdLine`, `Base64Decode`, `HexDecode`,
+  `NormalizePathWin`, trailing dot-segments, ES6 `\u{...}` escapes, homoglyph
+  folding on comment-stripped variants); chained rules (`ChainCondition`),
+  header-name scanning, structured JSON/XML/multipart body inspection (skipping
+  binary parts, gated by `inspect_multipart`), and 11 built-in WAF categories
+  (`ssrf`, `xxe`, `ssti`, `jndi`, `nosqli`, `protocol`).
+- **CRS, rate limiting, challenge, leak rules, and GeoIP:**
+  `import_crs_with_data` supporting chained rules (`!@` continuations and
+  broken-chain guards), `@pmFromFile`, `SecRuleRemoveById`, and
+  `SecRuleUpdateActionById`; scoped per-host/path/method rate limits and
+  bounded brute-force auto-bans; pluggable challenge providers (`pow`,
+  `turnstile`, `hcaptcha`) with secret redaction; custom and toggleable
+  response leak rules; and live-reloadable `DynamicGeoIp` (`POST
+  /api/geoip/reload` and `SIGHUP`).
+- **Observability, runtime consolidation, and admin operations:** new
+  `src/metrics.rs` rendering Prometheus metrics at authenticated `GET /metrics`;
+  W3C `traceparent` generation, forwarding, and echoing in `src/proxy.rs`;
+  unified shared `control_runtime` (`rwaf-control`) via `web::spawn_on` and
+  `admin::spawn_on`; `GET /healthz`, `GET /readyz`, drop counters on
+  `GET /api/status`, bounded `AuditLog` (`GET /api/audit`),
+  `POST /api/account/password`, redacted `GET /api/backup` and preserving
+  `POST /api/restore`, and dry-run `POST /api/waf/test` (encoding raw spaces
+  in path/query as `%20`); session TTL (`12h`), cap (`128`), `Secure` cookie
+  flag, and admin security headers; admin UI hash routing, dropped-message
+  dashboard card, certificate expiry badges, and Operations & Security panels
+  (EN/TR/DE).
+- **CI and release integrity:** `.github/workflows/ci.yml` adds
+  `windows-check` (`windows-latest`, `cargo test --locked`) and
+  `security-audit` (`rustsec/audit-check@v2`); `.github/workflows/release.yml`
+  generates `SHA256SUMS.txt` and `src/update.rs` enforces checksum
+  verification on self-update.
+
+### Fixed
+
+- **Security and correctness hardening:** `upstream_http2` ALPN/h2c wiring,
+  ICAP `RESPMOD` and compressed leak inspection fixes, alerting secret
+  redaction and `connection_pool` preservation on settings save, multi-value
+  `X-Forwarded-For` handling, fail-closed `400` on unsupported
+  `Content-Encoding`, bounded decompression limits and UTF-8-safe truncation,
+  CRS `!@`/`phase:3`/`phase:4`/`@strmatch` handling, strict single-label
+  wildcard `domain_covered`, bounded `temporary_bans`, CSV formula
+  neutralization, persistent `SyslogTransport`, parallel `JoinSet` health
+  checks, 4 MiB body limit on `/api/crs/import`, and Windows scheduled task
+  settings in `install.ps1`.
+- Version bumped to `0.13.6` across `Cargo.toml`, `Cargo.lock`, `README.md`,
+  `install.sh`, `roadmap.md`, and `AGENTS.md`.
+
 ## [0.13.5] - 2026-12-31
 
 ### Added

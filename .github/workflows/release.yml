@@ -104,6 +104,12 @@ jobs:
           pattern: rwaf-*
           merge-multiple: true
 
+      - name: Generate SHA256 checksums
+        run: |
+          cd dist
+          sha256sum rwaf-*.tar.gz rwaf-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: List release assets
         run: ls -la dist
 

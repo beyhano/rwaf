@@ -124,7 +124,7 @@ pub fn domain_covered(patterns: &[String], domain: &str) -> bool {
         !prefix.is_empty()
             && !prefix.starts_with('.')
             && !prefix.ends_with('.')
-            && !prefix.contains("..")
+            && !prefix.contains('.')
     })
 }
 
@@ -348,11 +348,13 @@ pub fn build_health_tls_config(
 #[derive(Debug, Default)]
 pub struct CertStore {
     by_domain: HashMap<String, Arc<CertifiedKey>>,
+    by_wildcard: HashMap<String, Arc<CertifiedKey>>,
 }
 
 impl CertStore {
     pub fn from_state(state: &AppState) -> Result<Self, CertsError> {
         let mut by_domain = HashMap::new();
+        let mut by_wildcard = HashMap::new();
         for record in &state.certificates {
             if record.status != CertStatus::Active {
                 continue;
@@ -363,17 +365,34 @@ impl CertStore {
                 if normalized.is_empty() {
                     continue;
                 }
-                match by_domain.entry(normalized) {
-                    Entry::Occupied(entry) => {
-                        return Err(CertsError::DuplicateDomain(entry.key().clone()));
+                if let Some(suffix) = normalized.strip_prefix("*.") {
+                    if suffix.is_empty() || !suffix.contains('.') {
+                        continue;
                     }
-                    Entry::Vacant(entry) => {
-                        entry.insert(Arc::clone(&certified_key));
+                    match by_wildcard.entry(suffix.to_string()) {
+                        Entry::Occupied(_) => {
+                            return Err(CertsError::DuplicateDomain(normalized));
+                        }
+                        Entry::Vacant(entry) => {
+                            entry.insert(Arc::clone(&certified_key));
+                        }
+                    }
+                } else {
+                    match by_domain.entry(normalized) {
+                        Entry::Occupied(entry) => {
+                            return Err(CertsError::DuplicateDomain(entry.key().clone()));
+                        }
+                        Entry::Vacant(entry) => {
+                            entry.insert(Arc::clone(&certified_key));
+                        }
                     }
                 }
             }
         }
-        Ok(Self { by_domain })
+        Ok(Self {
+            by_domain,
+            by_wildcard,
+        })
     }
 
     pub fn get(&self, domain: &str) -> Option<Arc<CertifiedKey>> {
@@ -381,15 +400,25 @@ impl CertStore {
         if normalized.is_empty() {
             return None;
         }
-        self.by_domain.get(&normalized).cloned()
+        if let Some(cert) = self.by_domain.get(&normalized) {
+            return Some(Arc::clone(cert));
+        }
+        if let Some((label, parent)) = normalized.split_once('.')
+            && !label.is_empty()
+            && parent.contains('.')
+            && let Some(cert) = self.by_wildcard.get(parent)
+        {
+            return Some(Arc::clone(cert));
+        }
+        None
     }
 
     pub fn len(&self) -> usize {
-        self.by_domain.len()
+        self.by_domain.len() + self.by_wildcard.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.by_domain.is_empty()
+        self.by_domain.is_empty() && self.by_wildcard.is_empty()
     }
 }
 
@@ -532,7 +561,7 @@ mod tests {
         assert!(domain_covered(&patterns, "example.test"));
         assert!(domain_covered(&patterns, "EXAMPLE.test."));
         assert!(domain_covered(&patterns, "a.wild.test"));
-        assert!(domain_covered(&patterns, "a.b.wild.test"));
+        assert!(!domain_covered(&patterns, "a.b.wild.test"));
         assert!(!domain_covered(&patterns, "wild.test"));
         assert!(!domain_covered(&patterns, "badexample.test"));
         assert!(!domain_covered(&patterns, "a.wild.test.evil"));
@@ -766,5 +795,39 @@ mod tests {
 
         assert!(build_upstream_client_cert_key(&client_cert, &other_key).is_err());
         assert!(build_upstream_client_cert_key("bad", "bad").is_err());
+    }
+
+    #[test]
+    fn cert_store_supports_exact_first_and_single_label_wildcard() {
+        let (wild_cert, wild_key) = generate_self_signed(&["*.example.com"]);
+        let (exact_cert, exact_key) = generate_self_signed(&["api.example.com"]);
+        let state = state_with(vec![
+            CertificateRecord {
+                id: "wild".to_string(),
+                domains: vec!["*.example.com".to_string()],
+                cert_pem: wild_cert,
+                key_pem: wild_key,
+                source: CertSource::Custom,
+                not_after_unix: None,
+                status: CertStatus::Active,
+                last_error: None,
+            },
+            CertificateRecord {
+                id: "exact".to_string(),
+                domains: vec!["api.example.com".to_string()],
+                cert_pem: exact_cert,
+                key_pem: exact_key,
+                source: CertSource::Custom,
+                not_after_unix: None,
+                status: CertStatus::Active,
+                last_error: None,
+            },
+        ]);
+        let store = CertStore::from_state(&state).expect("build cert store");
+        let wild_hit = store.get("app.example.com").expect("wildcard hit");
+        let exact_hit = store.get("api.example.com").expect("exact hit");
+        assert!(!Arc::ptr_eq(&wild_hit, &exact_hit));
+        assert!(store.get("a.b.example.com").is_none());
+        assert!(store.get("example.com").is_none());
     }
 }

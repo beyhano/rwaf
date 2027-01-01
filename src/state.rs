@@ -193,7 +193,9 @@ pub struct AdminAccount {
 pub const DEFAULT_MAX_REQUEST_BODY_BYTES: u64 = 10 * 1024 * 1024;
 pub const DEFAULT_BODY_INSPECTION_LIMIT_BYTES: u64 = 64 * 1024;
 pub const MAX_BODY_INSPECTION_LIMIT_BYTES: u64 = 10 * 1024 * 1024;
-pub const BUILTIN_WAF_CATEGORIES: [&str; 5] = ["scanner", "xss", "lfi", "rce", "sqli"];
+pub const BUILTIN_WAF_CATEGORIES: [&str; 11] = [
+    "scanner", "xss", "lfi", "rce", "sqli", "ssrf", "xxe", "ssti", "jndi", "nosqli", "protocol",
+];
 pub const DEFAULT_STRIPPED_REQUEST_HEADERS: [&str; 6] = [
     "proxy",
     "x-original-url",
@@ -407,6 +409,134 @@ pub fn default_upstream_weight() -> u32 {
     DEFAULT_UPSTREAM_WEIGHT
 }
 
+pub const DEFAULT_REDIRECT_STATUS: u16 = 301;
+pub const DEFAULT_PASSIVE_FAIL_TIMEOUT_SECS: u64 = 30;
+pub const DEFAULT_COMPRESSION_MIN_BYTES: u64 = 1024;
+
+fn default_redirect_status() -> u16 {
+    DEFAULT_REDIRECT_STATUS
+}
+
+fn default_compression_min_bytes() -> u64 {
+    DEFAULT_COMPRESSION_MIN_BYTES
+}
+
+fn default_cors_methods() -> Vec<String> {
+    ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+fn default_compression_content_types() -> Vec<String> {
+    [
+        "text/",
+        "application/json",
+        "application/javascript",
+        "text/javascript",
+        "application/xml",
+        "text/xml",
+        "image/svg+xml",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostType {
+    #[default]
+    Proxy,
+    Redirect,
+    Block404,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoadBalancingAlgorithm {
+    #[default]
+    WeightedRoundRobin,
+    LeastConnections,
+    IpHash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeaderRule {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomHeadersConfig {
+    #[serde(default)]
+    pub set_request_headers: Vec<HeaderRule>,
+    #[serde(default)]
+    pub remove_request_headers: Vec<String>,
+    #[serde(default)]
+    pub set_response_headers: Vec<HeaderRule>,
+    #[serde(default)]
+    pub remove_response_headers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorsConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
+    #[serde(default = "default_cors_methods")]
+    pub allowed_methods: Vec<String>,
+    #[serde(default)]
+    pub allowed_headers: Vec<String>,
+    #[serde(default)]
+    pub expose_headers: Vec<String>,
+    #[serde(default)]
+    pub allow_credentials: bool,
+    #[serde(default)]
+    pub max_age_secs: Option<u32>,
+}
+
+impl Default for CorsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            allowed_origins: Vec::new(),
+            allowed_methods: default_cors_methods(),
+            allowed_headers: Vec::new(),
+            expose_headers: Vec::new(),
+            allow_credentials: false,
+            max_age_secs: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompressionSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub gzip: bool,
+    #[serde(default = "default_true")]
+    pub brotli: bool,
+    #[serde(default = "default_compression_min_bytes")]
+    pub min_bytes: u64,
+    #[serde(default = "default_compression_content_types")]
+    pub content_types: Vec<String>,
+}
+
+impl Default for CompressionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            gzip: true,
+            brotli: true,
+            min_bytes: DEFAULT_COMPRESSION_MIN_BYTES,
+            content_types: default_compression_content_types(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PathRoute {
     pub path_prefix: String,
@@ -428,6 +558,12 @@ pub struct PathRoute {
     pub write_timeout_ms: Option<u64>,
     #[serde(default)]
     pub upstream_tls: Option<UpstreamTlsConfig>,
+    #[serde(default)]
+    pub strip_prefix: bool,
+    #[serde(default)]
+    pub rewrite_prefix: Option<String>,
+    #[serde(default)]
+    pub upstream_host_header: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -455,6 +591,8 @@ pub struct BodyInspectionSettings {
     pub content_types: Vec<String>,
     #[serde(default)]
     pub excluded_paths: Vec<String>,
+    #[serde(default)]
+    pub inspect_multipart: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -493,10 +631,25 @@ pub struct GeoIpSettings {
     pub challenge_countries: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChallengeProvider {
+    #[default]
+    Pow,
+    Turnstile,
+    Hcaptcha,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChallengeSettings {
     #[serde(default)]
     pub enabled: bool,
+    #[serde(default)]
+    pub provider: ChallengeProvider,
+    #[serde(default)]
+    pub site_key: Option<String>,
+    #[serde(default)]
+    pub secret_key: Option<String>,
     #[serde(default = "default_challenge_difficulty_bits")]
     pub difficulty_bits: u8,
     #[serde(default = "default_challenge_cookie_ttl_secs")]
@@ -517,11 +670,26 @@ impl Default for ChallengeSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            provider: ChallengeProvider::Pow,
+            site_key: None,
+            secret_key: None,
             difficulty_bits: DEFAULT_CHALLENGE_DIFFICULTY_BITS,
             cookie_ttl_secs: DEFAULT_CHALLENGE_COOKIE_TTL_SECS,
             score_threshold: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FingerprintSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub blocked_ja4h: Vec<String>,
+    #[serde(default)]
+    pub challenge_ja4h: Vec<String>,
+    #[serde(default)]
+    pub blocked_tls_profiles: Vec<String>,
 }
 
 /// Validates and uppercases an ISO 3166-1 alpha-2 country code.
@@ -616,6 +784,15 @@ pub enum ResponseInspectMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomLeakRule {
+    pub id: String,
+    pub name: String,
+    pub pattern: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResponseInspectionSettings {
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -629,6 +806,10 @@ pub struct ResponseInspectionSettings {
     pub max_inspect_bytes: u64,
     #[serde(default = "default_response_content_types")]
     pub content_types: Vec<String>,
+    #[serde(default)]
+    pub custom_rules: Vec<CustomLeakRule>,
+    #[serde(default)]
+    pub disabled_builtin_rules: Vec<String>,
 }
 
 impl Default for ResponseInspectionSettings {
@@ -640,6 +821,8 @@ impl Default for ResponseInspectionSettings {
             mode: ResponseInspectMode::Mask,
             max_inspect_bytes: default_response_inspect_bytes(),
             content_types: default_response_content_types(),
+            custom_rules: Vec::new(),
+            disabled_builtin_rules: Vec::new(),
         }
     }
 }
@@ -720,13 +903,33 @@ pub struct ProxyHost {
     pub id: String,
     pub domains: Vec<String>,
     #[serde(default)]
+    pub host_type: HostType,
+    #[serde(default)]
+    pub force_https: bool,
+    #[serde(default)]
+    pub redirect_to: Option<String>,
+    #[serde(default = "default_redirect_status")]
+    pub redirect_status: u16,
+    #[serde(default = "default_true")]
+    pub redirect_preserve_path: bool,
+    #[serde(default)]
     pub scheme: UpstreamScheme,
+    #[serde(default)]
     pub upstream_host: String,
+    #[serde(default)]
     pub upstream_port: u16,
     #[serde(default = "default_upstream_weight")]
     pub upstream_weight: u32,
     #[serde(default)]
     pub upstream_http2: bool,
+    #[serde(default)]
+    pub upstream_host_header: Option<String>,
+    #[serde(default)]
+    pub lb_algorithm: LoadBalancingAlgorithm,
+    #[serde(default)]
+    pub passive_max_fails: Option<u32>,
+    #[serde(default)]
+    pub passive_fail_timeout_secs: Option<u64>,
     #[serde(default)]
     pub extra_upstreams: Vec<UpstreamTarget>,
     #[serde(default)]
@@ -755,6 +958,10 @@ pub struct ProxyHost {
     pub path_routes: Vec<PathRoute>,
     #[serde(default)]
     pub upstream_tls: Option<UpstreamTlsConfig>,
+    #[serde(default)]
+    pub custom_headers: CustomHeadersConfig,
+    #[serde(default)]
+    pub cors: CorsConfig,
 }
 
 fn default_true() -> bool {
@@ -1032,6 +1239,10 @@ pub struct WafSettings {
     pub icap: IcapSettings,
     #[serde(default)]
     pub connection_pool: ConnectionPoolSettings,
+    #[serde(default)]
+    pub compression: CompressionSettings,
+    #[serde(default)]
+    pub fingerprint: FingerprintSettings,
 }
 
 impl Default for WafSettings {
@@ -1061,8 +1272,68 @@ impl Default for WafSettings {
             syslog: SyslogSettings::default(),
             icap: IcapSettings::default(),
             connection_pool: ConnectionPoolSettings::default(),
+            compression: CompressionSettings::default(),
+            fingerprint: FingerprintSettings::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RateLimitAction {
+    #[default]
+    Block429,
+    Challenge,
+    Ban,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopedRateLimitRule {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub path_prefix: Option<String>,
+    #[serde(default)]
+    pub methods: Vec<String>,
+    pub requests_per_second: u32,
+    #[serde(default)]
+    pub burst_size: Option<u32>,
+    #[serde(default)]
+    pub action: RateLimitAction,
+    #[serde(default)]
+    pub ban_ttl_secs: Option<u64>,
+}
+
+fn default_bf_methods() -> Vec<String> {
+    vec!["POST".to_string()]
+}
+
+fn default_bf_status_codes() -> Vec<u16> {
+    vec![401, 403]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BruteForceRule {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub host: Option<String>,
+    pub path_prefix: String,
+    #[serde(default = "default_bf_methods")]
+    pub methods: Vec<String>,
+    #[serde(default = "default_bf_status_codes")]
+    pub status_codes: Vec<u16>,
+    pub max_failures: u32,
+    pub window_secs: u64,
+    pub ban_ttl_secs: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1074,6 +1345,10 @@ pub struct RateLimitSettings {
     pub uri_requests_per_second: Option<u32>,
     #[serde(default)]
     pub uri_burst_size: Option<u32>,
+    #[serde(default)]
+    pub rules: Vec<ScopedRateLimitRule>,
+    #[serde(default)]
+    pub brute_force: Vec<BruteForceRule>,
 }
 
 impl Default for RateLimitSettings {
@@ -1083,6 +1358,8 @@ impl Default for RateLimitSettings {
             burst_size: Some(200),
             uri_requests_per_second: None,
             uri_burst_size: None,
+            rules: Vec::new(),
+            brute_force: Vec::new(),
         }
     }
 }
@@ -1263,11 +1540,6 @@ fn validate_domain(domain: &str, context: &str) -> Result<String, StateError> {
             "{context} domain must not be empty"
         )));
     }
-    if trimmed.contains('*') {
-        return Err(StateError::Invalid(format!(
-            "{context} domain '{trimmed}' uses wildcards, which are not supported"
-        )));
-    }
     let normalized = normalize_domain(trimmed);
     if normalized.is_empty() {
         return Err(StateError::Invalid(format!(
@@ -1279,7 +1551,23 @@ fn validate_domain(domain: &str, context: &str) -> Result<String, StateError> {
             "{context} domain '{trimmed}' is too long"
         )));
     }
-    for label in normalized.split('.') {
+    // Allow strict single-label leading wildcard (`*.example.com`) only.
+    let validate_target = if let Some(rest) = normalized.strip_prefix("*.") {
+        if rest.is_empty() || !rest.contains('.') || rest.contains('*') {
+            return Err(StateError::Invalid(format!(
+                "{context} domain '{trimmed}' has invalid wildcard pattern (expected *.example.com)"
+            )));
+        }
+        rest
+    } else {
+        if normalized.contains('*') {
+            return Err(StateError::Invalid(format!(
+                "{context} domain '{trimmed}' has invalid wildcard placement"
+            )));
+        }
+        normalized.as_str()
+    };
+    for label in validate_target.split('.') {
         if label.is_empty() {
             return Err(StateError::Invalid(format!(
                 "{context} domain '{trimmed}' contains an empty label"
@@ -1489,6 +1777,95 @@ fn validate_upstream_tls(cfg: &UpstreamTlsConfig, context: &str) -> Result<(), S
     Ok(())
 }
 
+fn validate_header_name(name: &str, context: &str) -> Result<(), StateError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err(StateError::Invalid(format!(
+            "{context} contains invalid header name '{name}'"
+        )));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if FORBIDDEN_STRIP_HEADERS.contains(&lower.as_str()) {
+        return Err(StateError::Invalid(format!(
+            "{context} must not modify hop-by-hop/framing header '{name}'"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_custom_headers(cfg: &CustomHeadersConfig, context: &str) -> Result<(), StateError> {
+    for (list_name, rules) in [
+        ("set_request_headers", &cfg.set_request_headers),
+        ("set_response_headers", &cfg.set_response_headers),
+    ] {
+        for rule in rules {
+            validate_header_name(&rule.name, &format!("{context}.{list_name}"))?;
+            if rule.value.contains('\r') || rule.value.contains('\n') {
+                return Err(StateError::Invalid(format!(
+                    "{context}.{list_name} value for '{}' must not contain CR or LF",
+                    rule.name
+                )));
+            }
+        }
+    }
+    for (list_name, names) in [
+        ("remove_request_headers", &cfg.remove_request_headers),
+        ("remove_response_headers", &cfg.remove_response_headers),
+    ] {
+        for name in names {
+            validate_header_name(name, &format!("{context}.{list_name}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_cors(cfg: &CorsConfig, context: &str) -> Result<(), StateError> {
+    if !cfg.enabled {
+        return Ok(());
+    }
+    let origins: Vec<&str> = cfg
+        .allowed_origins
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if origins.is_empty() {
+        return Err(StateError::Invalid(format!(
+            "{context}.allowed_origins must not be empty when CORS is enabled"
+        )));
+    }
+    for origin in &origins {
+        if origin.contains('\r') || origin.contains('\n') {
+            return Err(StateError::Invalid(format!(
+                "{context}.allowed_origins contains CR or LF"
+            )));
+        }
+    }
+    if cfg.allow_credentials && origins.contains(&"*") {
+        return Err(StateError::Invalid(format!(
+            "{context}.allow_credentials cannot be true when allowed_origins contains '*'"
+        )));
+    }
+    for (name, items) in [
+        ("allowed_methods", &cfg.allowed_methods),
+        ("allowed_headers", &cfg.allowed_headers),
+        ("expose_headers", &cfg.expose_headers),
+    ] {
+        for item in items {
+            if item.contains('\r') || item.contains('\n') {
+                return Err(StateError::Invalid(format!(
+                    "{context}.{name} must not contain CR or LF"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_upstream_host_value(host: &str, context: &str) -> Result<(), StateError> {
     let trimmed = host.trim();
     if trimmed.is_empty()
@@ -1545,6 +1922,24 @@ fn validate_rules(rules: &[RuleConfig], context: &str) -> Result<(), StateError>
                     "{context} rule '{}' contains unknown transform '{transform}'",
                     rule.id
                 )));
+            }
+        }
+        for (idx, cond) in rule.chain.iter().enumerate() {
+            if cond.pattern.trim().is_empty() {
+                return Err(StateError::Invalid(format!(
+                    "{context} rule '{}' chain[{idx}] pattern must not be empty",
+                    rule.id
+                )));
+            }
+            for transform in &cond.transforms {
+                if crate::normalize::Transform::parse_strict(transform).is_err()
+                    || transform.trim().eq_ignore_ascii_case("none")
+                {
+                    return Err(StateError::Invalid(format!(
+                        "{context} rule '{}' chain[{idx}] contains unknown transform '{transform}'",
+                        rule.id
+                    )));
+                }
             }
         }
         if !rule_ids.insert(rule.id.clone()) {
@@ -1657,24 +2052,79 @@ impl AppState {
                     )));
                 }
             }
-            if host.upstream_host.trim().is_empty() {
+            match host.host_type {
+                HostType::Proxy => {
+                    if host.upstream_host.trim().is_empty() {
+                        return Err(StateError::Invalid(format!(
+                            "host '{}' upstream_host must not be empty",
+                            host.id
+                        )));
+                    }
+                    if host.upstream_port == 0 {
+                        return Err(StateError::Invalid(format!(
+                            "host '{}' upstream_port must be greater than 0",
+                            host.id
+                        )));
+                    }
+                    if !(1..=MAX_UPSTREAM_WEIGHT).contains(&host.upstream_weight) {
+                        return Err(StateError::Invalid(format!(
+                            "host '{}' upstream_weight must be between 1 and {MAX_UPSTREAM_WEIGHT}",
+                            host.id
+                        )));
+                    }
+                }
+                HostType::Redirect => {
+                    let target = host.redirect_to.as_deref().map(str::trim).unwrap_or("");
+                    if !(target.starts_with("http://") || target.starts_with("https://"))
+                        || target
+                            .bytes()
+                            .any(|b| b.is_ascii_whitespace() || b == b'\r' || b == b'\n')
+                    {
+                        return Err(StateError::Invalid(format!(
+                            "host '{}' redirect_to must be an http:// or https:// URL without whitespace",
+                            host.id
+                        )));
+                    }
+                    if !matches!(host.redirect_status, 301 | 302 | 307 | 308) {
+                        return Err(StateError::Invalid(format!(
+                            "host '{}' redirect_status must be 301, 302, 307, or 308",
+                            host.id
+                        )));
+                    }
+                }
+                HostType::Block404 => {}
+            }
+            if let Some(hdr) = host
+                .upstream_host_header
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                && hdr
+                    .bytes()
+                    .any(|b| b.is_ascii_whitespace() || b == b'\r' || b == b'\n')
+            {
                 return Err(StateError::Invalid(format!(
-                    "host '{}' upstream_host must not be empty",
+                    "host '{}' upstream_host_header must not contain whitespace",
                     host.id
                 )));
             }
-            if host.upstream_port == 0 {
+            if host.passive_max_fails == Some(0) {
                 return Err(StateError::Invalid(format!(
-                    "host '{}' upstream_port must be greater than 0",
+                    "host '{}' passive_max_fails must be greater than 0 when set",
                     host.id
                 )));
             }
-            if !(1..=MAX_UPSTREAM_WEIGHT).contains(&host.upstream_weight) {
+            if host.passive_fail_timeout_secs == Some(0) {
                 return Err(StateError::Invalid(format!(
-                    "host '{}' upstream_weight must be between 1 and {MAX_UPSTREAM_WEIGHT}",
+                    "host '{}' passive_fail_timeout_secs must be greater than 0 when set",
                     host.id
                 )));
             }
+            validate_custom_headers(
+                &host.custom_headers,
+                &format!("host '{}' custom_headers", host.id),
+            )?;
+            validate_cors(&host.cors, &format!("host '{}' cors", host.id))?;
             for target in &host.extra_upstreams {
                 if target.host.trim().is_empty() {
                     return Err(StateError::Invalid(format!(
@@ -1830,6 +2280,33 @@ impl AppState {
                 }
                 if let Some(tls) = &route.upstream_tls {
                     validate_upstream_tls(tls, &format!("{ctx}.upstream_tls"))?;
+                }
+                if let Some(rewrite) = route
+                    .rewrite_prefix
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && (!rewrite.starts_with('/')
+                        || rewrite.bytes().any(|b| {
+                            b.is_ascii_whitespace() || matches!(b, b'\r' | b'\n' | b'?' | b'#')
+                        }))
+                {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx} rewrite_prefix must start with '/' and contain no whitespace, query, or fragment"
+                    )));
+                }
+                if let Some(hdr) = route
+                    .upstream_host_header
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && hdr
+                        .bytes()
+                        .any(|b| b.is_ascii_whitespace() || b == b'\r' || b == b'\n')
+                {
+                    return Err(StateError::Invalid(format!(
+                        "{ctx} upstream_host_header must not contain whitespace"
+                    )));
                 }
             }
             if let Some(certificate_id) = &host.certificate_id {
@@ -2113,6 +2590,17 @@ impl AppState {
                 )));
             }
         }
+        for content_type in &settings.compression.content_types {
+            let trimmed = content_type.trim();
+            if trimmed.is_empty()
+                || !trimmed.is_ascii()
+                || trimmed.bytes().any(|b| b.is_ascii_whitespace())
+            {
+                return Err(StateError::Invalid(format!(
+                    "compression.content_types contains invalid media type '{content_type}'"
+                )));
+            }
+        }
         validate_alerting(&settings.alerting)?;
         if !(MIN_PARANOIA_LEVEL..=MAX_PARANOIA_LEVEL).contains(&settings.paranoia_level) {
             return Err(StateError::Invalid(format!(
@@ -2125,6 +2613,179 @@ impl AppState {
         )?;
         validate_body_inspection(&settings.body_inspection, "body_inspection")?;
         validate_rules(&settings.rules, "settings")?;
+
+        if settings.challenge.enabled && settings.challenge.provider != ChallengeProvider::Pow {
+            let site_key = settings
+                .challenge
+                .site_key
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("");
+            let secret_key = settings
+                .challenge
+                .secret_key
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("");
+            if site_key.is_empty()
+                || site_key
+                    .bytes()
+                    .any(|b| b.is_ascii_whitespace() || b == b'\r' || b == b'\n')
+            {
+                return Err(StateError::Invalid(
+                    "challenge.site_key must be non-empty without whitespace when CAPTCHA provider is enabled"
+                        .to_string(),
+                ));
+            }
+            if secret_key.is_empty()
+                || secret_key
+                    .bytes()
+                    .any(|b| b.is_ascii_whitespace() || b == b'\r' || b == b'\n')
+            {
+                return Err(StateError::Invalid(
+                    "challenge.secret_key must be non-empty without whitespace when CAPTCHA provider is enabled"
+                        .to_string(),
+                ));
+            }
+        }
+
+        let mut scoped_ids = HashSet::new();
+        for rule in &settings.rate_limit.rules {
+            if rule.id.trim().is_empty() || rule.id.bytes().any(|b| b.is_ascii_whitespace()) {
+                return Err(StateError::Invalid(
+                    "rate_limit.rules id must be non-empty without whitespace".to_string(),
+                ));
+            }
+            if !scoped_ids.insert(rule.id.as_str()) {
+                return Err(StateError::Invalid(format!(
+                    "duplicate rate_limit.rules id '{}'",
+                    rule.id
+                )));
+            }
+            if rule.requests_per_second == 0 {
+                return Err(StateError::Invalid(format!(
+                    "rate_limit.rules '{}' requests_per_second must be greater than 0",
+                    rule.id
+                )));
+            }
+            if rule.burst_size == Some(0) {
+                return Err(StateError::Invalid(format!(
+                    "rate_limit.rules '{}' burst_size must be greater than 0 when set",
+                    rule.id
+                )));
+            }
+            if let Some(path) = rule.path_prefix.as_deref().filter(|s| !s.trim().is_empty())
+                && (!path.starts_with('/') || path.bytes().any(|b| b.is_ascii_whitespace()))
+            {
+                return Err(StateError::Invalid(format!(
+                    "rate_limit.rules '{}' path_prefix must start with '/'",
+                    rule.id
+                )));
+            }
+            if let Some(host) = rule.host.as_deref().filter(|s| !s.trim().is_empty()) {
+                validate_domain(host, &format!("rate_limit.rules '{}'", rule.id))?;
+            }
+            if rule.ban_ttl_secs == Some(0) {
+                return Err(StateError::Invalid(format!(
+                    "rate_limit.rules '{}' ban_ttl_secs must be greater than 0 when set",
+                    rule.id
+                )));
+            }
+        }
+
+        let mut bf_ids = HashSet::new();
+        for rule in &settings.rate_limit.brute_force {
+            if rule.id.trim().is_empty() || rule.id.bytes().any(|b| b.is_ascii_whitespace()) {
+                return Err(StateError::Invalid(
+                    "rate_limit.brute_force id must be non-empty without whitespace".to_string(),
+                ));
+            }
+            if !bf_ids.insert(rule.id.as_str()) {
+                return Err(StateError::Invalid(format!(
+                    "duplicate rate_limit.brute_force id '{}'",
+                    rule.id
+                )));
+            }
+            if !rule.path_prefix.starts_with('/')
+                || rule.path_prefix.bytes().any(|b| b.is_ascii_whitespace())
+            {
+                return Err(StateError::Invalid(format!(
+                    "rate_limit.brute_force '{}' path_prefix must start with '/'",
+                    rule.id
+                )));
+            }
+            if let Some(host) = rule.host.as_deref().filter(|s| !s.trim().is_empty()) {
+                validate_domain(host, &format!("rate_limit.brute_force '{}'", rule.id))?;
+            }
+            if rule.max_failures == 0 || rule.window_secs == 0 || rule.ban_ttl_secs == 0 {
+                return Err(StateError::Invalid(format!(
+                    "rate_limit.brute_force '{}' max_failures, window_secs, and ban_ttl_secs must be greater than 0",
+                    rule.id
+                )));
+            }
+        }
+
+        for (label, list) in [
+            (
+                "fingerprint.blocked_ja4h",
+                &settings.fingerprint.blocked_ja4h,
+            ),
+            (
+                "fingerprint.challenge_ja4h",
+                &settings.fingerprint.challenge_ja4h,
+            ),
+            (
+                "fingerprint.blocked_tls_profiles",
+                &settings.fingerprint.blocked_tls_profiles,
+            ),
+        ] {
+            for item in list {
+                let trimmed = item.trim();
+                if trimmed.is_empty()
+                    || trimmed
+                        .bytes()
+                        .any(|b| b.is_ascii_whitespace() || b == b'\r' || b == b'\n')
+                {
+                    return Err(StateError::Invalid(format!(
+                        "{label} entries must be non-empty without whitespace"
+                    )));
+                }
+            }
+        }
+
+        let mut leak_ids = HashSet::new();
+        for rule in &settings.response_inspection.custom_rules {
+            if rule.id.trim().is_empty() || rule.id.bytes().any(|b| b.is_ascii_whitespace()) {
+                return Err(StateError::Invalid(
+                    "response_inspection.custom_rules id must be non-empty without whitespace"
+                        .to_string(),
+                ));
+            }
+            if !leak_ids.insert(rule.id.as_str()) {
+                return Err(StateError::Invalid(format!(
+                    "duplicate response_inspection.custom_rules id '{}'",
+                    rule.id
+                )));
+            }
+            if rule.name.trim().is_empty() {
+                return Err(StateError::Invalid(format!(
+                    "response_inspection.custom_rules '{}' name must not be empty",
+                    rule.id
+                )));
+            }
+            if rule.pattern.trim().is_empty() {
+                return Err(StateError::Invalid(format!(
+                    "response_inspection.custom_rules '{}' pattern must not be empty",
+                    rule.id
+                )));
+            }
+            regex::Regex::new(&rule.pattern).map_err(|err| {
+                StateError::Invalid(format!(
+                    "response_inspection.custom_rules '{}' invalid regex: {err}",
+                    rule.id
+                ))
+            })?;
+        }
 
         Ok(())
     }
@@ -2175,6 +2836,17 @@ mod tests {
                 max_request_body_bytes: None,
                 path_routes: Vec::new(),
                 upstream_tls: None,
+                host_type: HostType::Proxy,
+                force_https: false,
+                redirect_to: None,
+                redirect_status: DEFAULT_REDIRECT_STATUS,
+                redirect_preserve_path: true,
+                upstream_host_header: None,
+                lb_algorithm: LoadBalancingAlgorithm::WeightedRoundRobin,
+                passive_max_fails: None,
+                passive_fail_timeout_secs: None,
+                custom_headers: CustomHeadersConfig::default(),
+                cors: CorsConfig::default(),
             }],
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),
@@ -2194,6 +2866,7 @@ mod tests {
                     burst_size: Some(100),
                     uri_requests_per_second: None,
                     uri_burst_size: None,
+                    ..Default::default()
                 },
                 blacklist_ips: vec!["10.0.0.1".parse::<IpEntry>().unwrap()],
                 allowlist_ips: Vec::new(),
@@ -2217,6 +2890,7 @@ mod tests {
                 syslog: SyslogSettings::default(),
                 icap: IcapSettings::default(),
                 connection_pool: ConnectionPoolSettings::default(),
+                compression: CompressionSettings::default(),
                 ..Default::default()
             },
             acme_account: None,
@@ -2351,6 +3025,17 @@ mod tests {
             max_request_body_bytes: None,
             path_routes: Vec::new(),
             upstream_tls: None,
+            host_type: HostType::Proxy,
+            force_https: false,
+            redirect_to: None,
+            redirect_status: DEFAULT_REDIRECT_STATUS,
+            redirect_preserve_path: true,
+            upstream_host_header: None,
+            lb_algorithm: LoadBalancingAlgorithm::WeightedRoundRobin,
+            passive_max_fails: None,
+            passive_fail_timeout_secs: None,
+            custom_headers: CustomHeadersConfig::default(),
+            cors: CorsConfig::default(),
         });
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
     }
@@ -2363,7 +3048,11 @@ mod tests {
 
         for bad in [
             "   ",
-            "*.example.com",
+            "*",
+            "*.com",
+            "*.*.example.com",
+            "a.*.example.com",
+            "foo*.example.com",
             "bad/host",
             "bad host",
             "bad:host",
@@ -2380,6 +3069,11 @@ mod tests {
                 "domain should be rejected: {bad:?}"
             );
         }
+
+        let mut wildcard = valid_state();
+        wildcard.certificates[0].domains = vec!["*.example.com".to_string()];
+        wildcard.hosts[0].domains = vec!["*.example.com".to_string()];
+        assert!(wildcard.validate().is_ok());
     }
 
     #[test]
@@ -2422,7 +3116,7 @@ mod tests {
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
 
         let mut state = valid_state();
-        state.certificates[0].domains = vec!["*.example.com".to_string()];
+        state.certificates[0].domains = vec!["*.*.example.com".to_string()];
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
 
         let mut state = valid_state();
@@ -2719,6 +3413,7 @@ mod tests {
             paranoia_level: Some(2),
             transforms: vec!["lowercase".to_string(), "html_entity_decode".to_string()],
             crs_id: Some(1),
+            chain: Vec::new(),
         }];
         ok.hosts[0].waf_policy = Some(HostWafPolicy {
             paranoia_level: Some(3),
@@ -2741,6 +3436,7 @@ mod tests {
                 paranoia_level: Some(bad_level),
                 transforms: Vec::new(),
                 crs_id: None,
+                chain: Vec::new(),
             }];
             assert!(matches!(bad_rule.validate(), Err(StateError::Invalid(_))));
             let mut bad_policy = valid_state();
@@ -2762,6 +3458,7 @@ mod tests {
                 paranoia_level: None,
                 transforms: vec![bad_transform.to_string()],
                 crs_id: None,
+                chain: Vec::new(),
             }];
             assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
         }
@@ -2998,6 +3695,7 @@ mod tests {
             difficulty_bits: 12,
             cookie_ttl_secs: 600,
             score_threshold: Some(4),
+            ..Default::default()
         };
         assert!(ok.validate().is_ok());
 
@@ -3037,6 +3735,7 @@ mod tests {
             mode: BodyInspectionMode::Custom,
             content_types: vec!["application/json".to_string(), "text/".to_string()],
             excluded_paths: vec!["/upload".to_string()],
+            inspect_multipart: false,
         };
         ok.hosts[0].waf_policy = Some(HostWafPolicy {
             mode: Some(WafMode::Monitor),
@@ -3049,6 +3748,7 @@ mod tests {
                 mode: BodyInspectionMode::Auto,
                 content_types: Vec::new(),
                 excluded_paths: vec!["/media".to_string()],
+                inspect_multipart: false,
             }),
             ..Default::default()
         });
@@ -3312,6 +4012,9 @@ mod tests {
             read_timeout_ms: None,
             write_timeout_ms: None,
             upstream_tls: None,
+            strip_prefix: false,
+            rewrite_prefix: None,
+            upstream_host_header: None,
         });
         assert!(matches!(
             pr_bad_prefix.validate(),
@@ -3332,6 +4035,9 @@ mod tests {
                 read_timeout_ms: None,
                 write_timeout_ms: None,
                 upstream_tls: None,
+                strip_prefix: false,
+                rewrite_prefix: None,
+                upstream_host_header: None,
             });
         }
         assert!(matches!(pr_dup.validate(), Err(StateError::Invalid(_))));
@@ -3491,5 +4197,76 @@ mod tests {
             mutate(&mut bad);
             assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
         }
+    }
+
+    #[test]
+    fn host_type_redirect_block404_and_faz1_validation() {
+        let mut redirect_state = valid_state();
+        redirect_state.hosts[0].host_type = HostType::Redirect;
+        redirect_state.hosts[0].upstream_host.clear();
+        redirect_state.hosts[0].upstream_port = 0;
+        redirect_state.hosts[0].redirect_to = Some("https://target.example.com".to_string());
+        redirect_state.hosts[0].redirect_status = 308;
+        assert!(redirect_state.validate().is_ok());
+
+        let mut bad_url = redirect_state.clone();
+        bad_url.hosts[0].redirect_to = Some("ftp://target.example.com".to_string());
+        assert!(bad_url.validate().is_err());
+
+        let mut bad_status = redirect_state.clone();
+        bad_status.hosts[0].redirect_status = 200;
+        assert!(bad_status.validate().is_err());
+
+        let mut block404_state = valid_state();
+        block404_state.hosts[0].host_type = HostType::Block404;
+        block404_state.hosts[0].upstream_host.clear();
+        block404_state.hosts[0].upstream_port = 0;
+        assert!(block404_state.validate().is_ok());
+
+        let mut bad_cors = valid_state();
+        bad_cors.hosts[0].cors = CorsConfig {
+            enabled: true,
+            allowed_origins: vec!["*".to_string()],
+            allow_credentials: true,
+            ..Default::default()
+        };
+        assert!(bad_cors.validate().is_err());
+
+        let mut bad_header = valid_state();
+        bad_header.hosts[0].custom_headers.set_request_headers = vec![HeaderRule {
+            name: "Bad Header".to_string(),
+            value: "v".to_string(),
+        }];
+        assert!(bad_header.validate().is_err());
+
+        let mut bad_crlf = valid_state();
+        bad_crlf.hosts[0].custom_headers.set_response_headers = vec![HeaderRule {
+            name: "X-Test".to_string(),
+            value: "a\r\nb".to_string(),
+        }];
+        assert!(bad_crlf.validate().is_err());
+
+        let mut bad_comp = valid_state();
+        bad_comp.settings.compression.content_types = vec!["text/ html".to_string()];
+        assert!(bad_comp.validate().is_err());
+
+        let mut bad_rewrite = valid_state();
+        bad_rewrite.hosts[0].path_routes.push(PathRoute {
+            path_prefix: "/api".to_string(),
+            scheme: UpstreamScheme::Http,
+            upstream_host: "127.0.0.1".to_string(),
+            upstream_port: 8081,
+            upstream_weight: 1,
+            upstream_http2: false,
+            extra_upstreams: Vec::new(),
+            connect_timeout_ms: None,
+            read_timeout_ms: None,
+            write_timeout_ms: None,
+            upstream_tls: None,
+            strip_prefix: false,
+            rewrite_prefix: Some("no-slash".to_string()),
+            upstream_host_header: None,
+        });
+        assert!(bad_rewrite.validate().is_err());
     }
 }

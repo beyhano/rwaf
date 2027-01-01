@@ -98,6 +98,8 @@ pub struct LogEntry {
     #[serde(default)]
     pub matched_rules: Vec<String>,
     pub latency_ms: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ja4h: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -749,9 +751,17 @@ fn unix_now_secs() -> i64 {
 }
 
 fn csv_escape(value: &str) -> String {
-    if value.contains([',', '"', '\n', '\r']) {
-        let mut out = String::with_capacity(value.len() + 2);
+    let formula_neutralized = matches!(
+        value.as_bytes().first(),
+        Some(b'=' | b'+' | b'-' | b'@' | b'\t' | b'\r')
+    );
+    let needs_quotes = formula_neutralized || value.contains([',', '"', '\n', '\r']);
+    if needs_quotes {
+        let mut out = String::with_capacity(value.len() + 3);
         out.push('"');
+        if formula_neutralized {
+            out.push('\'');
+        }
         for ch in value.chars() {
             if ch == '"' {
                 out.push('"');
@@ -898,6 +908,7 @@ mod tests {
             risk_score: if action == LogAction::Allow { 0 } else { 6 },
             matched_rules: rules.into_iter().map(str::to_string).collect(),
             latency_ms: 3,
+            ja4h: None,
         }
     }
 
@@ -1177,6 +1188,14 @@ mod tests {
             escaped.contains("\"/a,b \"\"quoted\"\"\""),
             "csv: {escaped}"
         );
+
+        for dangerous in ["=CMD|' /C calc'!A0", "+1+1", "-2-2", "@SUM(A1:A2)"] {
+            let cell = csv_escape(dangerous);
+            assert!(
+                cell.starts_with("\"'"),
+                "expected formula neutralization for {dangerous}, got {cell}"
+            );
+        }
 
         store.clear().unwrap();
         let cleared = store.analytics();

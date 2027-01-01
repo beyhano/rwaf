@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Beyhan Oğur
 use crate::state::{
-    DEFAULT_STRIPPED_REQUEST_HEADERS, RequestHeadersSettings, SecurityHeadersSettings,
+    CompressionSettings, CorsConfig, CustomHeadersConfig, DEFAULT_STRIPPED_REQUEST_HEADERS,
+    RequestHeadersSettings, ResponseInspectionSettings, SecurityHeadersSettings,
     UNTRUSTED_CLIENT_IP_HEADERS,
 };
-use brotli::DecompressorWriter;
-use flate2::write::{MultiGzDecoder, ZlibDecoder};
+use brotli::{CompressorWriter, DecompressorWriter};
+use flate2::Compression;
+use flate2::write::{GzEncoder, MultiGzDecoder, ZlibDecoder};
 use pingora::http::{RequestHeader, ResponseHeader};
 use regex::Regex;
 use serde_json::json;
+use std::collections::HashSet;
 use std::io::Write;
 use std::sync::LazyLock;
 
@@ -225,16 +228,75 @@ fn luhn_valid(input: &str) -> bool {
     sum.is_multiple_of(10)
 }
 
-/// Detects sensitive response-body leaks (card numbers, API/private keys, stack
-/// traces, database error messages) and optionally masks matched bytes in place
-/// with `*` preserving the original byte length (so Content-Length stays valid).
-pub fn inspect_response_body_leaks(body: &mut [u8], mask: bool) -> Vec<&'static str> {
-    let Ok(text) = std::str::from_utf8(body) else {
+/// Returns the length of the longest valid UTF-8 prefix of `bytes`, trimming
+/// up to 3 trailing incomplete bytes when a multi-byte sequence is split at
+/// an inspection boundary.
+pub fn utf8_valid_prefix_len(bytes: &[u8]) -> usize {
+    match std::str::from_utf8(bytes) {
+        Ok(_) => bytes.len(),
+        Err(err) => {
+            if err.error_len().is_none() {
+                err.valid_up_to()
+            } else {
+                bytes.len()
+            }
+        }
+    }
+}
+
+/// Precompiled response-body leak inspection rules combining enabled built-ins
+/// with admin-configured custom regex rules.
+#[derive(Debug, Clone, Default)]
+pub struct CompiledLeakRules {
+    disabled_builtins: HashSet<String>,
+    custom: Vec<(String, Regex)>,
+}
+
+impl CompiledLeakRules {
+    pub fn from_settings(settings: &ResponseInspectionSettings) -> Result<Self, regex::Error> {
+        let disabled_builtins = settings
+            .disabled_builtin_rules
+            .iter()
+            .map(|id| id.trim().to_ascii_lowercase())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let mut custom = Vec::new();
+        for rule in &settings.custom_rules {
+            if !rule.enabled {
+                continue;
+            }
+            let re = regex::RegexBuilder::new(&rule.pattern)
+                .size_limit(2 * 1024 * 1024)
+                .build()?;
+            custom.push((rule.id.clone(), re));
+        }
+        Ok(Self {
+            disabled_builtins,
+            custom,
+        })
+    }
+}
+
+/// Detects sensitive response-body leaks using compiled built-in + custom rules
+/// and optionally masks matched bytes in place with `*` preserving byte length.
+pub fn inspect_response_body_leaks_with_rules(
+    body: &mut [u8],
+    mask: bool,
+    rules: &CompiledLeakRules,
+) -> Vec<String> {
+    let valid_len = utf8_valid_prefix_len(body);
+    let Ok(text) = std::str::from_utf8(&body[..valid_len]) else {
         return Vec::new();
     };
     let mut ranges: Vec<(usize, usize)> = Vec::new();
-    let mut ids: Vec<&'static str> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
     for rule in RESPONSE_LEAK_RULES.iter() {
+        if rules
+            .disabled_builtins
+            .contains(&rule.id.to_ascii_lowercase())
+        {
+            continue;
+        }
         let mut matched_rule = false;
         for found in rule.regex.find_iter(text) {
             if rule.require_luhn && !luhn_valid(found.as_str()) {
@@ -243,8 +305,18 @@ pub fn inspect_response_body_leaks(body: &mut [u8], mask: bool) -> Vec<&'static 
             ranges.push((found.start(), found.end()));
             matched_rule = true;
         }
-        if matched_rule && !ids.contains(&rule.id) {
-            ids.push(rule.id);
+        if matched_rule && !ids.iter().any(|existing| existing == rule.id) {
+            ids.push(rule.id.to_string());
+        }
+    }
+    for (custom_id, re) in &rules.custom {
+        let mut matched_rule = false;
+        for found in re.find_iter(text) {
+            ranges.push((found.start(), found.end()));
+            matched_rule = true;
+        }
+        if matched_rule && !ids.iter().any(|existing| existing == custom_id) {
+            ids.push(custom_id.clone());
         }
     }
     if mask {
@@ -259,6 +331,24 @@ pub fn inspect_response_body_leaks(body: &mut [u8], mask: bool) -> Vec<&'static 
         }
     }
     ids
+}
+
+/// Detects sensitive response-body leaks (card numbers, API/private keys, stack
+/// traces, database error messages) and optionally masks matched bytes in place
+/// with `*` preserving the original byte length (so Content-Length stays valid).
+pub fn inspect_response_body_leaks(body: &mut [u8], mask: bool) -> Vec<&'static str> {
+    let default_rules = CompiledLeakRules::default();
+    inspect_response_body_leaks_with_rules(body, mask, &default_rules)
+        .into_iter()
+        .filter_map(|id| match id.as_str() {
+            RESPONSE_LEAK_CARD_ID => Some(RESPONSE_LEAK_CARD_ID),
+            RESPONSE_LEAK_API_KEY_ID => Some(RESPONSE_LEAK_API_KEY_ID),
+            RESPONSE_LEAK_PRIVATE_KEY_ID => Some(RESPONSE_LEAK_PRIVATE_KEY_ID),
+            RESPONSE_LEAK_STACK_TRACE_ID => Some(RESPONSE_LEAK_STACK_TRACE_ID),
+            RESPONSE_LEAK_DB_ERROR_ID => Some(RESPONSE_LEAK_DB_ERROR_ID),
+            _ => None,
+        })
+        .collect()
 }
 
 fn upstream_error_title(status: u16) -> &'static str {
@@ -328,6 +418,7 @@ pub fn parse_response_encoding(
 struct LimitedWriter {
     buf: Vec<u8>,
     limit: usize,
+    exceeded: bool,
 }
 
 impl LimitedWriter {
@@ -335,18 +426,34 @@ impl LimitedWriter {
         Self {
             buf: Vec::new(),
             limit,
+            exceeded: false,
         }
     }
 }
 
 impl Write for LimitedWriter {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        let remaining = self.limit.saturating_sub(self.buf.len());
-        if remaining > 0 {
-            let take = data.len().min(remaining);
-            self.buf.extend_from_slice(&data[..take]);
+        if data.is_empty() {
+            return Ok(0);
         }
-        Ok(data.len())
+        let remaining = self.limit.saturating_sub(self.buf.len());
+        if remaining == 0 {
+            self.exceeded = true;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "decompression limit exceeded",
+            ));
+        }
+        let take = data.len().min(remaining);
+        self.buf.extend_from_slice(&data[..take]);
+        if take < data.len() {
+            self.exceeded = true;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "decompression limit exceeded",
+            ));
+        }
+        Ok(take)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -370,16 +477,17 @@ pub fn decode_compressed_body(
         return Some(Vec::new());
     }
     let mut errored = false;
-    let decoded = match encoding {
+    let (decoded, limit_exceeded) = match encoding {
         ResponseEncoding::Gzip => {
             let mut decoder = MultiGzDecoder::new(LimitedWriter::new(max_bytes));
             if decoder.write_all(body).is_err() {
                 errored = true;
             }
-            if decoder.try_finish().is_err() {
+            if !decoder.get_ref().exceeded && decoder.try_finish().is_err() {
                 errored = true;
             }
-            std::mem::take(&mut decoder.get_mut().buf)
+            let exceeded = decoder.get_ref().exceeded;
+            (std::mem::take(&mut decoder.get_mut().buf), exceeded)
         }
         ResponseEncoding::Brotli => {
             let mut decoder =
@@ -387,30 +495,297 @@ pub fn decode_compressed_body(
             if decoder.write_all(body).is_err() {
                 errored = true;
             }
-            if decoder.flush().is_err() {
+            if !decoder.get_ref().exceeded && decoder.flush().is_err() {
                 errored = true;
             }
+            let exceeded = decoder.get_ref().exceeded;
             let _ = decoder.close();
-            std::mem::take(&mut decoder.get_mut().buf)
+            (std::mem::take(&mut decoder.get_mut().buf), exceeded)
         }
         ResponseEncoding::Deflate => {
             let mut decoder = ZlibDecoder::new(LimitedWriter::new(max_bytes));
             if decoder.write_all(body).is_err() {
                 errored = true;
             }
-            if decoder.try_finish().is_err() {
+            if !decoder.get_ref().exceeded && decoder.try_finish().is_err() {
                 errored = true;
             }
-            std::mem::take(&mut decoder.get_mut().buf)
+            let exceeded = decoder.get_ref().exceeded;
+            (std::mem::take(&mut decoder.get_mut().buf), exceeded)
         }
     };
-    if complete && errored {
+    if complete && errored && !limit_exceeded {
         return None;
     }
     Some(decoded)
 }
 
-/// Streaming decoder for supported response content encodings. Decoded bytes/// Streaming decoder for supported response content encodings. Decoded bytes
+/// Streaming decoder for supported response content encodings. Decoded bytes/// Streaming encoder for on-the-fly response compression (`gzip` or `br`).
+pub enum ResponseBodyEncoder {
+    Gzip(GzEncoder<Vec<u8>>),
+    Brotli(Box<CompressorWriter<Vec<u8>>>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompressionEncoding {
+    Gzip,
+    Brotli,
+}
+
+impl CompressionEncoding {
+    pub fn header_value(self) -> &'static str {
+        match self {
+            CompressionEncoding::Gzip => "gzip",
+            CompressionEncoding::Brotli => "br",
+        }
+    }
+}
+
+/// Negotiates response compression from `Accept-Encoding` and global settings.
+/// Respects explicit `q=0` exclusions and prefers `br` over `gzip`.
+pub fn negotiate_compression(
+    accept_encoding: Option<&str>,
+    settings: &CompressionSettings,
+) -> Option<CompressionEncoding> {
+    if !settings.enabled || (!settings.gzip && !settings.brotli) {
+        return None;
+    }
+    let raw = accept_encoding?;
+    let mut br_allowed = false;
+    let mut gz_allowed = false;
+    let mut wildcard_allowed = false;
+    let mut br_denied = false;
+    let mut gz_denied = false;
+    for part in raw.split(',') {
+        let mut iter = part.split(';');
+        let Some(token) = iter.next().map(|s| s.trim().to_ascii_lowercase()) else {
+            continue;
+        };
+        let mut q = 1.0_f32;
+        for param in iter {
+            if let Some((k, v)) = param.split_once('=')
+                && k.trim().eq_ignore_ascii_case("q")
+                && let Ok(parsed) = v.trim().parse::<f32>()
+            {
+                q = parsed;
+            }
+        }
+        match token.as_str() {
+            "br" => {
+                if q <= 0.0 {
+                    br_denied = true;
+                } else {
+                    br_allowed = true;
+                }
+            }
+            "gzip" | "x-gzip" => {
+                if q <= 0.0 {
+                    gz_denied = true;
+                } else {
+                    gz_allowed = true;
+                }
+            }
+            "*" if q > 0.0 => {
+                wildcard_allowed = true;
+            }
+            _ => {}
+        }
+    }
+    if settings.brotli && (br_allowed || (wildcard_allowed && !br_denied)) {
+        return Some(CompressionEncoding::Brotli);
+    }
+    if settings.gzip && (gz_allowed || (wildcard_allowed && !gz_denied)) {
+        return Some(CompressionEncoding::Gzip);
+    }
+    None
+}
+
+/// Checks whether a response `Content-Type` matches configured compressible types.
+pub fn is_compressible_content_type(content_type: Option<&str>, patterns: &[String]) -> bool {
+    let Some(raw) = content_type else {
+        return false;
+    };
+    let media_type = raw
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if media_type.is_empty() {
+        return false;
+    }
+    patterns.iter().any(|pattern| {
+        let p = pattern.trim().to_ascii_lowercase();
+        if p.is_empty() {
+            false
+        } else if p.ends_with('/') {
+            media_type.starts_with(&p)
+        } else {
+            media_type == p
+        }
+    })
+}
+
+impl ResponseBodyEncoder {
+    pub fn new(encoding: CompressionEncoding) -> Self {
+        match encoding {
+            CompressionEncoding::Gzip => {
+                Self::Gzip(GzEncoder::new(Vec::new(), Compression::fast()))
+            }
+            CompressionEncoding::Brotli => {
+                Self::Brotli(Box::new(CompressorWriter::new(Vec::new(), 4096, 4, 22)))
+            }
+        }
+    }
+
+    pub fn feed(&mut self, chunk: &[u8]) -> Vec<u8> {
+        if chunk.is_empty() {
+            return Vec::new();
+        }
+        match self {
+            Self::Gzip(enc) => {
+                let _ = enc.write_all(chunk);
+                std::mem::take(enc.get_mut())
+            }
+            Self::Brotli(enc) => {
+                let _ = enc.write_all(chunk);
+                std::mem::take(enc.get_mut())
+            }
+        }
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        match self {
+            Self::Gzip(enc) => enc.finish().unwrap_or_default(),
+            Self::Brotli(enc) => enc.into_inner(),
+        }
+    }
+}
+
+/// Applies per-host custom request header removals and insertions.
+pub fn apply_custom_request_headers(
+    req: &mut RequestHeader,
+    cfg: &CustomHeadersConfig,
+) -> pingora::Result<()> {
+    for name in &cfg.remove_request_headers {
+        let lower = name.trim().to_ascii_lowercase();
+        if !lower.is_empty() {
+            req.remove_header(&lower);
+        }
+    }
+    for rule in &cfg.set_request_headers {
+        let name = rule.name.trim();
+        if !name.is_empty() {
+            req.insert_header(name.to_string(), rule.value.as_str())?;
+        }
+    }
+    Ok(())
+}
+
+/// Applies per-host custom response header removals and insertions.
+pub fn apply_custom_response_headers(
+    resp: &mut ResponseHeader,
+    cfg: &CustomHeadersConfig,
+) -> pingora::Result<()> {
+    for name in &cfg.remove_response_headers {
+        let lower = name.trim().to_ascii_lowercase();
+        if !lower.is_empty() {
+            resp.remove_header(&lower);
+        }
+    }
+    for rule in &cfg.set_response_headers {
+        let name = rule.name.trim();
+        if !name.is_empty() {
+            resp.insert_header(name.to_string(), rule.value.as_str())?;
+        }
+    }
+    Ok(())
+}
+
+/// Returns the matching `Access-Control-Allow-Origin` value for `origin`, or `None`.
+pub fn match_cors_origin<'a>(origin: &'a str, cfg: &CorsConfig) -> Option<&'a str> {
+    if !cfg.enabled {
+        return None;
+    }
+    let trimmed = origin.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    for allowed in &cfg.allowed_origins {
+        let a = allowed.trim();
+        if a == "*" {
+            return if cfg.allow_credentials {
+                None
+            } else {
+                Some("*")
+            };
+        }
+        if a.eq_ignore_ascii_case(trimmed) {
+            return Some(trimmed);
+        }
+    }
+    None
+}
+
+/// Injects CORS response headers for an allowed origin (and preflight headers when `is_preflight`).
+pub fn apply_cors_headers(
+    resp: &mut ResponseHeader,
+    allow_origin: &str,
+    cfg: &CorsConfig,
+    is_preflight: bool,
+) -> pingora::Result<()> {
+    resp.insert_header("Access-Control-Allow-Origin", allow_origin)?;
+    if allow_origin != "*" {
+        resp.insert_header("Vary", "Origin")?;
+    }
+    if cfg.allow_credentials && allow_origin != "*" {
+        resp.insert_header("Access-Control-Allow-Credentials", "true")?;
+    }
+    if !cfg.expose_headers.is_empty() {
+        let joined = cfg
+            .expose_headers
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !joined.is_empty() {
+            resp.insert_header("Access-Control-Expose-Headers", joined)?;
+        }
+    }
+    if is_preflight {
+        if !cfg.allowed_methods.is_empty() {
+            let joined = cfg
+                .allowed_methods
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !joined.is_empty() {
+                resp.insert_header("Access-Control-Allow-Methods", joined)?;
+            }
+        }
+        if !cfg.allowed_headers.is_empty() {
+            let joined = cfg
+                .allowed_headers
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !joined.is_empty() {
+                resp.insert_header("Access-Control-Allow-Headers", joined)?;
+            }
+        }
+        if let Some(max_age) = cfg.max_age_secs {
+            resp.insert_header("Access-Control-Max-Age", max_age.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Streaming decoder for supported response content encodings. Decoded bytes
 /// are appended to an internal `Vec<u8>` that callers drain after each feed.
 pub enum ResponseBodyDecoder {
     Gzip(MultiGzDecoder<Vec<u8>>),
@@ -540,7 +915,12 @@ pub fn sanitize_upstream_request_headers(
     peer_trusted: bool,
 ) {
     if !peer_trusted {
-        for name in ["x-real-ip", "x-forwarded-proto", "x-forwarded-host"] {
+        for name in [
+            "x-real-ip",
+            "x-forwarded-for",
+            "x-forwarded-proto",
+            "x-forwarded-host",
+        ] {
             req.remove_header(name);
         }
     }
@@ -1002,5 +1382,188 @@ window.config.pageData = window.config.pageData || {};
         );
         assert!(raw_resp.headers.get("x-content-type-options").is_none());
         assert!(raw_resp.headers.get("strict-transport-security").is_none());
+    }
+
+    #[test]
+    fn inspect_response_body_leaks_handles_truncated_utf8_tail() {
+        let mut payload = b"key=sk-proj-1234567890abcdefghijklmnop ".to_vec();
+        // Append incomplete 2-byte UTF-8 lead byte (simulating slice at max_inspect_bytes).
+        payload.push(0xC3);
+        let ids = inspect_response_body_leaks(&mut payload, true);
+        assert!(ids.contains(&"resp-leak-api-key"), "ids={ids:?}");
+    }
+
+    #[test]
+    fn decode_compressed_body_aborts_on_limit_without_failing() {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+        let big = vec![b'A'; 4096];
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&big).unwrap();
+        let compressed = enc.finish().unwrap();
+        let decoded = decode_compressed_body(&compressed, ResponseEncoding::Gzip, 128, true)
+            .expect("limit truncation must return prefix, not None");
+        assert_eq!(decoded.len(), 128);
+        assert!(decoded.iter().all(|&b| b == b'A'));
+    }
+
+    #[test]
+    fn sanitize_strips_xff_from_untrusted_peer() {
+        let mut req = RequestHeader::build("GET", b"/", None).unwrap();
+        req.insert_header("X-Forwarded-For", "1.2.3.4").unwrap();
+        sanitize_upstream_request_headers(&mut req, &RequestHeadersSettings::default(), false);
+        assert!(req.headers.get("x-forwarded-for").is_none());
+    }
+
+    #[test]
+    fn negotiate_compression_prefers_brotli_and_respects_q0() {
+        let mut settings = CompressionSettings {
+            enabled: true,
+            gzip: true,
+            brotli: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            negotiate_compression(Some("gzip, deflate, br"), &settings),
+            Some(CompressionEncoding::Brotli)
+        );
+        assert_eq!(
+            negotiate_compression(Some("br;q=0, gzip;q=0.8"), &settings),
+            Some(CompressionEncoding::Gzip)
+        );
+        assert_eq!(
+            negotiate_compression(Some("gzip;q=0, br;q=0"), &settings),
+            None
+        );
+        settings.brotli = false;
+        assert_eq!(
+            negotiate_compression(Some("br, gzip"), &settings),
+            Some(CompressionEncoding::Gzip)
+        );
+        settings.enabled = false;
+        assert_eq!(negotiate_compression(Some("br, gzip"), &settings), None);
+    }
+
+    #[test]
+    fn response_body_encoder_roundtrips_gzip_and_brotli() {
+        let sample = b"hello rwaf compression roundtrip! ".repeat(40);
+        for (enc_kind, dec_kind) in [
+            (CompressionEncoding::Gzip, ResponseEncoding::Gzip),
+            (CompressionEncoding::Brotli, ResponseEncoding::Brotli),
+        ] {
+            let mut encoder = ResponseBodyEncoder::new(enc_kind);
+            let mut compressed = encoder.feed(&sample[..100]);
+            compressed.extend_from_slice(&encoder.feed(&sample[100..]));
+            compressed.extend_from_slice(&encoder.finish());
+            assert!(!compressed.is_empty());
+            assert!(compressed.len() < sample.len());
+            let decoded =
+                decode_compressed_body(&compressed, dec_kind, sample.len() + 64, false).unwrap();
+            assert_eq!(decoded, sample);
+        }
+    }
+
+    #[test]
+    fn custom_headers_and_cors_headers_apply_cleanly() {
+        use crate::state::HeaderRule;
+        let cfg = CustomHeadersConfig {
+            set_request_headers: vec![HeaderRule {
+                name: "X-Edge".to_string(),
+                value: "rwaf".to_string(),
+            }],
+            remove_request_headers: vec!["X-Remove-Me".to_string()],
+            set_response_headers: vec![HeaderRule {
+                name: "X-Served-By".to_string(),
+                value: "edge-1".to_string(),
+            }],
+            remove_response_headers: vec!["X-Powered-By".to_string()],
+        };
+        let mut req = RequestHeader::build("GET", b"/", None).unwrap();
+        req.insert_header("X-Remove-Me", "secret").unwrap();
+        apply_custom_request_headers(&mut req, &cfg).unwrap();
+        assert!(req.headers.get("x-remove-me").is_none());
+        assert_eq!(
+            req.headers.get("x-edge").and_then(|v| v.to_str().ok()),
+            Some("rwaf")
+        );
+
+        let mut resp = ResponseHeader::build(200, None).unwrap();
+        resp.insert_header("X-Powered-By", "php").unwrap();
+        apply_custom_response_headers(&mut resp, &cfg).unwrap();
+        assert!(resp.headers.get("x-powered-by").is_none());
+        assert_eq!(
+            resp.headers
+                .get("x-served-by")
+                .and_then(|v| v.to_str().ok()),
+            Some("edge-1")
+        );
+
+        let cors = CorsConfig {
+            enabled: true,
+            allowed_origins: vec!["https://app.example.com".to_string()],
+            allowed_methods: vec!["GET".to_string(), "POST".to_string()],
+            allowed_headers: vec!["Authorization".to_string()],
+            expose_headers: vec!["X-Request-Id".to_string()],
+            allow_credentials: true,
+            max_age_secs: Some(600),
+        };
+        assert_eq!(
+            match_cors_origin("https://app.example.com", &cors),
+            Some("https://app.example.com")
+        );
+        assert_eq!(match_cors_origin("https://evil.example.com", &cors), None);
+
+        let mut preflight = ResponseHeader::build(204, None).unwrap();
+        apply_cors_headers(&mut preflight, "https://app.example.com", &cors, true).unwrap();
+        assert_eq!(
+            preflight
+                .headers
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("https://app.example.com")
+        );
+        assert_eq!(
+            preflight
+                .headers
+                .get("access-control-allow-credentials")
+                .and_then(|v| v.to_str().ok()),
+            Some("true")
+        );
+        assert_eq!(
+            preflight
+                .headers
+                .get("access-control-max-age")
+                .and_then(|v| v.to_str().ok()),
+            Some("600")
+        );
+        assert_eq!(
+            preflight
+                .headers
+                .get("access-control-allow-methods")
+                .and_then(|v| v.to_str().ok()),
+            Some("GET, POST")
+        );
+    }
+
+    #[test]
+    fn compiled_leak_rules_support_custom_patterns_and_disable_builtins() {
+        let settings = ResponseInspectionSettings {
+            disabled_builtin_rules: vec![RESPONSE_LEAK_API_KEY_ID.to_string()],
+            custom_rules: vec![crate::state::CustomLeakRule {
+                id: "leak-secret-id".to_string(),
+                name: "Secret ID".to_string(),
+                pattern: r"SEC-[0-9]{6}".to_string(),
+                enabled: true,
+            }],
+            ..Default::default()
+        };
+        let compiled = CompiledLeakRules::from_settings(&settings).unwrap();
+        let mut body = b"api=sk-proj-1234567890abcdefghijklmnop id=SEC-123456".to_vec();
+        let ids = inspect_response_body_leaks_with_rules(&mut body, true, &compiled);
+        assert!(!ids.iter().any(|id| id == RESPONSE_LEAK_API_KEY_ID));
+        assert!(ids.iter().any(|id| id == "leak-secret-id"));
+        let masked = String::from_utf8(body).unwrap();
+        assert!(masked.contains("**********"));
+        assert!(!masked.contains("SEC-123456"));
     }
 }

@@ -9,10 +9,10 @@
 //! [`CrsImportReport::skipped`] with the source line and reason instead of
 //! being silently approximated.
 
-use crate::config::{RuleConfig, RuleKind, RuleTarget};
+use crate::config::{ChainCondition, RuleConfig, RuleKind, RuleTarget};
 use crate::normalize::Transform;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CrsSkippedLine {
@@ -30,23 +30,124 @@ pub struct CrsImportReport {
 /// Parses supported OWASP CRS / ModSecurity `SecRule` directives into native
 /// WAF rule configuration. Returns per-line diagnostics for skipped content.
 pub fn import_crs(content: &str) -> CrsImportReport {
+    let empty = HashMap::new();
+    import_crs_with_data(content, &empty)
+}
+
+/// Parses supported OWASP CRS / ModSecurity `SecRule` directives with optional
+/// companion `.data` files (for `@pmFromFile`), chained rules (`chain`),
+/// `SecRuleRemoveById`, and `SecRuleUpdateActionById`.
+pub fn import_crs_with_data(
+    content: &str,
+    data_files: &HashMap<String, String>,
+) -> CrsImportReport {
     let mut report = CrsImportReport {
         imported: 0,
         skipped: Vec::new(),
         rules: Vec::new(),
     };
     let mut seen_ids: HashSet<String> = HashSet::new();
-    let mut chain_skip_active = false;
+    let mut pending_chain: Option<(usize, RuleConfig, bool)> = None;
     let logical_lines = logical_directive_lines(content);
+
+    let flush_broken_chain = |pending: &mut Option<(usize, RuleConfig, bool)>,
+                              skipped: &mut Vec<CrsSkippedLine>| {
+        if let Some((start_line, _, _)) = pending.take() {
+            skipped.push(CrsSkippedLine {
+                line: start_line,
+                reason: "chained SecRule missing continuation directive".to_string(),
+            });
+        }
+    };
 
     for (line_no, raw_line) in logical_lines {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
+        if let Some(rest) = line.strip_prefix("SecRuleRemoveById") {
+            flush_broken_chain(&mut pending_chain, &mut report.skipped);
+            let args = rest.trim();
+            let mut removed_any = false;
+            for token in args.split_whitespace() {
+                let tok = strip_single_quotes(token);
+                if let Some((a, b)) = tok.split_once('-')
+                    && let (Ok(start), Ok(end)) = (a.parse::<u32>(), b.parse::<u32>())
+                    && start <= end
+                {
+                    report
+                        .rules
+                        .retain(|r| !r.crs_id.is_some_and(|id| (start..=end).contains(&id)));
+                    removed_any = true;
+                } else if let Ok(id) = tok.parse::<u32>() {
+                    report.rules.retain(|r| r.crs_id != Some(id));
+                    removed_any = true;
+                }
+            }
+            if !removed_any {
+                report.skipped.push(CrsSkippedLine {
+                    line: line_no,
+                    reason: "SecRuleRemoveById had no valid numeric id or range".to_string(),
+                });
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("SecRuleUpdateActionById") {
+            flush_broken_chain(&mut pending_chain, &mut report.skipped);
+            let Some(tokens) = split_directive_args(rest.trim_start()) else {
+                report.skipped.push(CrsSkippedLine {
+                    line: line_no,
+                    reason: "unbalanced quotes in SecRuleUpdateActionById".to_string(),
+                });
+                continue;
+            };
+            if tokens.len() < 2 {
+                report.skipped.push(CrsSkippedLine {
+                    line: line_no,
+                    reason: "SecRuleUpdateActionById requires id and actions".to_string(),
+                });
+                continue;
+            }
+            let Ok(target_id) = tokens[0].trim().parse::<u32>() else {
+                report.skipped.push(CrsSkippedLine {
+                    line: line_no,
+                    reason: format!("invalid id '{}' in SecRuleUpdateActionById", tokens[0]),
+                });
+                continue;
+            };
+            match parse_actions(&tokens[1]) {
+                Ok(updated) => {
+                    if let Some(rule) = report
+                        .rules
+                        .iter_mut()
+                        .find(|r| r.crs_id == Some(target_id))
+                    {
+                        if let Some(score) = updated.severity_score {
+                            rule.score = score;
+                        }
+                        if let Some(pl) = updated.paranoia_level() {
+                            rule.paranoia_level = Some(pl);
+                        }
+                    } else {
+                        report.skipped.push(CrsSkippedLine {
+                            line: line_no,
+                            reason: format!(
+                                "SecRuleUpdateActionById target {target_id} not found in batch"
+                            ),
+                        });
+                    }
+                }
+                Err(reason) => report.skipped.push(CrsSkippedLine {
+                    line: line_no,
+                    reason,
+                }),
+            }
+            continue;
+        }
         if let Some(rest) = line.strip_prefix("SecRule") {
             if rest.is_empty() || !(rest.starts_with(char::is_whitespace) || rest.starts_with('"'))
             {
+                flush_broken_chain(&mut pending_chain, &mut report.skipped);
                 report.skipped.push(CrsSkippedLine {
                     line: line_no,
                     reason: "malformed SecRule directive".to_string(),
@@ -57,6 +158,7 @@ pub fn import_crs(content: &str) -> CrsImportReport {
             let tokens = match split_directive_args(rest) {
                 Some(tokens) => tokens,
                 None => {
+                    flush_broken_chain(&mut pending_chain, &mut report.skipped);
                     report.skipped.push(CrsSkippedLine {
                         line: line_no,
                         reason: "unbalanced quotes in SecRule directive".to_string(),
@@ -65,6 +167,7 @@ pub fn import_crs(content: &str) -> CrsImportReport {
                 }
             };
             if tokens.len() < 3 {
+                flush_broken_chain(&mut pending_chain, &mut report.skipped);
                 report.skipped.push(CrsSkippedLine {
                     line: line_no,
                     reason: "SecRule requires target, operator, and action arguments".to_string(),
@@ -78,31 +181,98 @@ pub fn import_crs(content: &str) -> CrsImportReport {
             let actions = match parse_actions(actions_raw) {
                 Ok(actions) => actions,
                 Err(reason) => {
-                    report.skipped.push(CrsSkippedLine {
-                        line: line_no,
-                        reason,
-                    });
+                    if let Some((start_line, _, _)) = pending_chain.take() {
+                        report.skipped.push(CrsSkippedLine {
+                            line: start_line,
+                            reason: format!("chained SecRule failed: {reason}"),
+                        });
+                    } else {
+                        report.skipped.push(CrsSkippedLine {
+                            line: line_no,
+                            reason,
+                        });
+                    }
                     continue;
                 }
             };
 
-            if chain_skip_active {
-                chain_skip_active = actions.has_chain;
-                report.skipped.push(CrsSkippedLine {
-                    line: line_no,
-                    reason: "chained SecRule continuation is not supported".to_string(),
-                });
-                continue;
+            // Continuation of an active chained SecRule (only the starter carries `id:`).
+            if let Some((start_line, mut starter, broken)) = pending_chain.take() {
+                if actions.id.is_some() {
+                    report.skipped.push(CrsSkippedLine {
+                        line: start_line,
+                        reason: "chained SecRule missing valid continuation (next SecRule defines an id)".to_string(),
+                    });
+                } else {
+                    if broken || actions.unsupported_reason().is_some() {
+                        if actions.has_chain {
+                            pending_chain = Some((start_line, starter, true));
+                        } else {
+                            report.skipped.push(CrsSkippedLine {
+                                line: line_no,
+                                reason: actions
+                                    .unsupported_reason()
+                                    .unwrap_or_else(|| "chained SecRule skipped".to_string()),
+                            });
+                        }
+                        continue;
+                    }
+                    let target = match map_variables(targets) {
+                        Ok(target) => target,
+                        Err(reason) => {
+                            if actions.has_chain {
+                                pending_chain = Some((start_line, starter, true));
+                            }
+                            report.skipped.push(CrsSkippedLine {
+                                line: line_no,
+                                reason: format!("chained SecRule: {reason}"),
+                            });
+                            continue;
+                        }
+                    };
+                    let (kind, pattern, negate) = match parse_chain_operator(operator, data_files) {
+                        Ok(parsed) => parsed,
+                        Err(reason) => {
+                            if actions.has_chain {
+                                pending_chain = Some((start_line, starter, true));
+                            }
+                            report.skipped.push(CrsSkippedLine {
+                                line: line_no,
+                                reason: format!("chained SecRule: {reason}"),
+                            });
+                            continue;
+                        }
+                    };
+                    if let Err(reason) = validate_pattern(kind, &pattern) {
+                        if actions.has_chain {
+                            pending_chain = Some((start_line, starter, true));
+                        }
+                        report.skipped.push(CrsSkippedLine {
+                            line: line_no,
+                            reason: format!("chained SecRule: {reason}"),
+                        });
+                        continue;
+                    }
+                    starter.chain.push(ChainCondition {
+                        kind,
+                        target,
+                        pattern,
+                        transforms: actions.transforms,
+                        negate,
+                    });
+                    if actions.has_chain {
+                        pending_chain = Some((start_line, starter, false));
+                    } else {
+                        report.rules.push(starter);
+                    }
+                    continue;
+                }
             }
-            if actions.has_chain {
-                chain_skip_active = true;
-                report.skipped.push(CrsSkippedLine {
-                    line: line_no,
-                    reason: "chained SecRule directives are not supported".to_string(),
-                });
-                continue;
-            }
+
             if let Some(reason) = actions.unsupported_reason() {
+                if actions.has_chain {
+                    pending_chain = Some((line_no, RuleConfig::default(), true));
+                }
                 report.skipped.push(CrsSkippedLine {
                     line: line_no,
                     reason,
@@ -113,6 +283,9 @@ pub fn import_crs(content: &str) -> CrsImportReport {
             let id = match actions.id {
                 Some(id) => id,
                 None => {
+                    if actions.has_chain {
+                        pending_chain = Some((line_no, RuleConfig::default(), true));
+                    }
                     report.skipped.push(CrsSkippedLine {
                         line: line_no,
                         reason: "SecRule is missing a numeric id action".to_string(),
@@ -122,6 +295,9 @@ pub fn import_crs(content: &str) -> CrsImportReport {
             };
             let rule_id = format!("crs-{id}");
             if !seen_ids.insert(rule_id.clone()) {
+                if actions.has_chain {
+                    pending_chain = Some((line_no, RuleConfig::default(), true));
+                }
                 report.skipped.push(CrsSkippedLine {
                     line: line_no,
                     reason: format!("duplicate CRS rule id {id}"),
@@ -132,6 +308,9 @@ pub fn import_crs(content: &str) -> CrsImportReport {
             let target = match map_variables(targets) {
                 Ok(target) => target,
                 Err(reason) => {
+                    if actions.has_chain {
+                        pending_chain = Some((line_no, RuleConfig::default(), true));
+                    }
                     report.skipped.push(CrsSkippedLine {
                         line: line_no,
                         reason,
@@ -139,9 +318,12 @@ pub fn import_crs(content: &str) -> CrsImportReport {
                     continue;
                 }
             };
-            let (kind, pattern) = match parse_operator(operator) {
+            let (kind, pattern) = match parse_operator(operator, data_files) {
                 Ok(parsed) => parsed,
                 Err(reason) => {
+                    if actions.has_chain {
+                        pending_chain = Some((line_no, RuleConfig::default(), true));
+                    }
                     report.skipped.push(CrsSkippedLine {
                         line: line_no,
                         reason,
@@ -150,6 +332,9 @@ pub fn import_crs(content: &str) -> CrsImportReport {
                 }
             };
             if let Err(reason) = validate_pattern(kind, &pattern) {
+                if actions.has_chain {
+                    pending_chain = Some((line_no, RuleConfig::default(), true));
+                }
                 report.skipped.push(CrsSkippedLine {
                     line: line_no,
                     reason,
@@ -160,7 +345,7 @@ pub fn import_crs(content: &str) -> CrsImportReport {
             let category = actions.category();
             let paranoia_level = actions.paranoia_level().unwrap_or(1);
             let score = actions.score();
-            report.rules.push(RuleConfig {
+            let rule = RuleConfig {
                 id: rule_id,
                 category,
                 kind,
@@ -170,18 +355,23 @@ pub fn import_crs(content: &str) -> CrsImportReport {
                 paranoia_level: Some(paranoia_level),
                 transforms: actions.transforms,
                 crs_id: Some(id),
-            });
+                chain: Vec::new(),
+            };
+            if actions.has_chain {
+                pending_chain = Some((line_no, rule, false));
+            } else {
+                report.rules.push(rule);
+            }
             continue;
         }
 
+        flush_broken_chain(&mut pending_chain, &mut report.skipped);
         if let Some(directive) = line.split_whitespace().next() {
             let reason = match directive {
                 "SecAction"
                 | "SecDefaultAction"
                 | "SecMarker"
                 | "SecRuleUpdateTargetById"
-                | "SecRuleUpdateActionById"
-                | "SecRuleRemoveById"
                 | "SecRuleRemoveByTag"
                 | "SecRuleRemoveByMsg"
                 | "SecRuleRemoveByMetadata"
@@ -200,6 +390,7 @@ pub fn import_crs(content: &str) -> CrsImportReport {
         }
     }
 
+    flush_broken_chain(&mut pending_chain, &mut report.skipped);
     report.imported = report.rules.len();
     report
 }
@@ -434,11 +625,18 @@ fn parse_actions(raw: &str) -> Result<ParsedActions, String> {
                 actions.has_unsupported =
                     Some(format!("action '{key}' has no safe native equivalent"));
             }
+            "phase" => {
+                let phase = value.trim().to_ascii_lowercase();
+                if matches!(phase.as_str(), "3" | "4" | "response") {
+                    actions.has_unsupported =
+                        Some(format!("response phase '{value}' is not supported"));
+                }
+            }
             // Known metadata / scoring / logging actions with no direct effect
-            // on our native rule evaluation.
-            "phase" | "msg" | "rev" | "ver" | "status" | "log" | "nolog" | "auditlog"
-            | "noauditlog" | "deny" | "block" | "drop" | "pass" | "capture" | "multimatch"
-            | "setvar" | "expirevar" | "requestbodyaccess" => {}
+            // on our native anomaly-scoring rule evaluation.
+            "msg" | "rev" | "ver" | "status" | "log" | "nolog" | "auditlog" | "noauditlog"
+            | "deny" | "block" | "drop" | "pass" | "capture" | "multimatch" | "setvar"
+            | "expirevar" | "requestbodyaccess" => {}
             _ => {}
         }
     }
@@ -499,8 +697,28 @@ fn regex_escape_literal(input: &str) -> String {
     out
 }
 
-fn parse_operator(raw: &str) -> Result<(RuleKind, String), String> {
+fn parse_chain_operator(
+    raw: &str,
+    data_files: &HashMap<String, String>,
+) -> Result<(RuleKind, String, bool), String> {
     let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('!') {
+        let (kind, pattern) = parse_operator(rest, data_files)?;
+        Ok((kind, pattern, true))
+    } else {
+        let (kind, pattern) = parse_operator(trimmed, data_files)?;
+        Ok((kind, pattern, false))
+    }
+}
+
+fn parse_operator(
+    raw: &str,
+    data_files: &HashMap<String, String>,
+) -> Result<(RuleKind, String), String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('!') {
+        return Err("negated operators ('!') are not supported".to_string());
+    }
     let (operator, argument) = if let Some(rest) = trimmed.strip_prefix('@') {
         match rest.find(char::is_whitespace) {
             Some(pos) => (&rest[..pos], rest[pos..].trim_start()),
@@ -532,10 +750,16 @@ fn parse_operator(raw: &str) -> Result<(RuleKind, String), String> {
                 format!(r"\b{}\b", regex_escape_literal(argument)),
             ))
         }
-        "streq" | "strmatch" => Ok((
+        "streq" => Ok((
             RuleKind::Regex,
             format!("^{}$", regex_escape_literal(argument)),
         )),
+        "strmatch" => {
+            if argument.trim().is_empty() {
+                return Err("@strmatch operator requires a pattern".to_string());
+            }
+            Ok((RuleKind::Literal, argument.to_string()))
+        }
         "beginswith" => Ok((
             RuleKind::Regex,
             format!("^{}", regex_escape_literal(argument)),
@@ -555,7 +779,30 @@ fn parse_operator(raw: &str) -> Result<(RuleKind, String), String> {
             Ok((RuleKind::Regex, format!("(?:{})", words.join("|"))))
         }
         "pmfromfile" => {
-            Err("@pmFromFile is not supported (inline data files are not read)".to_string())
+            let file_name = argument.trim();
+            if file_name.is_empty() {
+                return Err("@pmFromFile requires a filename".to_string());
+            }
+            let base_name = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+            let Some(data) = data_files
+                .get(file_name)
+                .or_else(|| data_files.get(base_name))
+            else {
+                return Err(format!(
+                    "@pmFromFile data file '{file_name}' was not provided"
+                ));
+            };
+            let words: Vec<String> = data
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .take(512)
+                .map(regex_escape_literal)
+                .collect();
+            if words.is_empty() {
+                return Err(format!("@pmFromFile data file '{file_name}' is empty"));
+            }
+            Ok((RuleKind::Regex, format!("(?:{})", words.join("|"))))
         }
         "detectsqli" | "detectxss" => Err(format!(
             "@{operator} (libinjection) is not supported; rely on built-in sqli/xss rules"
@@ -642,8 +889,9 @@ SecRule ARGS "@rx foo" "id:8,deny"
 SecRule ARGS "@rx foo" "id:8,deny"
 "#;
         let report = import_crs(input);
-        assert_eq!(report.imported, 1, "{:?}", report.rules);
-        assert_eq!(report.rules[0].id, "crs-8");
+        assert_eq!(report.imported, 2, "{:?}", report.rules);
+        assert!(report.rules.iter().any(|r| r.id == "crs-2"));
+        assert!(report.rules.iter().any(|r| r.id == "crs-8"));
         let reasons: Vec<&str> = report.skipped.iter().map(|s| s.reason.as_str()).collect();
         assert!(reasons.iter().any(|r| r.contains("chained")));
         assert!(reasons.iter().any(|r| r.contains("unsupported variable")));
@@ -681,5 +929,59 @@ SecRule ARGS|REQUEST_HEADERS "@rx y" "id:15,deny"
         assert_eq!(report.rules[3].target, RuleTarget::Headers);
         assert_eq!(report.rules[4].target, RuleTarget::Path);
         assert_eq!(report.rules[5].target, RuleTarget::Any);
+    }
+
+    #[test]
+    fn skips_negated_operators_response_phases_and_fixes_strmatch() {
+        let report = import_crs(
+            r#"
+SecRule REQUEST_URI "!@rx ^/health" "id:100,deny"
+SecRule RESPONSE_BODY "@rx error" "id:101,phase:4,deny"
+SecRule QUERY_STRING "@strmatch needle" "id:103,phase:2,deny"
+"#,
+        );
+        assert_eq!(report.imported, 1, "{:?}", report.skipped);
+        assert_eq!(report.skipped.len(), 2);
+        assert_eq!(report.rules[0].kind, RuleKind::Literal);
+        assert_eq!(report.rules[0].pattern, "needle");
+    }
+
+    #[test]
+    fn imports_chained_rules_pm_from_file_update_remove_and_new_transforms() {
+        let mut data_files = HashMap::new();
+        data_files.insert(
+            "bad-agents.data".to_string(),
+            "# comment\nbadbot\nscrapezilla\n".to_string(),
+        );
+        let input = r#"
+SecRule REQUEST_URI "@beginsWith /admin" "id:200,phase:2,chain,deny,severity:'ERROR',t:normalizePathWin"
+SecRule REQUEST_HEADERS:User-Agent "!@pmFromFile bad-agents.data" "t:cmdLine"
+SecRule ARGS "@rx secret" "id:201,phase:2,deny,t:base64Decode,t:hexDecode"
+SecRule ARGS "@rx temp" "id:202,phase:2,deny"
+SecRuleUpdateActionById 200 "severity:'CRITICAL',paranoia-level:2"
+SecRuleRemoveById 202
+SecRule ARGS "@pmFromFile missing.data" "id:203,phase:2,deny"
+"#;
+        let report = import_crs_with_data(input, &data_files);
+        assert_eq!(
+            report.imported, 2,
+            "rules={:?} skipped={:?}",
+            report.rules, report.skipped
+        );
+        let r200 = report.rules.iter().find(|r| r.crs_id == Some(200)).unwrap();
+        assert_eq!(r200.chain.len(), 1);
+        assert!(r200.chain[0].negate);
+        assert!(r200.chain[0].pattern.contains("badbot"));
+        assert_eq!(r200.score, 10);
+        assert_eq!(r200.paranoia_level, Some(2));
+        assert!(r200.transforms.contains(&"normalize_path_win".to_string()));
+        assert!(r200.chain[0].transforms.contains(&"cmd_line".to_string()));
+        assert!(report.rules.iter().all(|r| r.crs_id != Some(202)));
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|s| s.reason.contains("@pmFromFile"))
+        );
     }
 }
