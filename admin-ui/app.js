@@ -4789,22 +4789,78 @@
     function renderAnalytics(analytics) {
       clear(analyticsSlot);
       if (!analytics) return;
+      const SVG_NS = "http://www.w3.org/2000/svg";
+      function svgEl(tag, attrs, ...children) {
+        const node = document.createElementNS(SVG_NS, tag);
+        if (attrs) {
+          for (const [k, v] of Object.entries(attrs)) {
+            if (v !== null && v !== undefined && v !== false) node.setAttribute(k, String(v));
+          }
+        }
+        for (const ch of children) {
+          if (ch) node.appendChild(ch);
+        }
+        return node;
+      }
       const buckets = Array.isArray(analytics.buckets) ? analytics.buckets : [];
-      const maxTotal = buckets.reduce((max, bucket) => Math.max(max, bucket.total || 0), 0) || 1;
-      const bars = buckets.map((bucket) => {
+      const peakTotal = buckets.reduce((max, bucket) => Math.max(max, bucket.total || 0), 0);
+      const scaleMax = peakTotal || 1;
+      const count = Math.max(buckets.length, 1);
+      const slotW = 600 / count;
+      const barW = Math.max(2, slotW - 2.5);
+      const svg = svgEl("svg", {
+        class: "log-chart-svg",
+        viewBox: "0 0 600 100",
+        preserveAspectRatio: "none",
+        role: "img",
+        "aria-label": t("Traffic per minute (last 60 minutes)"),
+      });
+      for (const y of [25, 50, 75]) {
+        svg.appendChild(
+          svgEl("line", { class: "log-svg-grid", x1: "0", y1: y, x2: "600", y2: y })
+        );
+      }
+      buckets.forEach((bucket, idx) => {
         const total = bucket.total || 0;
         const blocked = bucket.blocked || 0;
-        const totalPct = Math.round((total / maxTotal) * 100);
-        const blockedPct = Math.round((blocked / maxTotal) * 100);
+        const x = (idx * slotW + 1.25).toFixed(2);
+        const slotX = (idx * slotW).toFixed(2);
         const label = `${formatLogTime(bucket.minute_start)} — total ${total}, blocked ${blocked}`;
-        const bar = el("div", { class: "log-bar", title: label, "aria-label": label });
-        if (totalPct > 0) {
-          bar.appendChild(el("span", { class: "log-bar-total", style: `height:${totalPct}%` }));
+        const titleNode = document.createElementNS(SVG_NS, "title");
+        titleNode.textContent = label;
+        const g = svgEl(
+          "g",
+          { class: "log-svg-bar" },
+          titleNode,
+          svgEl("rect", { class: "log-svg-hit", x: slotX, y: "0", width: slotW.toFixed(2), height: "100" })
+        );
+        if (total > 0) {
+          const totalH = Math.max(3, Math.round((total / scaleMax) * 96));
+          g.appendChild(
+            svgEl("rect", {
+              class: "log-svg-total",
+              x,
+              y: String(100 - totalH),
+              width: barW.toFixed(2),
+              height: String(totalH),
+              rx: "1",
+            })
+          );
         }
-        if (blockedPct > 0) {
-          bar.appendChild(el("span", { class: "log-bar-blocked", style: `height:${blockedPct}%` }));
+        if (blocked > 0) {
+          const blockedH = Math.max(3, Math.round((blocked / scaleMax) * 96));
+          g.appendChild(
+            svgEl("rect", {
+              class: "log-svg-blocked",
+              x,
+              y: String(100 - blockedH),
+              width: barW.toFixed(2),
+              height: String(blockedH),
+              rx: "1",
+            })
+          );
         }
-        return bar;
+        svg.appendChild(g);
       });
       const firstBucket = buckets.length ? buckets[0].minute_start : null;
       const lastBucket = buckets.length ? buckets[buckets.length - 1].minute_start : null;
@@ -4823,11 +4879,12 @@
               el("span", null, el("i", { class: "legend-blocked" }), "Blocked")
             )
           ),
-          el("div", { class: "log-chart" }, bars),
+          el("div", { class: "log-chart" }, svg),
           el(
             "div",
             { class: "log-chart-axis" },
             el("span", { text: firstBucket != null ? formatLogTime(firstBucket) : "—" }),
+            el("span", { text: `max ${peakTotal}/min` }),
             el("span", { text: lastBucket != null ? formatLogTime(lastBucket) : "—" })
           )
         )
@@ -4945,10 +5002,9 @@
               entry.bot_name
                 ? (() => {
                     const chip = document.createElement("span");
-                    chip.className = `badge ${botCategoryBadgeClass(entry.bot_category)}`;
+                    chip.className = `badge log-bot-chip ${botCategoryBadgeClass(entry.bot_category)}`;
                     chip.textContent = entry.bot_name;
                     chip.title = entry.bot_category || "bot";
-                    chip.style.marginTop = "4px";
                     return chip;
                   })()
                 : null

@@ -1,6 +1,15 @@
 # rwaf Roadmap
 
-Status as of v0.14.6 (2027-01-01).
+Status as of v0.14.7 (2027-01-01).
+
+## Completed in v0.14.7 — CSP-Safe SVG Traffic Chart
+
+- [x] **60-minute traffic chart (`admin-ui/app.js`, `admin-ui/styles.css`):**
+  replaced inline `style="height:...%"` bars blocked by strict
+  `Content-Security-Policy: style-src 'self'` with pure inline SVG `<rect>`
+  bars (gridlines, hover tooltips, `max <peak>/min` axis scale, matching legend
+  colors) and moved `chip.style.marginTop` into `.log-bot-chip` (zero inline
+  styles across `admin-ui/`).
 
 ## Completed in v0.14.6 — Admin UI Table & Header Actions Layout Fix
 

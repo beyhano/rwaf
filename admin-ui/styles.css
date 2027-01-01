@@ -2313,15 +2313,53 @@ button.stat-card-link:active {
 }
 
 .log-chart {
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-  height: 110px;
-  padding: var(--space-2);
+  height: 112px;
+  padding: 6px;
   border: 1px solid var(--line);
+  border-radius: var(--radius);
   background:
-    linear-gradient(180deg, rgba(255, 180, 84, 0.06), transparent 55%),
+    linear-gradient(180deg, rgba(255, 180, 84, 0.05), transparent 55%),
     var(--bg);
+}
+
+.log-chart-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.log-svg-grid {
+  stroke: var(--line);
+  stroke-width: 0.6;
+  stroke-dasharray: 2 3;
+}
+
+.log-svg-hit {
+  fill: transparent;
+}
+
+.log-svg-total {
+  fill: var(--accent);
+  opacity: 0.9;
+  transition: opacity var(--motion-fast) var(--ease), fill var(--motion-fast) var(--ease);
+}
+
+.log-svg-blocked {
+  fill: var(--danger);
+  opacity: 0.95;
+}
+
+.log-svg-bar:hover .log-svg-hit {
+  fill: rgba(255, 180, 84, 0.07);
+}
+
+.log-svg-bar:hover .log-svg-total {
+  fill: var(--accent-strong);
+  opacity: 1;
+}
+
+.log-bot-chip {
+  margin-top: 4px;
 }
 
 .log-chart-head {
@@ -2359,47 +2397,11 @@ button.stat-card-link:active {
 }
 
 .log-chart-legend .legend-total {
-  background: linear-gradient(180deg, #ffd08a, #ffb454);
+  background: var(--accent);
 }
 
 .log-chart-legend .legend-blocked {
-  background: linear-gradient(180deg, #8f1d1d, #5c0f0f);
-}
-
-.log-bar {
-  position: relative;
-  flex: 1 1 0;
-  min-width: 2px;
-  height: 100%;
-}
-
-.log-bar-total {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: block;
-  border-radius: 1px 1px 0 0;
-  background: linear-gradient(180deg, #ffe0b0 0%, #ffc87a 40%, #ffb454 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  opacity: 0.92;
-  transition: filter var(--motion-fast) var(--ease);
-}
-
-.log-bar-blocked {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: block;
-  z-index: 1;
-  border-radius: 1px 1px 0 0;
-  background: linear-gradient(180deg, #a82424 0%, #7a1212 60%, #520b0b 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-}
-
-.log-bar:hover .log-bar-total {
-  filter: brightness(1.18);
+  background: var(--danger);
 }
 
 .log-chart-axis {

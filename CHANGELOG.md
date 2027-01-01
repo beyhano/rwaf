@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.14.7] - 2027-01-01
+
+### Fixed
+
+- **60-minute traffic chart blocked by strict CSP (`admin-ui/app.js`,
+  `admin-ui/styles.css`):** replaced inline `style="height:...%"` bar elements
+  (blocked under `Content-Security-Policy: style-src 'self'`) with pure
+  inline SVG `<rect>` bars featuring horizontal gridlines, per-minute hover
+  tooltips, a `max <peak>/min` axis scale label, and matching legend colors.
+  Strict CSP remains unchanged.
+- **Remaining inline style removed (`admin-ui/app.js`):** replaced
+  `chip.style.marginTop = "4px"` on the Logs bot badge with `.log-bot-chip`
+  (zero inline styles left in `admin-ui/app.js` and `admin-ui/index.html`).
+- **Release housekeeping:** version bumped to `0.14.7` across `Cargo.toml`,
+  `Cargo.lock`, `README.md`, `install.sh`, and `roadmap.md`.
+
 ## [0.14.6] - 2027-01-01
 
 ### Fixed
