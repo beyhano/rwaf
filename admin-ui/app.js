@@ -4956,31 +4956,35 @@
             el("td", { class: "mono", text: `${entry.latency_ms != null ? entry.latency_ms : 0} ms` }),
             el(
               "td",
-              { class: "col-actions log-row-actions" },
-              entry.client_ip && entry.client_ip !== "—"
-                ? el("button", {
-                    type: "button",
-                    class: "btn btn-small btn-danger-ghost",
-                    text: "Block IP",
-                    onclick: () => applyIpPolicy(entry.client_ip, "block"),
-                  })
-                : null,
-              entry.client_ip && entry.client_ip !== "—"
-                ? el("button", {
-                    type: "button",
-                    class: "btn btn-small",
-                    text: "Allow IP",
-                    onclick: () => applyIpPolicy(entry.client_ip, "allow"),
-                  })
-                : null,
-              entry.path && String(entry.path).startsWith("/")
-                ? el("button", {
-                    type: "button",
-                    class: "btn btn-small",
-                    text: "Exclude path",
-                    onclick: () => excludePathPolicy(entry.path),
-                  })
-                : null
+              { class: "col-actions" },
+              el(
+                "div",
+                { class: "row-actions log-row-actions" },
+                entry.client_ip && entry.client_ip !== "—"
+                  ? el("button", {
+                      type: "button",
+                      class: "btn btn-small btn-danger-ghost",
+                      text: "Block IP",
+                      onclick: () => applyIpPolicy(entry.client_ip, "block"),
+                    })
+                  : null,
+                entry.client_ip && entry.client_ip !== "—"
+                  ? el("button", {
+                      type: "button",
+                      class: "btn btn-small",
+                      text: "Allow IP",
+                      onclick: () => applyIpPolicy(entry.client_ip, "allow"),
+                    })
+                  : null,
+                entry.path && String(entry.path).startsWith("/")
+                  ? el("button", {
+                      type: "button",
+                      class: "btn btn-small",
+                      text: "Exclude path",
+                      onclick: () => excludePathPolicy(entry.path),
+                    })
+                  : null
+              )
             )
           )
         );
@@ -7447,34 +7451,38 @@
             rawBotEl("td", "mono", b.last_ip || "—"),
             rawBotEl(
               "td",
-              "mono",
+              "mono nowrap",
               b.last_seen_unix ? new Date(b.last_seen_unix * 1000).toLocaleString() : "—"
             ),
             el(
               "td",
-              { class: "col-actions row-actions" },
-              el("button", {
-                type: "button",
-                class: "btn btn-small",
-                text: "Logs",
-                onclick: () => navigate("logs", { search: b.name }),
-              }),
-              el("button", {
-                type: "button",
-                class: "btn btn-small",
-                text: "+ Rule",
-                onclick: () => {
-                  addCustomRuleRow({
-                    id: `bot-${Date.now().toString(36)}`,
-                    name: b.name,
-                    pattern: b.name,
-                    category: b.category || "custom",
-                    action: "block",
-                    enabled: true,
-                  });
-                  customRulesSection.scrollIntoView({ behavior: "smooth", block: "center" });
-                },
-              })
+              { class: "col-actions" },
+              el(
+                "div",
+                { class: "row-actions" },
+                el("button", {
+                  type: "button",
+                  class: "btn btn-small",
+                  text: "Logs",
+                  onclick: () => navigate("logs", { search: b.name }),
+                }),
+                el("button", {
+                  type: "button",
+                  class: "btn btn-small",
+                  text: "+ Rule",
+                  onclick: () => {
+                    addCustomRuleRow({
+                      id: `bot-${Date.now().toString(36)}`,
+                      name: b.name,
+                      pattern: b.name,
+                      category: b.category || "custom",
+                      action: "block",
+                      enabled: true,
+                    });
+                    customRulesSection.scrollIntoView({ behavior: "smooth", block: "center" });
+                  },
+                })
+              )
             )
           )
         );
@@ -10892,7 +10900,7 @@
               el("th", { text: "Users" }),
               el("th", { text: "IP rules" }),
               el("th", { text: "Mode" }),
-              el("th", { text: "Actions" })
+              el("th", { scope: "col", class: "col-actions", text: "Actions" })
             )
           )
         );
@@ -10908,29 +10916,33 @@
               el("td", { text: item.satisfy_any ? t("Any") : t("All") }),
               el(
                 "td",
-                { class: "row-actions" },
-                el("button", { type: "button", class: "btn btn-small", text: "Edit", onclick: () => openAccessListModal(item) }),
-                el("button", {
-                  type: "button",
-                  class: "btn btn-small btn-danger-ghost",
-                  text: "Delete",
-                  onclick: async () => {
-                    const ok = await confirmDialog({
-                      title: "Delete access list",
-                      message: tf("Delete access list '{name}'?", { name: item.name }),
-                      confirmLabel: "Delete",
-                      danger: true,
-                    });
-                    if (!ok) return;
-                    try {
-                      await api(`/api/access-lists/${encodeURIComponent(item.id)}`, { method: "DELETE" });
-                      toast("Access list deleted.", "success");
-                      void loadAccessLists();
-                    } catch (err) {
-                      toast(err.message || t("Failed to delete access list."), "error");
-                    }
-                  },
-                })
+                { class: "col-actions" },
+                el(
+                  "div",
+                  { class: "row-actions" },
+                  el("button", { type: "button", class: "btn btn-small", text: "Edit", onclick: () => openAccessListModal(item) }),
+                  el("button", {
+                    type: "button",
+                    class: "btn btn-small btn-danger-ghost",
+                    text: "Delete",
+                    onclick: async () => {
+                      const ok = await confirmDialog({
+                        title: "Delete access list",
+                        message: tf("Delete access list '{name}'?", { name: item.name }),
+                        confirmLabel: "Delete",
+                        danger: true,
+                      });
+                      if (!ok) return;
+                      try {
+                        await api(`/api/access-lists/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+                        toast("Access list deleted.", "success");
+                        void loadAccessLists();
+                      } catch (err) {
+                        toast(err.message || t("Failed to delete access list."), "error");
+                      }
+                    },
+                  })
+                )
               )
             )
           );
@@ -11045,19 +11057,19 @@
                 null,
                 el("th", { text: "Username" }),
                 el("th", { text: "Role" }),
-                el("th", { text: "Actions" })
+                el("th", { scope: "col", class: "col-actions", text: "Actions" })
               )
             )
           );
           const tbody = el("tbody");
           for (const u of users) {
-            const actions = el(
-              "td",
+            const actionWrap = el(
+              "div",
               { class: "row-actions" },
               el("button", { type: "button", class: "btn btn-small", text: "Edit", onclick: () => openUserModal(u) })
             );
             if (!u.is_primary && u.username !== state.username) {
-              actions.appendChild(
+              actionWrap.appendChild(
                 el("button", {
                   type: "button",
                   class: "btn btn-small btn-danger-ghost",
@@ -11081,6 +11093,7 @@
                 })
               );
             }
+            const actions = el("td", { class: "col-actions" }, actionWrap);
             tbody.appendChild(
               el(
                 "tr",

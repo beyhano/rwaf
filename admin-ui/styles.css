@@ -1151,10 +1151,14 @@ input[type="checkbox"] {
   background: linear-gradient(180deg, var(--surface-raised), transparent);
 }
 
-.panel-head > div {
+.panel-head > div:not(.row-actions) {
   display: grid;
   gap: 2px;
   min-width: 0;
+}
+
+.panel-head > .row-actions {
+  flex-wrap: wrap;
 }
 
 .panel-body {
@@ -1307,8 +1311,14 @@ input[type="checkbox"] {
 
 .row-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .section-head {

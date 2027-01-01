@@ -1,6 +1,15 @@
 # rwaf Roadmap
 
-Status as of v0.14.5 (2027-01-01).
+Status as of v0.14.6 (2027-01-01).
+
+## Completed in v0.14.6 — Admin UI Table & Header Actions Layout Fix
+
+- [x] **Table & panel-header alignment (`admin-ui/styles.css`,
+  `admin-ui/app.js`):** scoped `.panel-head > div:not(.row-actions)` so header
+  button groups stay horizontal; wrapped row action buttons in inner
+  `div.row-actions` inside `<td class="col-actions">` across Observed Bots,
+  Logs, Access Lists, and Admin Users tables; added `col-actions` headers and
+  `.nowrap` on Observed Bots `Last seen`.
 
 ## Completed in v0.14.5 — Bot Classification, Telemetry & Policy Management
 

@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.14.6] - 2027-01-01
+
+### Fixed
+
+- **Stacked panel-header action buttons (`admin-ui/styles.css`):** scoped
+  `.panel-head > div` to `:not(.row-actions)` so header button groups
+  (`Refresh`, `Reset stats`, `Purge cache`) stay horizontal across Observed
+  Bots, Honeypot Activity, and Cache Statistics panels; added `flex-wrap: wrap`
+  on `.panel-head > .row-actions`.
+- **Overlapping table action cells (`admin-ui/app.js`):** stopped placing
+  `row-actions` / `log-row-actions` (`display: flex`) directly on `<td>`
+  elements; wrapped action buttons inside `<td class="col-actions"><div class="row-actions">...</div></td>`
+  across Observed Bots, Logs, Access Lists, and Admin Users tables, added
+  `col-actions` to `Access Lists` and `Admin Users` `<th>` headers, and added
+  `.nowrap` to the Observed Bots `Last seen` cell.
+- **Release housekeeping:** version bumped to `0.14.6` across `Cargo.toml`,
+  `Cargo.lock`, `README.md`, `install.sh`, and `roadmap.md`.
+
 ## [0.14.5] - 2027-01-01
 
 ### Added
