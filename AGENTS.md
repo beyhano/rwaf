@@ -334,7 +334,7 @@ items.
   `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, and
   `node --check admin-ui/app.js` on `ubuntu-latest`, plus `windows-check`
   (`windows-latest`, `cargo test --locked`) and `security-audit`
-  (`rustsec/audit-check@v2`).
+  (`cargo audit` via `taiki-e/install-action@cargo-audit`).
 - `.github/workflows/release.yml` — on pushes to `main`, `v*` tags, and manual dispatch:
   builds release binaries for `x86_64-unknown-linux-gnu`,
   `aarch64-unknown-linux-gnu` (64-bit Raspberry Pi), `armv7-unknown-linux-gnueabihf`
