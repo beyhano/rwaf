@@ -8,6 +8,7 @@ pub mod access_list;
 pub mod acme;
 pub mod admin;
 pub mod alerts;
+pub mod bots;
 pub mod cache;
 pub mod certs;
 pub mod challenges;

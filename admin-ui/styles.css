@@ -2645,6 +2645,61 @@ button.stat-card-link:active {
   background: var(--info-soft);
 }
 
+/* Bot management category badges & policy table */
+.badge-bot-ai {
+  border-color: rgba(192, 132, 252, 0.45);
+  color: #e9d5ff;
+  background: rgba(168, 85, 247, 0.14);
+}
+
+.badge-bot-search {
+  border-color: var(--ok-line);
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.badge-bot-seo {
+  border-color: var(--warn-line);
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.badge-bot-social {
+  border-color: var(--info-line);
+  color: var(--info);
+  background: var(--info-soft);
+}
+
+.badge-bot-monitor {
+  border-color: rgba(45, 212, 191, 0.42);
+  color: #99f6e4;
+  background: rgba(20, 184, 166, 0.12);
+}
+
+.badge-bot-auto {
+  border-color: rgba(251, 146, 60, 0.42);
+  color: #fed7aa;
+  background: rgba(249, 115, 22, 0.12);
+}
+
+.bot-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.bot-policy-table select {
+  min-width: 148px;
+}
+
+.bot-cat-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.72rem;
+  color: var(--text-faint);
+}
+
 .hp-creds-box {
   display: grid;
   gap: var(--space-2);

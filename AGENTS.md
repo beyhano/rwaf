@@ -321,6 +321,7 @@ deferred items.
 | `src/metrics.rs` | Prometheus text exposition renderer for `/metrics` |
 | `src/cache.rs` | Bounded pure-Rust in-memory HTTP response cache (`GET`/`HEAD`, `Cache-Control`, eviction, purge, stats) |
 | `src/access_list.rs` | Reusable host/path access lists (ordered IP/CIDR allow/deny, Argon2 HTTP Basic Auth, `satisfy_any`, header stripping) |
+| `src/bots.rs` | Pure-Rust bot classification (`AhoCorasick`, 8 categories + custom overrides), live policy enforcement, bounded telemetry |
 | `src/web.rs` | Embedded Axum default router + server lifecycle (`spawn_on`, bind errors surfaced cleanly) |
 | `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `i18n.js`, `app.js`, `styles.css`) with Türkçe/English/Deutsch i18n, compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |

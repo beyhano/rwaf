@@ -1,6 +1,21 @@
 # rwaf Roadmap
 
-Status as of v0.14.2 (2027-01-01).
+Status as of v0.14.5 (2027-01-01).
+
+## Completed in v0.14.5 — Bot Classification, Telemetry & Policy Management
+
+- [x] **Bot classification & policy (`src/bots.rs`, `src/state.rs`,
+  `src/proxy.rs`, `src/logs.rs`, `src/metrics.rs`, `src/admin.rs`,
+  `admin-ui/`):** pure-Rust `AhoCorasick` classifier (~100 signatures across
+  8 categories: `ai_crawler`, `search_engine`, `social_preview`, `seo_crawler`,
+  `monitoring`, `security_scanner`, `automation`, `empty_ua`) plus custom
+  override rules checked first, live `ArcSwap` reload, bounded 256-bot
+  telemetry, `allow`/`monitor`/`challenge`/`honeypot` (`bot_honeypot`)/`block`
+  enforcement, `LogEntry`/CSV/`LogAnalytics` bot fields, Prometheus
+  `rwaf_bot_requests_*` metrics, `GET`/`DELETE /api/bots/stats`,
+  `POST /api/bots/test`, `/api/logs?bot_category=...`, dedicated
+  `Bot Management` page (`#bots`) with 3 presets, custom rules editor, and
+  User-Agent tester, plus 30 TR/DE translations.
 
 ## Completed in v0.14.2 — Built-in Honeypot Activity Capture & Live Inspector
 

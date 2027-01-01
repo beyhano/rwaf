@@ -512,6 +512,8 @@ mod tests {
             matched_rules: vec!["sqli-tautology".to_string()],
             latency_ms: 1,
             ja4h: None,
+            bot_category: None,
+            bot_name: None,
         }
     }
 

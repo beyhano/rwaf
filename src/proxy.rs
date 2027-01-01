@@ -2,6 +2,7 @@
 // Copyright 2026 Beyhan Oğur
 use crate::access_list::{AccessDecision, AccessListTable};
 use crate::alerts::AlertManager;
+use crate::bots::BotEngine;
 use crate::cache::{CacheCheck, CachedResponse, ResponseCache};
 use crate::challenges::AcmeChallenges;
 use crate::fingerprint::{FingerprintAction, compute_ja4h, compute_tls_profile};
@@ -333,6 +334,8 @@ pub struct RequestCtx {
     pub ja4h: Option<String>,
     pub strip_auth_header: bool,
     pub cache_status: Option<&'static str>,
+    pub bot_category: Option<crate::state::BotCategory>,
+    pub bot_name: Option<String>,
     pub cache_key: Option<String>,
     pub cache_host: Option<String>,
     pub cache_path: Option<String>,
@@ -468,6 +471,7 @@ pub struct RwafProxy {
     syslog: Arc<SyslogSink>,
     icap: Arc<IcapService>,
     cache: Arc<ResponseCache>,
+    bots: Arc<BotEngine>,
     access_lists: Arc<ArcSwap<AccessListTable>>,
     web_upstream: SocketAddr,
 }
@@ -486,6 +490,7 @@ impl RwafProxy {
         syslog: Arc<SyslogSink>,
         icap: Arc<IcapService>,
         cache: Arc<ResponseCache>,
+        bots: Arc<BotEngine>,
         access_lists: Arc<ArcSwap<AccessListTable>>,
         web_upstream: SocketAddr,
     ) -> Self {
@@ -501,6 +506,7 @@ impl RwafProxy {
             syslog,
             icap,
             cache,
+            bots,
             access_lists,
             web_upstream,
         }
@@ -1204,6 +1210,8 @@ impl ProxyHttp for RwafProxy {
             ja4h: None,
             strip_auth_header: false,
             cache_status: None,
+            bot_category: None,
+            bot_name: None,
             cache_key: None,
             cache_host: None,
             cache_path: None,
@@ -1797,7 +1805,99 @@ impl ProxyHttp for RwafProxy {
         }
 
         let honeypot = self.engine.honeypot();
+        let user_agent_header = session
+            .req_header()
+            .headers
+            .get("user-agent")
+            .and_then(|value| value.to_str().ok());
+        if let Some(bot) = self.bots.evaluate(user_agent_header) {
+            ctx.bot_category = Some(bot.category);
+            ctx.bot_name = Some(bot.name.clone());
+            if !allowlisted {
+                match bot.action {
+                    crate::state::BotAction::Allow => {}
+                    crate::state::BotAction::Monitor => {
+                        ctx.log_action = LogAction::Monitor;
+                        ctx.log_reason = "bot_monitor";
+                    }
+                    crate::state::BotAction::Block => {
+                        log_blocked(&ctx.request_id, client_ip, "bot", 0, &[]);
+                        ctx.blocked = true;
+                        ctx.log_action = LogAction::Block;
+                        ctx.log_reason = "bot";
+                        ctx.block_status = Some(403);
+                        write_block_response(session, 403, "bot", &ctx.request_id).await?;
+                        return Ok(true);
+                    }
+                    crate::state::BotAction::Challenge => {
+                        if self.js_challenge.is_enabled()
+                            && let Some(ip) = client_ip
+                        {
+                            if !self.js_challenge.has_valid_pass_cookie(
+                                cookie_header.as_deref(),
+                                ip,
+                                &host_key,
+                                now_unix,
+                            ) {
+                                let (token, _bits) = self
+                                    .js_challenge
+                                    .issue_challenge_token(ip, &host_key, now_unix);
+                                log_blocked(&ctx.request_id, Some(ip), "bot_challenge", 0, &[]);
+                                ctx.blocked = true;
+                                ctx.log_action = LogAction::Challenge;
+                                ctx.log_reason = "bot_challenge";
+                                ctx.block_status = Some(403);
+                                let chal_cfg = self.js_challenge.settings();
+                                write_js_challenge_response(
+                                    session,
+                                    &chal_cfg,
+                                    &token,
+                                    &redirect_target,
+                                    &ctx.request_id,
+                                )
+                                .await?;
+                                return Ok(true);
+                            }
+                        } else {
+                            log_blocked(&ctx.request_id, client_ip, "bot", 0, &[]);
+                            ctx.blocked = true;
+                            ctx.log_action = LogAction::Block;
+                            ctx.log_reason = "bot";
+                            ctx.block_status = Some(403);
+                            write_block_response(session, 403, "bot", &ctx.request_id).await?;
+                            return Ok(true);
+                        }
+                    }
+                    crate::state::BotAction::Honeypot => {
+                        if honeypot.enabled && engage_honeypot_target(ctx, &honeypot) {
+                            ctx.log_action = LogAction::Honeypot;
+                            ctx.log_reason = "bot_honeypot";
+                            maybe_auto_blacklist(&self.guard, &honeypot, client_ip);
+                            let ip = client_ip_text(client_ip);
+                            tracing::warn!(
+                                request_id = %ctx.request_id,
+                                client_ip = %ip,
+                                bot_name = %bot.name,
+                                bot_category = bot.category.as_str(),
+                                reason = "bot_honeypot",
+                                action = "honeypot",
+                                "request routed to honeypot by bot policy"
+                            );
+                        } else {
+                            log_blocked(&ctx.request_id, client_ip, "bot", 0, &[]);
+                            ctx.blocked = true;
+                            ctx.log_action = LogAction::Block;
+                            ctx.log_reason = "bot";
+                            ctx.block_status = Some(403);
+                            write_block_response(session, 403, "bot", &ctx.request_id).await?;
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+        }
         if !allowlisted
+            && !ctx.route_to_honeypot
             && honeypot.enabled
             && honeypot_trap_matches(&req_path, &honeypot.trap_paths)
             && engage_honeypot_target(ctx, &honeypot)
@@ -3221,8 +3321,17 @@ impl ProxyHttp for RwafProxy {
             matched_rules: ctx.matched_rules.iter().map(|r| r.id.to_string()).collect(),
             latency_ms,
             ja4h: ctx.ja4h.clone(),
+            bot_category: ctx.bot_category.map(|c| c.as_str().to_string()),
+            bot_name: ctx.bot_name.clone(),
         };
         let _ = self.logs.record(entry.clone());
+        self.bots.observe(
+            ctx.bot_category,
+            ctx.bot_name.as_deref(),
+            ctx.log_action,
+            &ip,
+            entry.timestamp_unix,
+        );
         self.alerts.observe(&entry);
         self.syslog.send_request_log(&entry);
         if ctx.blocked {
@@ -3276,6 +3385,7 @@ mod tests {
             Arc::new(crate::syslog::SyslogSink::new()),
             Arc::new(crate::icap::IcapService::new()),
             Arc::new(ResponseCache::new(&crate::state::CacheSettings::default())),
+            Arc::new(BotEngine::new(&crate::state::BotSettings::default())),
             Arc::new(ArcSwap::from_pointee(AccessListTable::default())),
             "127.0.0.1:9001".parse().unwrap(),
         )

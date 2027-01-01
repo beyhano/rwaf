@@ -1364,6 +1364,198 @@ pub struct ConnectionPoolSettings {
     pub tcp_keepalive_count: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotCategory {
+    AiCrawler,
+    SearchEngine,
+    SocialPreview,
+    SeoCrawler,
+    Monitoring,
+    SecurityScanner,
+    Automation,
+    EmptyUa,
+    Custom,
+}
+
+impl BotCategory {
+    pub const ALL: [Self; 9] = [
+        Self::AiCrawler,
+        Self::SearchEngine,
+        Self::SocialPreview,
+        Self::SeoCrawler,
+        Self::Monitoring,
+        Self::SecurityScanner,
+        Self::Automation,
+        Self::EmptyUa,
+        Self::Custom,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AiCrawler => "ai_crawler",
+            Self::SearchEngine => "search_engine",
+            Self::SocialPreview => "social_preview",
+            Self::SeoCrawler => "seo_crawler",
+            Self::Monitoring => "monitoring",
+            Self::SecurityScanner => "security_scanner",
+            Self::Automation => "automation",
+            Self::EmptyUa => "empty_ua",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "ai_crawler" => Some(Self::AiCrawler),
+            "search_engine" => Some(Self::SearchEngine),
+            "social_preview" => Some(Self::SocialPreview),
+            "seo_crawler" => Some(Self::SeoCrawler),
+            "monitoring" => Some(Self::Monitoring),
+            "security_scanner" => Some(Self::SecurityScanner),
+            "automation" => Some(Self::Automation),
+            "empty_ua" => Some(Self::EmptyUa),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BotAction {
+    #[default]
+    Allow,
+    Monitor,
+    Challenge,
+    Honeypot,
+    Block,
+}
+
+impl BotAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Monitor => "monitor",
+            Self::Challenge => "challenge",
+            Self::Honeypot => "honeypot",
+            Self::Block => "block",
+        }
+    }
+}
+
+fn default_custom_bot_category() -> BotCategory {
+    BotCategory::Custom
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotRuleConfig {
+    pub id: String,
+    pub name: String,
+    pub pattern: String,
+    #[serde(default = "default_custom_bot_category")]
+    pub category: BotCategory,
+    #[serde(default)]
+    pub action: BotAction,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotSettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub ai_crawler: BotAction,
+    #[serde(default)]
+    pub search_engine: BotAction,
+    #[serde(default)]
+    pub social_preview: BotAction,
+    #[serde(default)]
+    pub seo_crawler: BotAction,
+    #[serde(default)]
+    pub monitoring: BotAction,
+    #[serde(default)]
+    pub security_scanner: BotAction,
+    #[serde(default)]
+    pub automation: BotAction,
+    #[serde(default)]
+    pub empty_ua: BotAction,
+    #[serde(default)]
+    pub custom_rules: Vec<BotRuleConfig>,
+}
+
+impl Default for BotSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            ai_crawler: BotAction::Allow,
+            search_engine: BotAction::Allow,
+            social_preview: BotAction::Allow,
+            seo_crawler: BotAction::Allow,
+            monitoring: BotAction::Allow,
+            security_scanner: BotAction::Allow,
+            automation: BotAction::Allow,
+            empty_ua: BotAction::Allow,
+            custom_rules: Vec::new(),
+        }
+    }
+}
+
+impl BotSettings {
+    pub fn action_for(&self, category: BotCategory) -> BotAction {
+        match category {
+            BotCategory::AiCrawler => self.ai_crawler,
+            BotCategory::SearchEngine => self.search_engine,
+            BotCategory::SocialPreview => self.social_preview,
+            BotCategory::SeoCrawler => self.seo_crawler,
+            BotCategory::Monitoring => self.monitoring,
+            BotCategory::SecurityScanner => self.security_scanner,
+            BotCategory::Automation => self.automation,
+            BotCategory::EmptyUa => self.empty_ua,
+            BotCategory::Custom => BotAction::Allow,
+        }
+    }
+}
+
+const MAX_BOT_CUSTOM_RULES: usize = 256;
+
+fn validate_bot_settings(settings: &BotSettings) -> Result<(), StateError> {
+    if settings.custom_rules.len() > MAX_BOT_CUSTOM_RULES {
+        return Err(StateError::Invalid(format!(
+            "bots.custom_rules must have at most {MAX_BOT_CUSTOM_RULES} entries"
+        )));
+    }
+    let mut ids = HashSet::new();
+    for rule in &settings.custom_rules {
+        let id = rule.id.trim();
+        if id.is_empty() || id.len() > 64 || id.bytes().any(|b| b.is_ascii_whitespace()) {
+            return Err(StateError::Invalid(
+                "bot rule id must be 1-64 chars without whitespace".to_string(),
+            ));
+        }
+        if !ids.insert(id.to_ascii_lowercase()) {
+            return Err(StateError::Invalid(format!("duplicate bot rule id '{id}'")));
+        }
+        let name = rule.name.trim();
+        if name.is_empty() || name.chars().count() > 128 {
+            return Err(StateError::Invalid(format!(
+                "bot rule '{id}' name must be 1-128 characters"
+            )));
+        }
+        let pattern = rule.pattern.trim();
+        if pattern.is_empty()
+            || pattern.chars().count() > 256
+            || pattern.chars().any(|c| c == '\r' || c == '\n')
+        {
+            return Err(StateError::Invalid(format!(
+                "bot rule '{id}' pattern must be 1-256 characters without line breaks"
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WafSettings {
     pub rate_limit: RateLimitSettings,
@@ -1418,6 +1610,8 @@ pub struct WafSettings {
     pub fingerprint: FingerprintSettings,
     #[serde(default)]
     pub cache: CacheSettings,
+    #[serde(default)]
+    pub bots: BotSettings,
 }
 
 impl Default for WafSettings {
@@ -1450,6 +1644,7 @@ impl Default for WafSettings {
             compression: CompressionSettings::default(),
             fingerprint: FingerprintSettings::default(),
             cache: CacheSettings::default(),
+            bots: BotSettings::default(),
         }
     }
 }
@@ -3072,6 +3267,8 @@ impl AppState {
                 "cache.max_ttl_secs must be between cache.default_ttl_secs and {MAX_CACHE_TTL_SECS}"
             )));
         }
+
+        validate_bot_settings(&self.settings.bots)?;
 
         // Access lists validation
         let mut access_list_ids = HashSet::new();

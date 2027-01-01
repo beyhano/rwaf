@@ -1664,6 +1664,7 @@ struct LogsQueryParams {
     host: Option<String>,
     reason: Option<String>,
     status: Option<u16>,
+    bot_category: Option<String>,
     search: Option<String>,
     format: Option<String>,
 }
@@ -1678,6 +1679,7 @@ impl LogsQueryParams {
             host: self.host,
             reason: self.reason,
             status: self.status,
+            bot_category: self.bot_category,
             search: self.search,
         }
     }
@@ -2401,6 +2403,67 @@ async fn list_honeypot_events(
     })))
 }
 
+async fn get_bot_stats(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<crate::bots::BotStatsSnapshot>, ApiError> {
+    require_admin(&state, &headers)?;
+    Ok(Json(state.runtime.bots.snapshot()))
+}
+
+async fn clear_bot_stats(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (_, session) = require_admin_mutation(&state, &headers)?;
+    state.runtime.bots.clear_stats();
+    state.audit.record(
+        &session.username,
+        "bots.stats.clear",
+        "bots",
+        "cleared bot statistics",
+    );
+    Ok(Json(json!({ "cleared": true })))
+}
+
+#[derive(Deserialize)]
+struct BotTestRequest {
+    #[serde(default)]
+    user_agent: Option<String>,
+}
+
+async fn test_bot_user_agent(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Result<Json<BotTestRequest>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (_, session) = require_session(&state, &headers)?;
+    require_csrf(&headers, &session)?;
+    let Json(req) = payload.map_err(|err| ApiError::bad_request(err.to_string()))?;
+    match state
+        .runtime
+        .bots
+        .test_user_agent(req.user_agent.as_deref())
+    {
+        Some(verdict) => Ok(Json(json!({
+            "matched": true,
+            "name": verdict.name,
+            "category": verdict.category.as_str(),
+            "action": verdict.action.as_str(),
+            "matched_rule_id": verdict.matched_rule_id,
+            "is_custom": verdict.is_custom,
+        }))),
+        None => Ok(Json(json!({
+            "matched": false,
+            "name": serde_json::Value::Null,
+            "category": serde_json::Value::Null,
+            "action": "allow",
+            "matched_rule_id": serde_json::Value::Null,
+            "is_custom": false,
+        }))),
+    }
+}
+
 async fn clear_honeypot_events(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
@@ -3026,6 +3089,11 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
             get(list_honeypot_events).delete(clear_honeypot_events),
         )
         .route(
+            "/api/bots/stats",
+            get(get_bot_stats).delete(clear_bot_stats),
+        )
+        .route("/api/bots/test", post(test_bot_user_agent))
+        .route(
             "/api/acme/settings",
             get(get_acme_settings).put(update_acme_settings),
         )
@@ -3544,6 +3612,8 @@ mod tests {
             matched_rules: Vec::new(),
             latency_ms: 2,
             ja4h: None,
+            bot_category: None,
+            bot_name: None,
         });
         app.runtime.logs.record(crate::logs::LogEntry {
             id: 0,
@@ -3561,6 +3631,8 @@ mod tests {
             matched_rules: vec!["sqli-union-select".to_string()],
             latency_ms: 1,
             ja4h: None,
+            bot_category: None,
+            bot_name: None,
         });
 
         let (status, _, body) = send(
@@ -5002,6 +5074,18 @@ mod tests {
                 "respect_cache_control": true,
                 "bypass_cookies": true,
             },
+            "bots": {
+                "enabled": true,
+                "ai_crawler": "allow",
+                "search_engine": "allow",
+                "social_preview": "allow",
+                "seo_crawler": "allow",
+                "monitoring": "allow",
+                "security_scanner": "allow",
+                "automation": "allow",
+                "empty_ua": "allow",
+                "custom_rules": [],
+            },
         });
 
         let (status, _, body) = send(
@@ -6295,6 +6379,153 @@ mod tests {
                 .iter()
                 .any(|e| e["action"] == "honeypot.events.clear")
         }));
+    }
+
+    #[tokio::test]
+    async fn bots_api_settings_stats_test_clear_and_log_filter() {
+        let app = TestApp::new("bots-api");
+        let (status, _, _) = send(&app.app, Method::GET, "/api/bots/stats", None, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (admin_cookie, admin_csrf) = app.authenticated().await;
+
+        // Roundtrip bots policy via /api/settings.
+        let (status, _, mut settings) = send(
+            &app.app,
+            Method::GET,
+            "/api/settings",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        settings["bots"]["ai_crawler"] = json!("block");
+        settings["bots"]["custom_rules"] = json!([
+            {
+                "id": "allow-oai",
+                "name": "OpenAI Search",
+                "pattern": "OAI-SearchBot",
+                "category": "ai_crawler",
+                "action": "allow",
+                "enabled": true
+            }
+        ]);
+        let (status, _, _) = send(
+            &app.app,
+            Method::PUT,
+            "/api/settings",
+            Some(settings),
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // /api/bots/test reflects live updated policy.
+        let (status, _, gpt) = send(
+            &app.app,
+            Method::POST,
+            "/api/bots/test",
+            Some(json!({ "user_agent": "GPTBot/1.2" })),
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(gpt["matched"], true);
+        assert_eq!(gpt["name"], "GPTBot");
+        assert_eq!(gpt["category"], "ai_crawler");
+        assert_eq!(gpt["action"], "block");
+
+        let (status, _, oai) = send(
+            &app.app,
+            Method::POST,
+            "/api/bots/test",
+            Some(json!({ "user_agent": "OAI-SearchBot/1.0" })),
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(oai["action"], "allow");
+        assert_eq!(oai["is_custom"], true);
+
+        // Record stats + log entry and filter /api/logs?bot_category=ai_crawler.
+        app.runtime.bots.observe(
+            Some(crate::state::BotCategory::AiCrawler),
+            Some("GPTBot"),
+            LogAction::Block,
+            "203.0.113.42",
+            1_700_000_100,
+        );
+        app.runtime.logs.record(crate::logs::LogEntry {
+            id: 0,
+            timestamp_unix: 1_700_000_100,
+            request_id: "00000000-0000-4000-8000-000000000099".to_string(),
+            client_ip: "203.0.113.42".to_string(),
+            country: None,
+            method: "GET".to_string(),
+            host: "app.test".to_string(),
+            path: "/".to_string(),
+            status: 403,
+            action: LogAction::Block,
+            reason: "bot".to_string(),
+            risk_score: 0,
+            matched_rules: Vec::new(),
+            latency_ms: 1,
+            ja4h: None,
+            bot_category: Some("ai_crawler".to_string()),
+            bot_name: Some("GPTBot".to_string()),
+        });
+        let (status, _, stats) = send(
+            &app.app,
+            Method::GET,
+            "/api/bots/stats",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(stats["bot_requests"], 1);
+        assert_eq!(stats["bots"][0]["name"], "GPTBot");
+
+        let (status, _, logs) = send(
+            &app.app,
+            Method::GET,
+            "/api/logs?bot_category=ai_crawler",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(logs["entries"].as_array().map(Vec::len), Some(1));
+        assert_eq!(logs["entries"][0]["bot_name"], "GPTBot");
+
+        // Clear stats requires CSRF + Operator+.
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/bots/stats",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/bots/stats",
+            None,
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(app.runtime.bots.snapshot().bot_requests, 0);
     }
 
     #[tokio::test]

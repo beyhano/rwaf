@@ -100,6 +100,10 @@ pub struct LogEntry {
     pub latency_ms: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ja4h: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +139,10 @@ pub struct LogAnalytics {
     pub top_rules: Vec<NamedCount>,
     pub top_paths: Vec<NamedCount>,
     pub top_hosts: Vec<NamedCount>,
+    #[serde(default)]
+    pub by_bot_category: Vec<NamedCount>,
+    #[serde(default)]
+    pub top_bots: Vec<NamedCount>,
     pub buckets: Vec<LogBucket>,
 }
 
@@ -180,6 +188,8 @@ struct AnalyticsState {
     rules: HashMap<String, u64>,
     blocked_paths: HashMap<String, u64>,
     blocked_hosts: HashMap<String, u64>,
+    bot_categories: HashMap<String, u64>,
+    bots: HashMap<String, u64>,
     buckets: BTreeMap<i64, (u64, u64)>,
 }
 
@@ -191,6 +201,12 @@ impl AnalyticsState {
         increment_capped(&mut self.by_reason, &entry.reason, 256);
         for rule in &entry.matched_rules {
             increment_capped(&mut self.rules, rule, ANALYTICS_MAX_KEYS);
+        }
+        if let Some(cat) = entry.bot_category.as_deref().filter(|v| !v.is_empty()) {
+            increment_capped(&mut self.bot_categories, cat, 64);
+        }
+        if let Some(name) = entry.bot_name.as_deref().filter(|v| !v.is_empty()) {
+            increment_capped(&mut self.bots, name, ANALYTICS_MAX_KEYS);
         }
         if entry.action == LogAction::Block {
             if !entry.client_ip.is_empty() {
@@ -244,6 +260,8 @@ impl AnalyticsState {
             top_rules: sorted_top(&self.rules, ANALYTICS_TOP_LIMIT),
             top_paths: sorted_top(&self.blocked_paths, ANALYTICS_TOP_LIMIT),
             top_hosts: sorted_top(&self.blocked_hosts, ANALYTICS_TOP_LIMIT),
+            by_bot_category: sorted_top(&self.bot_categories, ANALYTICS_TOP_LIMIT),
+            top_bots: sorted_top(&self.bots, ANALYTICS_TOP_LIMIT),
             buckets,
         }
     }
@@ -258,6 +276,7 @@ pub struct LogQuery {
     pub host: Option<String>,
     pub reason: Option<String>,
     pub status: Option<u16>,
+    pub bot_category: Option<String>,
     pub search: Option<String>,
 }
 
@@ -271,6 +290,7 @@ impl Default for LogQuery {
             host: None,
             reason: None,
             status: None,
+            bot_category: None,
             search: None,
         }
     }
@@ -307,6 +327,14 @@ impl LogQuery {
         {
             return false;
         }
+        if let Some(cat) = self.bot_category.as_deref().filter(|v| !v.is_empty())
+            && !entry
+                .bot_category
+                .as_deref()
+                .is_some_and(|c| c.eq_ignore_ascii_case(cat))
+        {
+            return false;
+        }
         if let Some(needle) = search_lower {
             let hit = entry.client_ip.to_ascii_lowercase().contains(needle)
                 || entry.request_id.to_ascii_lowercase().contains(needle)
@@ -318,6 +346,14 @@ impl LogQuery {
                     .country
                     .as_deref()
                     .is_some_and(|c| c.to_ascii_lowercase().contains(needle))
+                || entry
+                    .bot_category
+                    .as_deref()
+                    .is_some_and(|c| c.to_ascii_lowercase().contains(needle))
+                || entry
+                    .bot_name
+                    .as_deref()
+                    .is_some_and(|b| b.to_ascii_lowercase().contains(needle))
                 || entry
                     .matched_rules
                     .iter()
@@ -809,7 +845,7 @@ fn csv_escape(value: &str) -> String {
 /// Serializes log entries as CSV (header plus one row per entry).
 pub fn entries_to_csv(entries: &[LogEntry]) -> String {
     let mut out = String::from(
-        "id,timestamp_unix,request_id,client_ip,country,method,host,path,status,action,reason,risk_score,matched_rules,latency_ms\n",
+        "id,timestamp_unix,request_id,client_ip,country,method,host,path,status,action,reason,risk_score,matched_rules,latency_ms,bot_category,bot_name\n",
     );
     for entry in entries {
         let fields = [
@@ -827,6 +863,8 @@ pub fn entries_to_csv(entries: &[LogEntry]) -> String {
             entry.risk_score.to_string(),
             csv_escape(&entry.matched_rules.join(";")),
             entry.latency_ms.to_string(),
+            csv_escape(entry.bot_category.as_deref().unwrap_or("")),
+            csv_escape(entry.bot_name.as_deref().unwrap_or("")),
         ];
         out.push_str(&fields.join(","));
         out.push('\n');
@@ -962,6 +1000,8 @@ mod tests {
             matched_rules: rules.into_iter().map(str::to_string).collect(),
             latency_ms: 3,
             ja4h: None,
+            bot_category: None,
+            bot_name: None,
         }
     }
 
@@ -1222,7 +1262,7 @@ mod tests {
         assert!(blocked_only.iter().all(|entry| entry.status == 403));
 
         let csv = entries_to_csv(&blocked_only);
-        assert!(csv.starts_with("id,timestamp_unix,request_id,client_ip,country,method,host,path,status,action,reason,risk_score,matched_rules,latency_ms\n"));
+        assert!(csv.starts_with("id,timestamp_unix,request_id,client_ip,country,method,host,path,status,action,reason,risk_score,matched_rules,latency_ms,bot_category,bot_name\n"));
         assert!(csv.contains("203.0.113.5,,\n") || csv.contains("203.0.113.5"));
         assert!(csv.contains("sqli-tautology") || csv.contains("xss-script-tag"));
 

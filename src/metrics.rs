@@ -253,6 +253,27 @@ pub fn render_prometheus(runtime: &Runtime) -> String {
     let _ = writeln!(out, "# TYPE rwaf_cache_evictions_total counter");
     let _ = writeln!(out, "rwaf_cache_evictions_total {}", cache.evictions);
 
+    let bot_stats = runtime.bots.snapshot();
+    let _ = writeln!(
+        out,
+        "# HELP rwaf_bot_requests_total Total requests classified as bots."
+    );
+    let _ = writeln!(out, "# TYPE rwaf_bot_requests_total counter");
+    let _ = writeln!(out, "rwaf_bot_requests_total {}", bot_stats.bot_requests);
+    let _ = writeln!(
+        out,
+        "# HELP rwaf_bot_requests_by_category_total Bot requests grouped by category."
+    );
+    let _ = writeln!(out, "# TYPE rwaf_bot_requests_by_category_total counter");
+    for cat in &bot_stats.by_category {
+        let label = escape_label(&cat.category);
+        let _ = writeln!(
+            out,
+            "rwaf_bot_requests_by_category_total{{category=\"{label}\"}} {}",
+            cat.total
+        );
+    }
+
     out
 }
 

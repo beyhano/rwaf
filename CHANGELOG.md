@@ -4,6 +4,42 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.14.5] - 2027-01-01
+
+### Added
+
+- **Pure-Rust bot classification & telemetry (`src/bots.rs`):** added ~100
+  case-insensitive `AhoCorasick` (`LeftmostLongest`) signatures across 8
+  categories (`ai_crawler`, `search_engine`, `social_preview`, `seo_crawler`,
+  `monitoring`, `security_scanner`, `automation`, `empty_ua`) plus custom
+  override rules evaluated first, live `ArcSwap` reload, and bounded telemetry
+  (`MAX_TRACKED_BOTS = 256` with lowest-count eviction).
+- **Persistable bot policy & proxy enforcement (`src/state.rs`,
+  `src/runtime.rs`, `src/proxy.rs`):** added `BotCategory`, `BotAction`,
+  `BotRuleConfig`, `BotSettings` (default: `enabled: true`, all categories
+  `allow` for zero-break visibility), `WafSettings.bots` (`#[serde(default)]`),
+  and validation. Enforces `allow`, `monitor`, `challenge`, `honeypot`
+  (forwarding `X-Rwaf-Honeypot-Reason: bot_honeypot`), and `block` (403).
+- **Logs, CSV, Analytics & Prometheus metrics (`src/logs.rs`,
+  `src/metrics.rs`):** added `bot_category` and `bot_name` to `LogEntry` and
+  CSV export, `LogQuery.bot_category` filtering and search matching,
+  `LogAnalytics` `by_bot_category`/`top_bots`, and Prometheus metrics
+  `rwaf_bot_requests_total` and `rwaf_bot_requests_by_category_total`.
+- **Bot Management API & Admin UI (`src/admin.rs`, `admin-ui/`):** added
+  `GET /api/bots/stats` (`Viewer+`), `DELETE /api/bots/stats` (`Operator+`,
+  CSRF, audit `bots.stats.clear`), `POST /api/bots/test` (`Viewer+`, CSRF),
+  and `/api/logs?bot_category=...`. Added the **Bot Management** page (`#bots`)
+  with live stats, searchable Observed Bots table (`Logs` quick-jump and
+  `+ Rule` prefill), 8-category policy matrix with 3 presets, custom rules
+  editor, User-Agent classifier tester, Logs `bot_category` filter + inline bot
+  badges, and 30 EN/TR/DE translations.
+
+### Changed
+
+- **Release housekeeping:** version bumped to `0.14.5` across `Cargo.toml`,
+  `Cargo.lock`, `README.md` (`327 tests`), `install.sh`, `roadmap.md`, and
+  synced `src/bots.rs` into `AGENTS.md`.
+
 ## [0.14.2] - 2027-01-01
 
 ### Added

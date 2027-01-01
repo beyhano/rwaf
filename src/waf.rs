@@ -610,6 +610,7 @@ pub fn effective_host_settings(global: &WafSettings, policy: &HostWafPolicy) -> 
         compression: global.compression.clone(),
         fingerprint: global.fingerprint.clone(),
         cache: global.cache.clone(),
+        bots: global.bots.clone(),
     }
 }
 

@@ -2,6 +2,7 @@
 // Copyright 2026 Beyhan Oğur
 use crate::access_list::AccessListTable;
 use crate::alerts::AlertManager;
+use crate::bots::BotEngine;
 use crate::cache::ResponseCache;
 use crate::certs::{CertStore, CertsError};
 use crate::challenges::AcmeChallenges;
@@ -168,6 +169,7 @@ pub struct Runtime {
     pub icap: Arc<IcapService>,
     pub honeypot: HoneypotController,
     pub cache: Arc<ResponseCache>,
+    pub bots: Arc<BotEngine>,
     pub access_lists: Arc<ArcSwap<AccessListTable>>,
     pub ip_feed_refresh_lock: tokio::sync::Mutex<()>,
     write_lock: Mutex<()>,
@@ -265,6 +267,7 @@ impl Runtime {
         let honeypot = HoneypotController::new();
         honeypot.apply_settings(&state.settings.honeypot.embedded_server);
         let cache = Arc::new(ResponseCache::new(&state.settings.cache));
+        let bots = Arc::new(BotEngine::new(&state.settings.bots));
         let access_lists = Arc::new(ArcSwap::from_pointee(AccessListTable::from_state(&state)));
 
         Ok(Self {
@@ -283,6 +286,7 @@ impl Runtime {
             icap,
             honeypot,
             cache,
+            bots,
             access_lists,
             ip_feed_refresh_lock: tokio::sync::Mutex::new(()),
             write_lock: Mutex::new(()),
@@ -396,6 +400,7 @@ impl Runtime {
         self.honeypot
             .apply_settings(&new_state.settings.honeypot.embedded_server);
         self.cache.apply_settings(&new_state.settings.cache);
+        self.bots.apply_settings(&new_state.settings.bots);
         self.access_lists
             .store(Arc::new(AccessListTable::from_state(&new_state)));
         self.state.store(Arc::new(new_state));
@@ -633,6 +638,7 @@ mod tests {
                 challenge: crate::state::ChallengeSettings::default(),
                 fingerprint: crate::state::FingerprintSettings::default(),
                 cache: crate::state::CacheSettings::default(),
+                bots: crate::state::BotSettings::default(),
                 rule_mode: crate::state::RuleMode::Auto,
                 disabled_builtin_categories: Vec::new(),
                 body_inspection: crate::state::BodyInspectionSettings::default(),

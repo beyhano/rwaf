@@ -371,6 +371,7 @@ mod tests {
                 challenge: crate::state::ChallengeSettings::default(),
                 fingerprint: crate::state::FingerprintSettings::default(),
                 cache: crate::state::CacheSettings::default(),
+                bots: crate::state::BotSettings::default(),
                 rule_mode: crate::state::RuleMode::Auto,
                 disabled_builtin_categories: Vec::new(),
                 body_inspection: crate::state::BodyInspectionSettings::default(),

@@ -125,6 +125,7 @@
     pooling: { group: "Traffic & Routing", label: "Connection Pooling" },
     "rate-limit": { group: "Edge Security", label: "Rate Limiting" },
     honeypot: { group: "Edge Security", label: "Honeypot" },
+    bots: { group: "Edge Security", label: "Bot Management" },
     certificates: { group: "Edge Security", label: "SSL Certificates" },
     settings: { group: "Configuration", label: "Settings" },
   };
@@ -1008,8 +1009,9 @@
     else if (target === "pooling") renderConnectionPooling(mount, seq);
     else if (target === "rate-limit") renderRateLimiting(mount, seq);
     else if (target === "honeypot") renderHoneypot(mount, seq);
+    else if (target === "bots") renderBots(mount, seq);
     else if (target === "certificates") renderCertificates(mount, seq);
-    else if (target === "logs") renderLogs(mount, seq);
+    else if (target === "logs") renderLogs(mount, seq, opts);
     else renderSettings(mount, seq, { scrollTo: opts && opts.scrollTo });
     if (main) main.focus({ preventScroll: true });
   }
@@ -4550,7 +4552,7 @@
     return `${iso.slice(5, 10)} ${iso.slice(11, 19)}`;
   }
 
-  async function renderLogs(mount, seq) {
+  async function renderLogs(mount, seq, opts) {
     const alertSlot = el("div", { class: "view-alert", role: "alert", hidden: true });
     const statsGrid = el("div", { class: "stat-grid" });
     const actionSelect = el(
@@ -4563,6 +4565,20 @@
       el("option", { value: "honeypot", text: "honeypot" }),
       el("option", { value: "monitor", text: "monitor" })
     );
+    const botCategorySelect = el(
+      "select",
+      { id: "log-bot-filter", "aria-label": t("Bot category") },
+      el("option", { value: "", text: "All traffic" }),
+      el("option", { value: "ai_crawler", text: "AI Crawlers" }),
+      el("option", { value: "search_engine", text: "Search Engines" }),
+      el("option", { value: "social_preview", text: "Social & Previews" }),
+      el("option", { value: "seo_crawler", text: "SEO Crawlers" }),
+      el("option", { value: "monitoring", text: "Monitoring" }),
+      el("option", { value: "security_scanner", text: "Security Scanners" }),
+      el("option", { value: "automation", text: "Automation" }),
+      el("option", { value: "empty_ua", text: "Empty User-Agent" }),
+      el("option", { value: "custom", text: "Custom" })
+    );
     const searchInput = el("input", {
       id: "log-search-filter",
       type: "search",
@@ -4571,6 +4587,8 @@
       spellcheck: false,
       autocomplete: "off",
     });
+    if (opts && opts.search) searchInput.value = String(opts.search);
+    if (opts && opts.botCategory) botCategorySelect.value = String(opts.botCategory);
     const ipInput = el("input", {
       id: "log-ip-filter",
       type: "text",
@@ -4638,6 +4656,7 @@
       "div",
       { class: "log-toolbar" },
       actionSelect,
+      botCategorySelect,
       searchInput,
       ipInput,
       hostInput,
@@ -4696,6 +4715,7 @@
     function filterParams() {
       const qs = new URLSearchParams();
       if (actionSelect.value) qs.set("action", actionSelect.value);
+      if (botCategorySelect.value) qs.set("bot_category", botCategorySelect.value);
       const q = searchInput.value.trim();
       if (q) qs.set("search", q);
       const ip = ipInput.value.trim();
@@ -4918,7 +4938,21 @@
               reqIdShort ? el("div", { class: "log-req-id", text: reqIdShort }) : null,
               entry.ja4h ? el("div", { class: "log-req-id", title: `JA4H: ${entry.ja4h}`, text: entry.ja4h }) : null
             ),
-            el("td", { class: "mono cell-rules", text: entry.risk_score ? `${rules} (${entry.risk_score})` : rules }),
+            el(
+              "td",
+              { class: "mono cell-rules" },
+              el("div", { text: entry.risk_score ? `${rules} (${entry.risk_score})` : rules }),
+              entry.bot_name
+                ? (() => {
+                    const chip = document.createElement("span");
+                    chip.className = `badge ${botCategoryBadgeClass(entry.bot_category)}`;
+                    chip.textContent = entry.bot_name;
+                    chip.title = entry.bot_category || "bot";
+                    chip.style.marginTop = "4px";
+                    return chip;
+                  })()
+                : null
+            ),
             el("td", { class: "mono", text: `${entry.latency_ms != null ? entry.latency_ms : 0} ms` }),
             el(
               "td",
@@ -5007,6 +5041,10 @@
     }
 
     actionSelect.addEventListener("change", () => {
+      updateExportLinks();
+      void fetchLogs({ append: false });
+    });
+    botCategorySelect.addEventListener("change", () => {
       updateExportLinks();
       void fetchLogs({ append: false });
     });
@@ -7175,7 +7213,709 @@
     body.appendChild(form);
   }
 
-  /* ---------- Settings ---------- */
+  /* ---------- Bot Management ---------- */
+
+  const BOT_CATEGORIES = [
+    {
+      id: "ai_crawler",
+      label: "AI Crawlers",
+      examples: "GPTBot, ClaudeBot, PerplexityBot, Google-Extended, Bytespider, CCBot",
+    },
+    {
+      id: "search_engine",
+      label: "Search Engines",
+      examples: "Googlebot, Bingbot, YandexBot, DuckDuckBot, Applebot, Baiduspider",
+    },
+    {
+      id: "social_preview",
+      label: "Social & Previews",
+      examples: "Twitterbot, Facebook Preview, LinkedInBot, Slackbot, Discordbot, TelegramBot",
+    },
+    {
+      id: "seo_crawler",
+      label: "SEO Crawlers",
+      examples: "AhrefsBot, SemrushBot, MJ12bot, DotBot, DataForSeoBot, Screaming Frog",
+    },
+    {
+      id: "monitoring",
+      label: "Monitoring",
+      examples: "UptimeRobot, Pingdom, Datadog, Better Stack, Prometheus, Uptime Kuma",
+    },
+    {
+      id: "security_scanner",
+      label: "Security Scanners",
+      examples: "sqlmap, Nikto, Nuclei, Nmap, WPScan, Gobuster, ZGrab, Censys",
+    },
+    {
+      id: "automation",
+      label: "Automation",
+      examples: "HeadlessChrome, Playwright, Puppeteer, curl, python-requests, Scrapy",
+    },
+    {
+      id: "empty_ua",
+      label: "Empty User-Agent",
+      examples: "Missing or blank User-Agent header",
+    },
+  ];
+
+  function botCategoryLabel(catId) {
+    const found = BOT_CATEGORIES.find((c) => c.id === catId);
+    if (found) return t(found.label);
+    if (catId === "custom") return t("Custom");
+    return String(catId || "unknown");
+  }
+
+  function botCategoryBadgeClass(catId) {
+    if (catId === "ai_crawler") return "badge-bot-ai";
+    if (catId === "search_engine") return "badge-bot-search";
+    if (catId === "social_preview") return "badge-bot-social";
+    if (catId === "seo_crawler") return "badge-bot-seo";
+    if (catId === "monitoring") return "badge-bot-monitor";
+    if (catId === "security_scanner") return "badge-danger";
+    if (catId === "automation" || catId === "empty_ua") return "badge-bot-auto";
+    return "badge-neutral";
+  }
+
+  function botActionSelect(value, ariaLabel) {
+    const sel = el(
+      "select",
+      { "aria-label": ariaLabel },
+      el("option", { value: "allow", text: "Allow" }),
+      el("option", { value: "monitor", text: "Monitor (log only)" }),
+      el("option", { value: "challenge", text: "Challenge" }),
+      el("option", { value: "honeypot", text: "Honeypot" }),
+      el("option", { value: "block", text: "Block (403)" })
+    );
+    sel.value = ["allow", "monitor", "challenge", "honeypot", "block"].includes(value)
+      ? value
+      : "allow";
+    return sel;
+  }
+
+  function rawBotEl(tag, className, rawText) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.textContent = rawText != null ? String(rawText) : "";
+    return node;
+  }
+
+  async function renderBots(mount, seq) {
+    mount.appendChild(
+      pageHeader(
+        "Edge Security",
+        "Bot Management",
+        "Classify incoming bots (AI crawlers, search engines, SEO, scanners, automation), inspect traffic, and enforce allow/block/honeypot policies."
+      )
+    );
+    const body = el("div", { class: "view-body" });
+    mount.appendChild(body);
+    body.appendChild(loadingBlock("Loading bot policy…"));
+
+    let settings;
+    let stats;
+    try {
+      const results = await Promise.all([api("/api/settings"), api("/api/bots/stats")]);
+      settings = results[0];
+      stats = results[1];
+    } catch (err) {
+      if (seq !== state.renderSeq || err.status === 401) return;
+      clear(body);
+      body.appendChild(
+        errorBlock(err.message || "Failed to load bot settings.", () => navigate("bots"))
+      );
+      return;
+    }
+    if (seq !== state.renderSeq) return;
+    clear(body);
+
+    const botCfg = settings && settings.bots ? settings.bots : {};
+    const statsGrid = el("div", { class: "stat-grid" });
+    const observedBody = el("div", { class: "panel-body-flush" });
+    const botSearchInput = el("input", {
+      id: "bot-search-input",
+      type: "search",
+      class: "hp-search-input",
+      placeholder: "Filter observed bots by name, category, or IP…",
+      spellcheck: false,
+    });
+    const catCountSlots = new Map();
+    let latestStats = stats || { total_requests: 0, bot_requests: 0, human_requests: 0, by_category: [], bots: [] };
+    const customRuleRows = [];
+    let customRuleEmpty = null;
+    const customRulesBody = el("tbody");
+
+    function getCatStat(catId) {
+      const list = Array.isArray(latestStats.by_category) ? latestStats.by_category : [];
+      return list.find((c) => c.category === catId) || { total: 0, allowed: 0, blocked: 0, honeypot: 0, challenged: 0, monitored: 0 };
+    }
+
+    function renderBotStats() {
+      clear(statsGrid);
+      const ai = getCatStat("ai_crawler").total || 0;
+      const search = getCatStat("search_engine").total || 0;
+      const catList = Array.isArray(latestStats.by_category) ? latestStats.by_category : [];
+      const blockedOrTrap = catList.reduce((acc, c) => acc + (c.blocked || 0) + (c.honeypot || 0), 0);
+      const distinct = Array.isArray(latestStats.bots) ? latestStats.bots.length : 0;
+
+      statsGrid.appendChild(
+        statCard(
+          "Total bot requests",
+          String(latestStats.bot_requests || 0),
+          tf("{humans} human requests", { humans: latestStats.human_requests || 0 }),
+          "info"
+        )
+      );
+      statsGrid.appendChild(
+        statCard("AI Crawlers", String(ai), "GPTBot, ClaudeBot, etc.", ai > 0 ? "warn" : "")
+      );
+      statsGrid.appendChild(
+        statCard("Search Engines", String(search), "Googlebot, Bingbot, etc.", search > 0 ? "ok" : "")
+      );
+      statsGrid.appendChild(
+        statCard("Blocked / Trapped", String(blockedOrTrap), "403 / honeypot", blockedOrTrap > 0 ? "danger" : "ok")
+      );
+      statsGrid.appendChild(
+        statCard("Distinct bots seen", String(distinct), "tracked in memory")
+      );
+
+      for (const [catId, slot] of catCountSlots.entries()) {
+        const st = getCatStat(catId);
+        slot.textContent = String(st.total || 0);
+      }
+
+      clear(observedBody);
+      const q = botSearchInput.value.trim().toLowerCase();
+      const allBots = Array.isArray(latestStats.bots) ? latestStats.bots : [];
+      const filtered = q
+        ? allBots.filter(
+            (b) =>
+              String(b.name || "").toLowerCase().includes(q) ||
+              String(b.category || "").toLowerCase().includes(q) ||
+              String(b.last_ip || "").toLowerCase().includes(q)
+          )
+        : allBots;
+
+      if (!filtered.length) {
+        observedBody.appendChild(
+          el(
+            "div",
+            { class: "empty-state" },
+            el("span", { class: "empty-mark", "aria-hidden": "true", text: "BOT" }),
+            el("p", { text: "No bots observed yet." }),
+            el("p", {
+              class: "muted",
+              text: "Incoming bot traffic (AI crawlers, search engines, SEO tools, scanners, and HTTP clients) will appear here automatically.",
+            })
+          )
+        );
+        return;
+      }
+
+      const table = el("table", { class: "data-table" });
+      table.appendChild(
+        el(
+          "thead",
+          null,
+          el(
+            "tr",
+            null,
+            el("th", { scope: "col", text: "Bot" }),
+            el("th", { scope: "col", text: "Category" }),
+            el("th", { scope: "col", text: "Total" }),
+            el("th", { scope: "col", text: "Allowed" }),
+            el("th", { scope: "col", text: "Blocked" }),
+            el("th", { scope: "col", text: "Honeypot" }),
+            el("th", { scope: "col", text: "Last IP" }),
+            el("th", { scope: "col", text: "Last seen" }),
+            el("th", { scope: "col", class: "col-actions", text: "Actions" })
+          )
+        )
+      );
+      const tbody = el("tbody");
+      for (const b of filtered) {
+        const catBadge = rawBotEl("span", `badge ${botCategoryBadgeClass(b.category)}`, botCategoryLabel(b.category));
+        tbody.appendChild(
+          el(
+            "tr",
+            null,
+            rawBotEl("td", "mono", b.name),
+            el("td", null, catBadge),
+            rawBotEl("td", "mono", String(b.total || 0)),
+            rawBotEl("td", "mono", String(b.allowed || 0)),
+            rawBotEl("td", "mono", String(b.blocked || 0)),
+            rawBotEl("td", "mono", String(b.honeypot || 0)),
+            rawBotEl("td", "mono", b.last_ip || "—"),
+            rawBotEl(
+              "td",
+              "mono",
+              b.last_seen_unix ? new Date(b.last_seen_unix * 1000).toLocaleString() : "—"
+            ),
+            el(
+              "td",
+              { class: "col-actions row-actions" },
+              el("button", {
+                type: "button",
+                class: "btn btn-small",
+                text: "Logs",
+                onclick: () => navigate("logs", { search: b.name }),
+              }),
+              el("button", {
+                type: "button",
+                class: "btn btn-small",
+                text: "+ Rule",
+                onclick: () => {
+                  addCustomRuleRow({
+                    id: `bot-${Date.now().toString(36)}`,
+                    name: b.name,
+                    pattern: b.name,
+                    category: b.category || "custom",
+                    action: "block",
+                    enabled: true,
+                  });
+                  customRulesSection.scrollIntoView({ behavior: "smooth", block: "center" });
+                },
+              })
+            )
+          )
+        );
+      }
+      table.appendChild(tbody);
+      observedBody.appendChild(el("div", { class: "table-wrap" }, table));
+    }
+
+    async function refreshBotStats() {
+      try {
+        const res = await api("/api/bots/stats");
+        if (seq !== state.renderSeq) return;
+        latestStats = res || latestStats;
+        renderBotStats();
+      } catch (err) {
+        if (err.status !== 401) toast(err.message || t("Failed to load bot stats."), "error");
+      }
+    }
+
+    body.appendChild(statsGrid);
+
+    const resetStatsBtn =
+      state.role !== "viewer"
+        ? el("button", {
+            type: "button",
+            class: "btn btn-small btn-danger-ghost",
+            text: "Reset stats",
+            onclick: async () => {
+              const ok = await confirmDialog({
+                title: "Reset bot statistics",
+                message: "Clear all in-memory bot telemetry counters?",
+                confirmLabel: "Reset",
+                danger: true,
+              });
+              if (!ok) return;
+              try {
+                await api("/api/bots/stats", { method: "DELETE" });
+                toast("Bot statistics reset.", "ok");
+                await refreshBotStats();
+              } catch (err) {
+                if (err.status !== 401) toast(err.message || t("Failed to reset bot stats."), "error");
+              }
+            },
+          })
+        : null;
+
+    const observedPanel = el(
+      "section",
+      { class: "panel", "aria-labelledby": "bots-observed-title" },
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Live telemetry" }),
+          el("h2", { id: "bots-observed-title", text: "Observed bots" })
+        ),
+        el(
+          "div",
+          { class: "row-actions" },
+          el("button", { type: "button", class: "btn btn-small", text: "Refresh", onclick: () => void refreshBotStats() }),
+          resetStatsBtn
+        )
+      ),
+      el("div", { class: "hp-toolbar" }, botSearchInput),
+      observedBody
+    );
+    botSearchInput.addEventListener("input", renderBotStats);
+    body.appendChild(observedPanel);
+
+    // ---- Policy & Category Matrix ----
+    const form = el("form", { class: "panel", novalidate: true });
+    const enabledCb = el("input", { id: "bot-enabled", type: "checkbox" });
+    enabledCb.checked = botCfg.enabled !== false;
+
+    const categorySelects = new Map();
+    const policyTbody = el("tbody");
+    for (const cat of BOT_CATEGORIES) {
+      const sel = botActionSelect(botCfg[cat.id] || "allow", t(cat.label));
+      categorySelects.set(cat.id, sel);
+      const countSlot = el("span", { class: "mono", text: "0" });
+      catCountSlots.set(cat.id, countSlot);
+      policyTbody.appendChild(
+        el(
+          "tr",
+          null,
+          el(
+            "td",
+            null,
+            el("span", { class: `badge ${botCategoryBadgeClass(cat.id)}`, text: cat.label }),
+            el("span", { class: "bot-cat-hint", text: cat.examples })
+          ),
+          el("td", null, countSlot),
+          el("td", null, sel)
+        )
+      );
+    }
+
+    function applyPreset(map) {
+      for (const [catId, sel] of categorySelects.entries()) {
+        if (map[catId]) sel.value = map[catId];
+      }
+      toast("Preset applied. Click Save bot policy to activate.", "info");
+    }
+
+    const presetRow = el(
+      "div",
+      { class: "bot-preset-row" },
+      el("span", { class: "hint", text: "Quick presets:" }),
+      el("button", {
+        type: "button",
+        class: "btn btn-small",
+        text: "Observe only",
+        onclick: () =>
+          applyPreset({
+            ai_crawler: "allow",
+            search_engine: "allow",
+            social_preview: "allow",
+            seo_crawler: "allow",
+            monitoring: "allow",
+            security_scanner: "allow",
+            automation: "allow",
+            empty_ua: "allow",
+          }),
+      }),
+      el("button", {
+        type: "button",
+        class: "btn btn-small",
+        text: "Block AI & SEO",
+        onclick: () =>
+          applyPreset({
+            ai_crawler: "block",
+            search_engine: "allow",
+            social_preview: "allow",
+            seo_crawler: "block",
+            monitoring: "allow",
+            security_scanner: "block",
+            automation: "monitor",
+            empty_ua: "monitor",
+          }),
+      }),
+      el("button", {
+        type: "button",
+        class: "btn btn-small",
+        text: "Trap AI & Scanners",
+        onclick: () =>
+          applyPreset({
+            ai_crawler: "honeypot",
+            search_engine: "allow",
+            social_preview: "allow",
+            seo_crawler: "honeypot",
+            monitoring: "allow",
+            security_scanner: "honeypot",
+            automation: "challenge",
+            empty_ua: "monitor",
+          }),
+      })
+    );
+
+    const policyTable = el(
+      "table",
+      { class: "data-table bot-policy-table" },
+      el(
+        "thead",
+        null,
+        el(
+          "tr",
+          null,
+          el("th", { scope: "col", text: "Category" }),
+          el("th", { scope: "col", text: "Hits" }),
+          el("th", { scope: "col", text: "Action" })
+        )
+      ),
+      policyTbody
+    );
+
+    // ---- Custom Bot Rules / Exceptions ----
+    function syncCustomEmpty() {
+      if (customRuleRows.length === 0) {
+        if (!customRuleEmpty) {
+          customRuleEmpty = el(
+            "tr",
+            { class: "empty-row" },
+            el("td", { colspan: "6", text: "No custom bot rules configured. Custom rules run before category policies." })
+          );
+        }
+        if (!customRuleEmpty.parentNode) customRulesBody.appendChild(customRuleEmpty);
+      } else if (customRuleEmpty && customRuleEmpty.parentNode) {
+        customRuleEmpty.remove();
+      }
+    }
+
+    function addCustomRuleRow(rule) {
+      const id = rule && rule.id ? String(rule.id) : `bot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const nameInput = el("input", { type: "text", placeholder: "Allow OpenAI Search", spellcheck: false });
+      nameInput.value = rule && rule.name ? String(rule.name) : "";
+      const patternInput = el("input", { type: "text", class: "mono", placeholder: "OAI-SearchBot", spellcheck: false });
+      patternInput.value = rule && rule.pattern ? String(rule.pattern) : "";
+      const catSelect = el("select");
+      for (const c of BOT_CATEGORIES) {
+        catSelect.appendChild(el("option", { value: c.id, text: c.label }));
+      }
+      catSelect.appendChild(el("option", { value: "custom", text: "Custom" }));
+      catSelect.value = rule && rule.category ? String(rule.category) : "custom";
+      const actSelect = botActionSelect(rule && rule.action ? String(rule.action) : "allow", "Action");
+      const ruleEnabledCb = el("input", { type: "checkbox" });
+      ruleEnabledCb.checked = !rule || rule.enabled !== false;
+
+      const entry = { id, nameInput, patternInput, catSelect, actSelect, ruleEnabledCb };
+      const tr = el(
+        "tr",
+        null,
+        el("td", null, nameInput),
+        el("td", { class: "cell-pattern" }, patternInput),
+        el("td", null, catSelect),
+        el("td", null, actSelect),
+        el("td", null, ruleEnabledCb),
+        el(
+          "td",
+          { class: "col-actions" },
+          el("button", {
+            type: "button",
+            class: "btn btn-small btn-danger-ghost",
+            text: "Remove",
+            onclick: () => {
+              const idx = customRuleRows.indexOf(entry);
+              if (idx >= 0) customRuleRows.splice(idx, 1);
+              tr.remove();
+              syncCustomEmpty();
+            },
+          })
+        )
+      );
+      entry.row = tr;
+      customRuleRows.push(entry);
+      customRulesBody.appendChild(tr);
+      syncCustomEmpty();
+    }
+
+    for (const r of Array.isArray(botCfg.custom_rules) ? botCfg.custom_rules : []) {
+      addCustomRuleRow(r);
+    }
+    syncCustomEmpty();
+
+    const customRulesSection = el(
+      "section",
+      { class: "form-section" },
+      el(
+        "div",
+        { class: "section-head" },
+        el("h3", { text: "Custom bot rules & exceptions" }),
+        el("button", {
+          type: "button",
+          class: "btn btn-small",
+          text: "Add bot rule",
+          onclick: () => addCustomRuleRow(null),
+        })
+      ),
+      el("p", {
+        class: "hint",
+        text: "Custom rules are matched first (case-insensitive substring). Use them to allow specific AI search bots while blocking the rest of the category.",
+      }),
+      el(
+        "div",
+        { class: "table-wrap" },
+        el(
+          "table",
+          { class: "data-table rules-table" },
+          el(
+            "thead",
+            null,
+            el(
+              "tr",
+              null,
+              el("th", { text: "Name" }),
+              el("th", { text: "Pattern" }),
+              el("th", { text: "Category" }),
+              el("th", { text: "Action" }),
+              el("th", { text: "Enabled" }),
+              el("th", { class: "col-actions", text: "Actions" })
+            )
+          ),
+          customRulesBody
+        )
+      )
+    );
+
+    const errNode = el("p", { class: "field-error", role: "alert", hidden: true });
+    const saveBtn = el("button", { type: "submit", class: "btn btn-primary", text: "Save bot policy" });
+    form.appendChild(
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Policy" }),
+          el("h2", { text: "Bot category policy" })
+        )
+      )
+    );
+    form.appendChild(
+      el(
+        "div",
+        { class: "form-body" },
+        checkboxField(
+          "Enable bot classification & policy",
+          enabledCb,
+          "Classify incoming User-Agent headers and enforce per-category and custom bot rules live."
+        ),
+        presetRow,
+        el("div", { class: "table-wrap" }, policyTable),
+        customRulesSection,
+        errNode,
+        el("div", { class: "form-actions" }, saveBtn)
+      )
+    );
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setFieldError(errNode, "");
+      const customRules = [];
+      for (const entry of customRuleRows) {
+        const name = entry.nameInput.value.trim();
+        const pattern = entry.patternInput.value.trim();
+        if (!name || !pattern) {
+          setFieldError(errNode, "Each custom bot rule requires both name and pattern.");
+          (name ? entry.patternInput : entry.nameInput).focus();
+          return;
+        }
+        customRules.push({
+          id: entry.id,
+          name,
+          pattern,
+          category: entry.catSelect.value,
+          action: entry.actSelect.value,
+          enabled: entry.ruleEnabledCb.checked,
+        });
+      }
+      const bots = {
+        enabled: enabledCb.checked,
+        ai_crawler: categorySelects.get("ai_crawler").value,
+        search_engine: categorySelects.get("search_engine").value,
+        social_preview: categorySelects.get("social_preview").value,
+        seo_crawler: categorySelects.get("seo_crawler").value,
+        monitoring: categorySelects.get("monitoring").value,
+        security_scanner: categorySelects.get("security_scanner").value,
+        automation: categorySelects.get("automation").value,
+        empty_ua: categorySelects.get("empty_ua").value,
+        custom_rules: customRules,
+      };
+      setPending(saveBtn, true, "Saving…", "Save bot policy");
+      try {
+        await saveSettingsPatch({ bots });
+        toast("Bot policy saved and applied live.", "ok");
+      } catch (err) {
+        if (err.status !== 401) setFieldError(errNode, err.message || "Failed to save bot policy.");
+      } finally {
+        setPending(saveBtn, false, "Saving…", "Save bot policy");
+      }
+    });
+    body.appendChild(form);
+
+    // ---- Bot Classifier Tester ----
+    const testInput = el("input", {
+      id: "bot-test-ua",
+      type: "text",
+      class: "mono",
+      placeholder: "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+      spellcheck: false,
+    });
+    const testResult = el("div", { class: "hint", role: "status" });
+    const testBtn = el("button", {
+      type: "button",
+      class: "btn btn-primary",
+      text: "Test User-Agent",
+      onclick: async () => {
+        clear(testResult);
+        setPending(testBtn, true, "Loading…", "Test User-Agent");
+        try {
+          const res = await api("/api/bots/test", {
+            method: "POST",
+            body: { user_agent: testInput.value },
+          });
+          if (!res || !res.matched) {
+            testResult.appendChild(badge("Human / Browser", "ok"));
+            testResult.appendChild(rawBotEl("span", "mono", " · action=allow"));
+          } else {
+            testResult.appendChild(rawBotEl("span", `badge ${botCategoryBadgeClass(res.category)}`, res.name));
+            testResult.appendChild(rawBotEl("span", "mono", ` · ${botCategoryLabel(res.category)} · `));
+            testResult.appendChild(
+              badge(
+                String(res.action || "allow"),
+                res.action === "block"
+                  ? "danger"
+                  : res.action === "honeypot"
+                    ? "warn"
+                    : res.action === "allow"
+                      ? "ok"
+                      : "info"
+              )
+            );
+            if (res.is_custom && res.matched_rule_id) {
+              testResult.appendChild(rawBotEl("span", "mono", ` · custom:${res.matched_rule_id}`));
+            }
+          }
+        } catch (err) {
+          if (err.status !== 401) {
+            testResult.appendChild(rawBotEl("span", "error-text", err.message || t("Failed to test User-Agent.")));
+          }
+        } finally {
+          setPending(testBtn, false, "Loading…", "Test User-Agent");
+        }
+      },
+    });
+    body.appendChild(
+      el(
+        "section",
+        { class: "panel", "aria-labelledby": "bot-test-title" },
+        el(
+          "div",
+          { class: "panel-head" },
+          el(
+            "div",
+            null,
+            el("p", { class: "eyebrow", text: "Diagnostics" }),
+            el("h2", { id: "bot-test-title", text: "Bot classifier tester" })
+          )
+        ),
+        el(
+          "div",
+          { class: "form-body" },
+          field("User-Agent header", testInput, "Check how the active policy classifies any User-Agent string."),
+          el("div", { class: "form-actions" }, testBtn, testResult)
+        )
+      )
+    );
+
+    renderBotStats();
+  }
 
   function buildSettingsForm(settings, acme, feedStatuses, onTabRequest) {
     const rate = settings && settings.rate_limit ? settings.rate_limit : {};
