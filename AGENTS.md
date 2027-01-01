@@ -283,11 +283,9 @@ Bootstrap-only schema (`serde(deny_unknown_fields)`):
   `Config::load`). Local `config.json` and runtime `data/` stay untracked/gitignored.
 
 Known non-goals for v1: periodic rate-limiter eviction, connection draining on
-pool replacement, wildcard domains, DNS-01/wildcard certificate automation
-(deferred), TCP/UDP streams, access lists, redirect/404-only hosts, user roles,
-audit log, and advanced dashboard statistics beyond the current log
-analytics/alert summaries. See `roadmap.md` for current progress and deferred
-items.
+pool replacement, TCP/UDP streams, and advanced dashboard statistics beyond the
+current log analytics/alert summaries. See `roadmap.md` for current progress and
+deferred items.
 
 ## Module map
 
@@ -321,8 +319,10 @@ items.
 | `src/proxy.rs` | Pingora `ProxyHttp` impl: ACME challenge interception, request pipeline, WAF/GeoIP/JS challenge/honeypot routing, upstream_peer pool selection, upstream_request_filter header hygiene, response_filter security headers, upstream 5xx hiding, fail_to_proxy custom error pages, response_body_filter compressed leak masking, UUID `X-Request-Id`, structured logs |
 | `src/fingerprint.rs` | JA4H HTTP request fingerprinting, TLS profile computation, and `FingerprintEngine` |
 | `src/metrics.rs` | Prometheus text exposition renderer for `/metrics` |
+| `src/cache.rs` | Bounded pure-Rust in-memory HTTP response cache (`GET`/`HEAD`, `Cache-Control`, eviction, purge, stats) |
+| `src/access_list.rs` | Reusable host/path access lists (ordered IP/CIDR allow/deny, Argon2 HTTP Basic Auth, `satisfy_any`, header stripping) |
 | `src/web.rs` | Embedded Axum default router + server lifecycle (`spawn_on`, bind errors surfaced cleanly) |
-| `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `app.js`, `styles.css`) with Türkçe/English/Deutsch i18n, compiled in via `include_str!` |
+| `admin-ui/` | Embedded plain HTML/CSS/JS admin SPA (`index.html`, `i18n.js`, `app.js`, `styles.css`) with Türkçe/English/Deutsch i18n, compiled in via `include_str!` |
 | `config.example.json` | Example bootstrap configuration |
 | `README.md` / `CHANGELOG.md` / `roadmap.md` / `LICENSE` / `NOTICE` | User documentation, release notes, roadmap and Apache-2.0 license files |
 | `install.sh` / `install.ps1` | Linux (systemd or OpenRC service / local) and Windows (Scheduled Task) release installers |

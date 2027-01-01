@@ -609,6 +609,7 @@ pub fn effective_host_settings(global: &WafSettings, policy: &HostWafPolicy) -> 
         connection_pool: global.connection_pool.clone(),
         compression: global.compression.clone(),
         fingerprint: global.fingerprint.clone(),
+        cache: global.cache.clone(),
     }
 }
 
@@ -655,6 +656,8 @@ fn build_rule_set(settings: &WafSettings) -> Result<RuleSet, WafError> {
         Arc::new(FingerprintEngine::from_settings(&settings.fingerprint)),
     )
 }
+
+pub struct CompiledRuleSet(RuleSet);
 
 pub struct WafEngine {
     rules: ArcSwap<RuleSet>,
@@ -837,11 +840,21 @@ impl WafEngine {
         Ok(())
     }
 
+    /// Compiles a rule set from persisted settings without mutating the live engine.
+    pub fn compile_ruleset(settings: &WafSettings) -> Result<CompiledRuleSet, WafError> {
+        build_rule_set(settings).map(CompiledRuleSet)
+    }
+
+    /// Atomically installs a previously compiled rule set.
+    pub fn swap_ruleset(&self, compiled: CompiledRuleSet) {
+        self.rules.store(Arc::new(compiled.0));
+    }
+
     /// Applies persisted WAF settings live. The new rule set is built first;
     /// on error the previously active rules remain in place.
     pub fn apply_settings(&self, settings: &WafSettings) -> Result<(), WafError> {
-        let set = build_rule_set(settings)?;
-        self.rules.store(Arc::new(set));
+        let compiled = Self::compile_ruleset(settings)?;
+        self.swap_ruleset(compiled);
         Ok(())
     }
 

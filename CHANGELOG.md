@@ -4,6 +4,63 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.14.0] - 2027-01-01
+
+### Added
+
+- **HTTP response cache (`src/cache.rs`):** bounded pure-Rust in-memory
+  `GET`/`HEAD` cache with `Cache-Control` (`s-maxage`/`max-age`/`private`/
+  `no-store`/`no-cache`), `Set-Cookie`/`Vary: *`/cookie/authorization bypass,
+  per-host `cache_enabled`/`cache_ttl_secs` overrides, expiry and oldest-entry
+  eviction, `X-Rwaf-Cache` and `Age` headers, Prometheus metrics in
+  `src/metrics.rs`, and admin UI/API controls (`GET /api/cache/stats`,
+  `POST /api/cache/purge`, EN/TR/DE).
+- **Reusable host and path access lists (`src/access_list.rs`):** ordered
+  IP/CIDR `allow`/`deny` rules, Argon2 HTTP Basic Auth with a strict pure-Rust
+  RFC 4648 base64 decoder, `satisfy_any`, `pass_auth_header` stripping in
+  `upstream_request_filter`, `403 access_list_ip` / `401 access_list_auth`
+  responses, `/api/access-lists` CRUD with hash redaction, blank-password
+  preservation, and `409 Conflict` delete protection when referenced, plus
+  host/path assignment UI (EN/TR/DE).
+- **Multi-user admin RBAC:** persisted `AppState.admin_users` with `AdminRole`
+  (`Viewer` < `Operator` < `Admin`), role-scoped sessions and endpoint
+  enforcement, `/api/users` CRUD with last-Admin/primary/self guards and
+  session revocation, header role badge, and Admin Users settings UI (EN/TR/DE).
+- **DNS-01 ACME wildcard automation (`src/acme.rs`):** single-label wildcard
+  domain support under DNS-01, pure-Rust Cloudflare (auto zone lookup, TXT
+  create/delete) and Webhook providers with guaranteed DNS cleanup, redacted
+  `api_token` handling in `/api/acme/settings` and backup/restore, auto-`Dns01`
+  selection for wildcards, and ACME DNS-01 UI controls (EN/TR/DE).
+- **Frontend modularization:** extracted the `I18N` dictionary from
+  `admin-ui/app.js` into `admin-ui/i18n.js`, loaded before `/app.js` in
+  `admin-ui/index.html`, embedded in `src/admin.rs`, and syntax-checked in CI.
+
+### Fixed
+
+- **Honeypot hardening:** normalized `honeypot_trap_matches` (including NUL-byte
+  stripping so encoded `/.env%00` traps are caught even when WAF is off),
+  stripped spoofed client `X-Rwaf-Honeypot` headers when not routing to the
+  honeypot backend, and fixed listener rebind races while skipping identical
+  config reloads (`src/proxy.rs`, `src/honeypot.rs`).
+- **Alerting accuracy:** `AlertManager::observe` now records `seen_ips` only
+  after the `new_attacker_ip` cooldown elapses (`src/alerts.rs`).
+- **Log store and analytics integrity:** added a generation counter and shared
+  `db_write_lock` in `LogStore::clear` / `LogWriter` so queued pre-clear
+  entries are dropped, and replaced key freezing in `AnalyticsState::increment_capped`
+  with low-count eviction (`src/logs.rs`).
+- **Built-in ICAP server parity:** enforced `body_inspection_limit_bytes`,
+  compressed `REQMOD` decoding (`400` on invalid completed stream),
+  `inspect_body_structured`, `RESPMOD` `Monitor` mode (`204`),
+  `gzip`/`br`/`deflate` decoding with `Content-Encoding` stripping on mask,
+  custom response leak rules, and `run_icap_reqmod` continuation past
+  `PINGORA_RETRY_BUFFER_LIMIT` preserving `pre_read_replay` (`src/icap.rs`,
+  `src/proxy.rs`).
+- **Single WAF compilation:** consolidated rule compilation into
+  `CompiledRuleSet` / `compile_ruleset` / `swap_ruleset` so `Runtime::apply_locked`
+  compiles rules once (`src/waf.rs`, `src/runtime.rs`).
+- **Release housekeeping:** version bumped to `0.14.0` across `Cargo.toml`,
+  `Cargo.lock`, `README.md`, `install.sh`, and `roadmap.md`.
+
 ## [0.13.6] - 2027-01-01
 
 ### Added

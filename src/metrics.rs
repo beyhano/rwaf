@@ -215,6 +215,44 @@ pub fn render_prometheus(runtime: &Runtime) -> String {
     let _ = writeln!(out, "# TYPE rwaf_honeypot_hits_total counter");
     let _ = writeln!(out, "rwaf_honeypot_hits_total {}", hp.hits);
 
+    let cache = runtime.cache.stats();
+    let _ = writeln!(
+        out,
+        "# HELP rwaf_cache_entries Number of cached HTTP responses."
+    );
+    let _ = writeln!(out, "# TYPE rwaf_cache_entries gauge");
+    let _ = writeln!(out, "rwaf_cache_entries {}", cache.entries);
+    let _ = writeln!(
+        out,
+        "# HELP rwaf_cache_bytes_used Approximate bytes stored in HTTP cache."
+    );
+    let _ = writeln!(out, "# TYPE rwaf_cache_bytes_used gauge");
+    let _ = writeln!(out, "rwaf_cache_bytes_used {}", cache.used_bytes);
+    let _ = writeln!(
+        out,
+        "# HELP rwaf_cache_hits_total HTTP response cache hits."
+    );
+    let _ = writeln!(out, "# TYPE rwaf_cache_hits_total counter");
+    let _ = writeln!(out, "rwaf_cache_hits_total {}", cache.hits);
+    let _ = writeln!(
+        out,
+        "# HELP rwaf_cache_misses_total HTTP response cache misses."
+    );
+    let _ = writeln!(out, "# TYPE rwaf_cache_misses_total counter");
+    let _ = writeln!(out, "rwaf_cache_misses_total {}", cache.misses);
+    let _ = writeln!(
+        out,
+        "# HELP rwaf_cache_bypasses_total HTTP response cache bypasses."
+    );
+    let _ = writeln!(out, "# TYPE rwaf_cache_bypasses_total counter");
+    let _ = writeln!(out, "rwaf_cache_bypasses_total {}", cache.bypasses);
+    let _ = writeln!(
+        out,
+        "# HELP rwaf_cache_evictions_total HTTP response cache evictions."
+    );
+    let _ = writeln!(out, "# TYPE rwaf_cache_evictions_total counter");
+    let _ = writeln!(out, "rwaf_cache_evictions_total {}", cache.evictions);
+
     out
 }
 
@@ -252,6 +290,12 @@ mod tests {
             "rwaf_geoip_loaded",
             "rwaf_honeypot_running",
             "rwaf_honeypot_hits_total",
+            "rwaf_cache_entries",
+            "rwaf_cache_bytes_used",
+            "rwaf_cache_hits_total",
+            "rwaf_cache_misses_total",
+            "rwaf_cache_bypasses_total",
+            "rwaf_cache_evictions_total",
         ] {
             assert!(text.contains(name), "missing metric {name} in:\n{text}");
         }

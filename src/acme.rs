@@ -4,7 +4,10 @@ use crate::certs::{CertsError, parse_cert_expiry};
 use crate::challenges::AcmeChallenges;
 use crate::config::AcmeConfig;
 use crate::runtime::{Runtime, RuntimeError};
-use crate::state::{CertSource, CertStatus, StateError, normalize_domain};
+use crate::state::{
+    AcmeChallengeType, AcmeDnsProviderConfig, CertSource, CertStatus, DnsProviderKind, StateError,
+    normalize_domain,
+};
 use instant_acme::{
     Account, AccountCredentials, AuthorizationStatus, ChallengeType, Identifier, NewAccount,
     NewOrder, Order, OrderStatus, RetryPolicy,
@@ -30,6 +33,7 @@ pub enum AcmeError {
     NotConfigured,
     InvalidDomains(String),
     MissingChallenge(String),
+    DnsProvider(String),
     UnexpectedStatus(String),
     CertificateNotFound(String),
     Clock(String),
@@ -52,7 +56,10 @@ impl fmt::Display for AcmeError {
             }
             AcmeError::InvalidDomains(message) => write!(f, "invalid acme domains: {message}"),
             AcmeError::MissingChallenge(domain) => {
-                write!(f, "no http-01 challenge offered for '{domain}'")
+                write!(f, "no acme challenge offered for '{domain}'")
+            }
+            AcmeError::DnsProvider(message) => {
+                write!(f, "dns-01 provider error: {message}")
             }
             AcmeError::UnexpectedStatus(message) => {
                 write!(f, "unexpected acme status: {message}")
@@ -83,6 +90,7 @@ impl std::error::Error for AcmeError {
             AcmeError::NotConfigured
             | AcmeError::InvalidDomains(_)
             | AcmeError::MissingChallenge(_)
+            | AcmeError::DnsProvider(_)
             | AcmeError::UnexpectedStatus(_)
             | AcmeError::CertificateNotFound(_)
             | AcmeError::Clock(_) => None,
@@ -152,19 +160,28 @@ pub fn identifiers(domains: &[String]) -> Vec<Identifier> {
         .collect()
 }
 
-/// Normalizes and validates a requested certificate domain list. Domains are
-/// lowercased, stripped of trailing dots, and must be unique non-wildcard DNS
-/// names.
+/// Normalizes and validates a requested certificate domain list for HTTP-01.
+/// Wildcards are rejected; use [`normalize_and_validate_domains_for`] for DNS-01.
 pub fn normalize_and_validate_domains(domains: &[String]) -> Result<Vec<String>, AcmeError> {
+    normalize_and_validate_domains_for(domains, AcmeChallengeType::Http01)
+}
+
+/// Normalizes and validates a requested certificate domain list for the given
+/// challenge type. `Dns01` permits single-label wildcards such as `*.example.com`.
+pub fn normalize_and_validate_domains_for(
+    domains: &[String],
+    challenge_type: AcmeChallengeType,
+) -> Result<Vec<String>, AcmeError> {
     if domains.is_empty() {
         return Err(AcmeError::InvalidDomains(
             "at least one domain is required".to_string(),
         ));
     }
+    let allow_wildcard = challenge_type == AcmeChallengeType::Dns01;
     let mut normalized_domains = Vec::with_capacity(domains.len());
     let mut seen = HashSet::new();
     for domain in domains {
-        let normalized = normalize_single_domain(domain)?;
+        let normalized = normalize_single_domain(domain, allow_wildcard)?;
         if !seen.insert(normalized.clone()) {
             return Err(AcmeError::InvalidDomains(format!(
                 "duplicate domain '{normalized}'"
@@ -175,17 +192,19 @@ pub fn normalize_and_validate_domains(domains: &[String]) -> Result<Vec<String>,
     Ok(normalized_domains)
 }
 
-fn normalize_single_domain(domain: &str) -> Result<String, AcmeError> {
+/// Returns the `_acme-challenge.<base>` DNS TXT record name for `domain`.
+pub fn dns01_record_name(domain: &str) -> String {
+    let normalized = normalize_domain(domain);
+    let base = normalized.strip_prefix("*.").unwrap_or(&normalized);
+    format!("_acme-challenge.{base}")
+}
+
+fn normalize_single_domain(domain: &str, allow_wildcard: bool) -> Result<String, AcmeError> {
     let trimmed = domain.trim();
     if trimmed.is_empty() {
         return Err(AcmeError::InvalidDomains(
             "domain must not be empty".to_string(),
         ));
-    }
-    if trimmed.contains('*') {
-        return Err(AcmeError::InvalidDomains(format!(
-            "domain '{trimmed}' uses wildcards, which are not supported"
-        )));
     }
     let normalized = normalize_domain(trimmed);
     if normalized.is_empty() {
@@ -198,7 +217,26 @@ fn normalize_single_domain(domain: &str) -> Result<String, AcmeError> {
             "domain '{trimmed}' is too long"
         )));
     }
-    for label in normalized.split('.') {
+    let check_part = if let Some(suffix) = normalized.strip_prefix("*.") {
+        if !allow_wildcard {
+            return Err(AcmeError::InvalidDomains(format!(
+                "domain '{trimmed}' uses wildcards, which require DNS-01 challenge"
+            )));
+        }
+        if suffix.contains('*') || !suffix.contains('.') {
+            return Err(AcmeError::InvalidDomains(format!(
+                "domain '{trimmed}' is not a valid single-label wildcard domain"
+            )));
+        }
+        suffix
+    } else if normalized.contains('*') {
+        return Err(AcmeError::InvalidDomains(format!(
+            "domain '{trimmed}' contains invalid wildcard placement"
+        )));
+    } else {
+        normalized.as_str()
+    };
+    for label in check_part.split('.') {
         if label.is_empty() {
             return Err(AcmeError::InvalidDomains(format!(
                 "domain '{trimmed}' contains an empty label"
@@ -282,7 +320,25 @@ pub async fn issue_certificate(
     acme: &AcmeConfig,
     domains: &[String],
 ) -> Result<IssuedCertificate, AcmeError> {
-    let normalized = normalize_and_validate_domains(domains)?;
+    issue_certificate_with_settings(
+        runtime,
+        acme,
+        AcmeChallengeType::Http01,
+        &AcmeDnsProviderConfig::default(),
+        domains,
+    )
+    .await
+}
+
+/// Issues a certificate using the requested ACME challenge type (`Http01` or `Dns01`).
+pub async fn issue_certificate_with_settings(
+    runtime: &Arc<Runtime>,
+    acme: &AcmeConfig,
+    challenge_type: AcmeChallengeType,
+    dns_provider: &AcmeDnsProviderConfig,
+    domains: &[String],
+) -> Result<IssuedCertificate, AcmeError> {
+    let normalized = normalize_and_validate_domains_for(domains, challenge_type)?;
     let account = ensure_account(runtime, acme).await?;
     let dns_identifiers = identifiers(&normalized);
     let mut order = account
@@ -290,10 +346,364 @@ pub async fn issue_certificate(
         .await
         .map_err(AcmeError::Acme)?;
 
-    let mut tokens = Vec::new();
-    let result = complete_order(runtime, &mut order, &normalized, &mut tokens).await;
-    cleanup_tokens(&runtime.challenges, &tokens);
-    result
+    match challenge_type {
+        AcmeChallengeType::Http01 => {
+            let mut tokens = Vec::new();
+            let result = complete_order(runtime, &mut order, &normalized, &mut tokens).await;
+            cleanup_tokens(&runtime.challenges, &tokens);
+            result
+        }
+        AcmeChallengeType::Dns01 => {
+            let mut created = Vec::new();
+            let result =
+                complete_order_dns01(&mut order, &normalized, dns_provider, &mut created).await;
+            cleanup_dns_records(dns_provider, &created).await;
+            result
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CreatedDnsRecord {
+    domain: String,
+    record_name: String,
+    record_value: String,
+    provider_record_id: Option<String>,
+    zone_id: Option<String>,
+}
+
+fn dns_agent() -> ureq::Agent {
+    crate::update::install_crypto_provider();
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .http_status_as_error(false)
+        .build()
+        .new_agent()
+}
+
+fn cloudflare_find_zone(
+    agent: &ureq::Agent,
+    token: &str,
+    domain: &str,
+) -> Result<String, AcmeError> {
+    let base = normalize_domain(domain);
+    let mut candidate = base.strip_prefix("*.").unwrap_or(&base);
+    while candidate.contains('.') {
+        let url =
+            format!("https://api.cloudflare.com/client/v4/zones?name={candidate}&status=active");
+        let mut resp = agent
+            .get(&url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .call()
+            .map_err(|err| {
+                AcmeError::DnsProvider(format!("cloudflare zone lookup failed: {err}"))
+            })?;
+        let text = resp
+            .body_mut()
+            .read_to_string()
+            .map_err(|err| AcmeError::DnsProvider(format!("cloudflare zone read failed: {err}")))?;
+        let json: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|err| AcmeError::DnsProvider(format!("cloudflare zone json failed: {err}")))?;
+        if let Some(id) = json
+            .get("result")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|z| z.get("id"))
+            .and_then(|v| v.as_str())
+        {
+            return Ok(id.to_string());
+        }
+        match candidate.split_once('.') {
+            Some((_, rest)) => candidate = rest,
+            None => break,
+        }
+    }
+    Err(AcmeError::DnsProvider(format!(
+        "could not resolve Cloudflare zone for '{domain}'"
+    )))
+}
+
+fn present_dns_record(
+    cfg: &AcmeDnsProviderConfig,
+    domain: &str,
+    record_name: &str,
+    record_value: &str,
+) -> Result<CreatedDnsRecord, AcmeError> {
+    let agent = dns_agent();
+    match cfg.provider {
+        DnsProviderKind::None => Err(AcmeError::DnsProvider(
+            "no DNS provider configured for DNS-01 challenge".to_string(),
+        )),
+        DnsProviderKind::Cloudflare => {
+            let token = cfg
+                .api_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    AcmeError::DnsProvider("Cloudflare API token is missing".to_string())
+                })?;
+            let zone_id = match cfg
+                .zone_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(z) => z.to_string(),
+                None => cloudflare_find_zone(&agent, token, domain)?,
+            };
+            let url = format!("https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records");
+            let body = serde_json::json!({
+                "type": "TXT",
+                "name": record_name,
+                "content": record_value,
+                "ttl": 120,
+            })
+            .to_string();
+            let mut resp = agent
+                .post(&url)
+                .header("Authorization", &format!("Bearer {token}"))
+                .header("Content-Type", "application/json")
+                .send(&body)
+                .map_err(|err| {
+                    AcmeError::DnsProvider(format!("cloudflare TXT create failed: {err}"))
+                })?;
+            let status = resp.status().as_u16();
+            let text = resp.body_mut().read_to_string().map_err(|err| {
+                AcmeError::DnsProvider(format!("cloudflare TXT read failed: {err}"))
+            })?;
+            let json: serde_json::Value = serde_json::from_str(&text).map_err(|err| {
+                AcmeError::DnsProvider(format!("cloudflare TXT json failed: {err}"))
+            })?;
+            if !(200..300).contains(&status)
+                || !json
+                    .get("success")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+            {
+                return Err(AcmeError::DnsProvider(format!(
+                    "cloudflare TXT create returned HTTP {status}"
+                )));
+            }
+            let record_id = json
+                .get("result")
+                .and_then(|r| r.get("id"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            Ok(CreatedDnsRecord {
+                domain: domain.to_string(),
+                record_name: record_name.to_string(),
+                record_value: record_value.to_string(),
+                provider_record_id: record_id,
+                zone_id: Some(zone_id),
+            })
+        }
+        DnsProviderKind::Webhook => {
+            let url = cfg
+                .webhook_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    AcmeError::DnsProvider("DNS-01 webhook URL is missing".to_string())
+                })?;
+            let payload = serde_json::json!({
+                "action": "present",
+                "domain": domain,
+                "record_name": record_name,
+                "record_value": record_value,
+            })
+            .to_string();
+            let mut req = agent.post(url).header("Content-Type", "application/json");
+            if let Some(token) = cfg
+                .api_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                req = req.header("Authorization", &format!("Bearer {token}"));
+            }
+            let resp = req
+                .send(&payload)
+                .map_err(|err| AcmeError::DnsProvider(format!("webhook present failed: {err}")))?;
+            let status = resp.status().as_u16();
+            if !(200..300).contains(&status) {
+                return Err(AcmeError::DnsProvider(format!(
+                    "webhook present returned HTTP {status}"
+                )));
+            }
+            Ok(CreatedDnsRecord {
+                domain: domain.to_string(),
+                record_name: record_name.to_string(),
+                record_value: record_value.to_string(),
+                provider_record_id: None,
+                zone_id: None,
+            })
+        }
+    }
+}
+
+fn cleanup_dns_record(cfg: &AcmeDnsProviderConfig, rec: &CreatedDnsRecord) {
+    let agent = dns_agent();
+    match cfg.provider {
+        DnsProviderKind::None => {}
+        DnsProviderKind::Cloudflare => {
+            let Some(token) = cfg
+                .api_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return;
+            };
+            let (Some(zone_id), Some(record_id)) =
+                (rec.zone_id.as_deref(), rec.provider_record_id.as_deref())
+            else {
+                return;
+            };
+            let url = format!(
+                "https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records/{record_id}"
+            );
+            if let Err(err) = agent
+                .delete(&url)
+                .header("Authorization", &format!("Bearer {token}"))
+                .call()
+            {
+                tracing::warn!(error = %err, record = %rec.record_name, "failed to clean up Cloudflare TXT record");
+            }
+        }
+        DnsProviderKind::Webhook => {
+            let Some(url) = cfg
+                .webhook_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return;
+            };
+            let payload = serde_json::json!({
+                "action": "cleanup",
+                "domain": rec.domain,
+                "record_name": rec.record_name,
+                "record_value": rec.record_value,
+            })
+            .to_string();
+            let mut req = agent.post(url).header("Content-Type", "application/json");
+            if let Some(token) = cfg
+                .api_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                req = req.header("Authorization", &format!("Bearer {token}"));
+            }
+            if let Err(err) = req.send(&payload) {
+                tracing::warn!(error = %err, record = %rec.record_name, "failed to clean up DNS-01 webhook TXT record");
+            }
+        }
+    }
+}
+
+async fn cleanup_dns_records(cfg: &AcmeDnsProviderConfig, records: &[CreatedDnsRecord]) {
+    if records.is_empty() {
+        return;
+    }
+    let cfg = cfg.clone();
+    let records = records.to_vec();
+    let _ = tokio::task::spawn_blocking(move || {
+        for rec in &records {
+            cleanup_dns_record(&cfg, rec);
+        }
+    })
+    .await;
+}
+
+async fn complete_order_dns01(
+    order: &mut Order,
+    domains: &[String],
+    dns_provider: &AcmeDnsProviderConfig,
+    created: &mut Vec<CreatedDnsRecord>,
+) -> Result<IssuedCertificate, AcmeError> {
+    let mut ready_handles = Vec::new();
+    let mut authorizations = order.authorizations();
+    while let Some(result) = authorizations.next().await {
+        let mut authz = result.map_err(AcmeError::Acme)?;
+        match authz.status {
+            AuthorizationStatus::Pending => {
+                let identifier = authz.identifier().to_string();
+                let challenge = authz
+                    .challenge(ChallengeType::Dns01)
+                    .ok_or_else(|| AcmeError::MissingChallenge(identifier.clone()))?;
+                let record_name = dns01_record_name(&identifier);
+                let record_value = challenge.key_authorization().dns_value();
+                let cfg_clone = dns_provider.clone();
+                let id_clone = identifier.clone();
+                let rn_clone = record_name.clone();
+                let rv_clone = record_value.clone();
+                let rec = tokio::task::spawn_blocking(move || {
+                    present_dns_record(&cfg_clone, &id_clone, &rn_clone, &rv_clone)
+                })
+                .await
+                .map_err(|err| AcmeError::DnsProvider(format!("dns task join failed: {err}")))??;
+                created.push(rec);
+                ready_handles.push(challenge.url.clone());
+            }
+            AuthorizationStatus::Valid => {}
+            other => {
+                return Err(AcmeError::UnexpectedStatus(format!(
+                    "authorization status {other:?}"
+                )));
+            }
+        }
+    }
+
+    if !created.is_empty() && dns_provider.propagation_secs > 0 {
+        tokio::time::sleep(Duration::from_secs(dns_provider.propagation_secs)).await;
+    }
+
+    if !ready_handles.is_empty() {
+        let mut authorizations = order.authorizations();
+        while let Some(result) = authorizations.next().await {
+            let mut authz = result.map_err(AcmeError::Acme)?;
+            if authz.status == AuthorizationStatus::Pending
+                && let Some(mut challenge) = authz.challenge(ChallengeType::Dns01)
+                && ready_handles.iter().any(|u| u == &challenge.url)
+            {
+                challenge.set_ready().await.map_err(AcmeError::Acme)?;
+            }
+        }
+    }
+
+    let status = order
+        .poll_ready(&RetryPolicy::new())
+        .await
+        .map_err(AcmeError::Acme)?;
+    if status != OrderStatus::Ready {
+        return Err(AcmeError::UnexpectedStatus(format!(
+            "order status {status:?}"
+        )));
+    }
+
+    let key_pair = rcgen::KeyPair::generate().map_err(AcmeError::Rcgen)?;
+    let params = build_csr_params(domains)?;
+    let csr = params
+        .serialize_request(&key_pair)
+        .map_err(AcmeError::Rcgen)?;
+    order
+        .finalize_csr(csr.der())
+        .await
+        .map_err(AcmeError::Acme)?;
+    let cert_pem = order
+        .poll_certificate(&RetryPolicy::new())
+        .await
+        .map_err(AcmeError::Acme)?;
+    let key_pem = key_pair.serialize_pem();
+    let not_after_unix = parse_cert_expiry(&cert_pem).map_err(AcmeError::Certs)?;
+    Ok(IssuedCertificate {
+        cert_pem,
+        key_pem,
+        not_after_unix,
+    })
 }
 
 /// Builds rcgen certificate parameters for an ACME CSR. rcgen's default
@@ -472,13 +882,20 @@ pub async fn run_issuance(runtime: Arc<Runtime>, certificate_id: String) {
         return;
     };
 
-    let domains = runtime
-        .state
-        .load()
-        .certificates
-        .iter()
-        .find(|record| record.id == certificate_id)
-        .map(|record| record.domains.clone());
+    let (domains, cert_challenge, acme_settings) = {
+        let state = runtime.state.load();
+        let rec = state
+            .certificates
+            .iter()
+            .find(|record| record.id == certificate_id)
+            .map(|record| (record.domains.clone(), record.acme_challenge));
+        let acme_settings = state.acme.clone().unwrap_or_default();
+        (
+            rec.as_ref().map(|(d, _)| d.clone()),
+            rec.and_then(|(_, c)| c),
+            acme_settings,
+        )
+    };
     let Some(domains) = domains else {
         tracing::error!(
             certificate_id = %certificate_id,
@@ -486,8 +903,21 @@ pub async fn run_issuance(runtime: Arc<Runtime>, certificate_id: String) {
         );
         return;
     };
+    let effective_challenge = if domains.iter().any(|d| d.trim().starts_with("*.")) {
+        AcmeChallengeType::Dns01
+    } else {
+        cert_challenge.unwrap_or(acme_settings.challenge_type)
+    };
 
-    match issue_certificate(&runtime, &acme, &domains).await {
+    match issue_certificate_with_settings(
+        &runtime,
+        &acme,
+        effective_challenge,
+        &acme_settings.dns_provider,
+        &domains,
+    )
+    .await
+    {
         Ok(issued) => {
             if let Err(err) = apply_issued_certificate(&runtime, &certificate_id, &issued) {
                 let message = err.to_string();
@@ -562,9 +992,9 @@ pub async fn check_and_renew(runtime: &Arc<Runtime>) -> Result<(), AcmeError> {
         return Ok(());
     };
     let now_unix = current_unix_time()?;
-    let candidates = {
+    let (candidates, acme_settings) = {
         let state = runtime.state.load();
-        state
+        let list = state
             .certificates
             .iter()
             .filter(|record| {
@@ -573,16 +1003,34 @@ pub async fn check_and_renew(runtime: &Arc<Runtime>) -> Result<(), AcmeError> {
             .filter_map(|record| {
                 let not_after_unix = record.not_after_unix?;
                 if needs_renewal(not_after_unix, now_unix, RENEWAL_WINDOW_SECS) {
-                    Some((record.id.clone(), record.domains.clone()))
+                    Some((
+                        record.id.clone(),
+                        record.domains.clone(),
+                        record.acme_challenge,
+                    ))
                 } else {
                     None
                 }
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (list, state.acme.clone().unwrap_or_default())
     };
 
-    for (certificate_id, domains) in candidates {
-        match issue_certificate(runtime, &acme, &domains).await {
+    for (certificate_id, domains, cert_challenge) in candidates {
+        let effective_challenge = if domains.iter().any(|d| d.trim().starts_with("*.")) {
+            AcmeChallengeType::Dns01
+        } else {
+            cert_challenge.unwrap_or(acme_settings.challenge_type)
+        };
+        match issue_certificate_with_settings(
+            runtime,
+            &acme,
+            effective_challenge,
+            &acme_settings.dns_provider,
+            &domains,
+        )
+        .await
+        {
             Ok(issued) => {
                 if let Err(err) = apply_issued_certificate(runtime, &certificate_id, &issued) {
                     let message = err.to_string();
@@ -740,6 +1188,7 @@ mod tests {
             not_after_unix: None,
             status: CertStatus::Pending,
             last_error: None,
+            acme_challenge: None,
         }
     }
 
@@ -754,6 +1203,7 @@ mod tests {
             not_after_unix: Some(not_after_unix),
             status: CertStatus::Active,
             last_error: None,
+            acme_challenge: None,
         }
     }
 
@@ -774,6 +1224,8 @@ mod tests {
             state.acme = Some(AcmeSettings {
                 email: Some(cfg.email),
                 directory_url: cfg.directory_url,
+                challenge_type: AcmeChallengeType::Http01,
+                dns_provider: AcmeDnsProviderConfig::default(),
             });
         }
         runtime.apply(state).expect("apply state");
@@ -1107,6 +1559,7 @@ mod tests {
                 not_after_unix: None,
                 status: CertStatus::Pending,
                 last_error: None,
+                acme_challenge: None,
             }],
             ..AppState::default()
         };
@@ -1115,5 +1568,115 @@ mod tests {
         let snapshot = runtime.state.load();
         assert_eq!(snapshot.certificates[0].status, CertStatus::Error);
         assert!(snapshot.certificates[0].last_error.is_some());
+    }
+
+    #[test]
+    fn dns01_wildcard_validation_and_record_name() {
+        assert_eq!(
+            dns01_record_name("*.example.com"),
+            "_acme-challenge.example.com"
+        );
+        assert_eq!(
+            dns01_record_name("api.example.com."),
+            "_acme-challenge.api.example.com"
+        );
+
+        assert!(normalize_and_validate_domains(&["*.example.com".to_string()]).is_err());
+        assert_eq!(
+            normalize_and_validate_domains_for(
+                &["*.Example.COM.".to_string(), "example.com".to_string()],
+                AcmeChallengeType::Dns01
+            )
+            .unwrap(),
+            vec!["*.example.com", "example.com"]
+        );
+        assert!(
+            normalize_and_validate_domains_for(
+                &["*.*.example.com".to_string()],
+                AcmeChallengeType::Dns01
+            )
+            .is_err()
+        );
+        assert!(
+            normalize_and_validate_domains_for(&["*.com".to_string()], AcmeChallengeType::Dns01)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn dns01_webhook_present_and_cleanup_roundtrip() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::Mutex;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let received = Arc::new(Mutex::new(Vec::<String>::new()));
+        let rec_clone = Arc::clone(&received);
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut data = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut expected_len: Option<usize> = None;
+                let mut header_end: Option<usize> = None;
+                loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let head = String::from_utf8_lossy(&data[..pos]);
+                        for line in head.lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.trim().eq_ignore_ascii_case("content-length")
+                            {
+                                expected_len = v.trim().parse::<usize>().ok();
+                            }
+                        }
+                    }
+                    if let (Some(hend), Some(clen)) = (header_end, expected_len)
+                        && data.len() >= hend + clen
+                    {
+                        break;
+                    }
+                }
+                let req = String::from_utf8_lossy(&data).to_string();
+                rec_clone.lock().unwrap().push(req);
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .unwrap();
+            }
+        });
+
+        let cfg = AcmeDnsProviderConfig {
+            provider: DnsProviderKind::Webhook,
+            api_token: Some("hook-secret".to_string()),
+            zone_id: None,
+            webhook_url: Some(format!("http://{addr}/dns")),
+            propagation_secs: 0,
+        };
+        let created = present_dns_record(
+            &cfg,
+            "*.example.test",
+            "_acme-challenge.example.test",
+            "val123",
+        )
+        .unwrap();
+        cleanup_dns_record(&cfg, &created);
+        server.join().unwrap();
+
+        let logs = received.lock().unwrap();
+        assert_eq!(logs.len(), 2);
+        assert!(logs[0].contains("\"action\":\"present\""));
+        assert!(logs[0].contains("Bearer hook-secret"));
+        assert!(logs[0].contains("_acme-challenge.example.test"));
+        assert!(logs[1].contains("\"action\":\"cleanup\""));
     }
 }

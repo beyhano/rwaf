@@ -363,6 +363,7 @@ pub struct CompiledPathRoute {
     pub pool: UpstreamPool,
     pub strip_prefix: bool,
     pub rewrite_prefix: Option<String>,
+    pub access_list_id: Option<String>,
 }
 
 impl CompiledPathRoute {
@@ -454,6 +455,9 @@ pub struct HostRoute {
     pub max_request_body_bytes: Option<u64>,
     pub custom_headers: CustomHeadersConfig,
     pub cors: CorsConfig,
+    pub cache_enabled: Option<bool>,
+    pub cache_ttl_secs: Option<u64>,
+    pub access_list_id: Option<String>,
 }
 
 impl HostRoute {
@@ -610,6 +614,12 @@ impl RouteTable {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_string),
+                    access_list_id: pr
+                        .access_list_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
                 });
             }
             // Longest prefix first so more specific routes always win.
@@ -682,6 +692,14 @@ impl RouteTable {
                 max_request_body_bytes: host.max_request_body_bytes,
                 custom_headers: host.custom_headers.clone(),
                 cors: host.cors.clone(),
+                cache_enabled: host.cache_enabled,
+                cache_ttl_secs: host.cache_ttl_secs,
+                access_list_id: host
+                    .access_list_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
             });
             for domain in &host.domains {
                 let normalized = normalize_domain(domain);
@@ -1011,12 +1029,16 @@ mod tests {
             passive_fail_timeout_secs: None,
             custom_headers: CustomHeadersConfig::default(),
             cors: CorsConfig::default(),
+            cache_enabled: None,
+            cache_ttl_secs: None,
+            access_list_id: None,
         }
     }
 
     fn state_with(hosts: Vec<ProxyHost>) -> AppState {
         AppState {
             admin: None,
+            admin_users: Vec::new(),
             hosts,
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),
@@ -1027,12 +1049,14 @@ mod tests {
                 not_after_unix: None,
                 status: CertStatus::Active,
                 last_error: None,
+                acme_challenge: None,
             }],
             settings: Default::default(),
             acme_account: None,
             acme: None,
             challenge_secret: None,
             ip_feed_cache: Vec::new(),
+            access_lists: Vec::new(),
         }
     }
 
@@ -1371,6 +1395,7 @@ mod tests {
                 strip_prefix: false,
                 rewrite_prefix: None,
                 upstream_host_header: None,
+                access_list_id: None,
             },
             crate::state::PathRoute {
                 path_prefix: "/api/v2/".to_string(),
@@ -1387,6 +1412,7 @@ mod tests {
                 strip_prefix: false,
                 rewrite_prefix: None,
                 upstream_host_header: None,
+                access_list_id: None,
             },
             crate::state::PathRoute {
                 path_prefix: "/static".to_string(),
@@ -1403,6 +1429,7 @@ mod tests {
                 strip_prefix: false,
                 rewrite_prefix: None,
                 upstream_host_header: None,
+                access_list_id: None,
             },
         ];
         let table = RouteTable::try_from_state(&state_with(vec![h])).unwrap();
@@ -1572,6 +1599,7 @@ mod tests {
                 strip_prefix: true,
                 rewrite_prefix: None,
                 upstream_host_header: None,
+                access_list_id: None,
             },
             crate::state::PathRoute {
                 path_prefix: "/old".to_string(),
@@ -1588,6 +1616,7 @@ mod tests {
                 strip_prefix: true,
                 rewrite_prefix: Some("/v2".to_string()),
                 upstream_host_header: None,
+                access_list_id: None,
             },
             crate::state::PathRoute {
                 path_prefix: "/legacy".to_string(),
@@ -1604,6 +1633,7 @@ mod tests {
                 strip_prefix: false,
                 rewrite_prefix: Some("/v1".to_string()),
                 upstream_host_header: None,
+                access_list_id: None,
             },
         ];
         let table = RouteTable::try_from_state(&state_with(vec![h])).unwrap();

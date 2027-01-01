@@ -125,7 +125,7 @@ If neither init system is detected (e.g. containers), it prints a warning and
 continues with the local layout (no service); run the binary manually or provide
 your own init script.
 
-Options: `--version v0.13.6`, `--prefix DIR`, `--config-dir DIR`,
+Options: `--version v0.14.0`, `--prefix DIR`, `--config-dir DIR`,
 `--data-dir DIR`, `--no-systemd` (local/user install without a service),
 `--update` (see Version and self-update).
 
@@ -140,7 +140,7 @@ Run from an elevated PowerShell. The script downloads the Windows release zip,
 installs `rwaf.exe` under `%ProgramFiles%\rwaf`, stores config/state under
 `%ProgramData%\rwaf`, locks the data directory ACL to SYSTEM/Administrators,
 creates `run-rwaf.cmd`, and registers/starts a `rwaf` Scheduled Task that runs
-at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.13.6` pins a release;
+at boot as SYSTEM (`-NoTask` skips the task; `-Version v0.14.0` pins a release;
 `-InstallDir`/`-DataDir` override paths).
 
 **Alpine Linux (musl):**
@@ -519,7 +519,7 @@ sync with any config schema change (see `AGENTS.md`).
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beyhano/rwaf/main/install.sh | sh
 sh ./install.sh                     # latest release, OpenRC/systemd service (auto-sudo)
-sh ./install.sh --version v0.13.6    # pin a release
+sh ./install.sh --version v0.14.0    # pin a release
 sh ./install.sh --update            # update binary, keep config/state, restart service
 sh ./install.sh --no-systemd        # no user/service (custom dirs allowed)
 ./install.sh --help
@@ -546,7 +546,7 @@ Uninstall: `sudo systemctl disable --now rwaf && sudo rm -f /etc/systemd/system/
 
 ```powershell
 .\install.ps1              # install x64 release, data in ProgramData, startup task
-.\install.ps1 -Version v0.13.6
+.\install.ps1 -Version v0.14.0
 .\install.ps1 -Update      # update binary, keep config/state, restart task
 .\install.ps1 -NoTask      # install files only; run C:\ProgramData\rwaf\run-rwaf.cmd
 ```
@@ -561,9 +561,10 @@ Firewall (Windows, elevated):
 ## Development
 
 - Gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test` (305 tests), plus `node --check admin-ui/app.js` for the embedded JS.
+  `cargo test` (320 tests), plus `node --check admin-ui/i18n.js` and
+  `node --check admin-ui/app.js` for the embedded JS.
 - Run locally: `cargo run` or `./dev.sh`; admin at `http://127.0.0.1:9090`.
-- Embedded frontend: edit `admin-ui/{index.html,app.js,styles.css}` and rebuild;
+- Embedded frontend: edit `admin-ui/{index.html,i18n.js,app.js,styles.css}` and rebuild;
   `include_str!` embeds them into the binary.
 - Dependencies are added only via `cargo add`; `Cargo.toml` is not hand-edited.
 - `AGENTS.md` holds the project rules for AI agents (including mandatory memo MCP
@@ -585,7 +586,7 @@ Firewall (Windows, elevated):
   when a `v*` tag is pushed.
 - `.github/workflows/cargo-update.yml`: weekly + manual `cargo update`, verifies
   fmt/clippy/tests, and opens a PR with the updated `Cargo.lock`.
-- Create a release: `git tag v0.13.6 && git push origin v0.13.6`.
+- Create a release: `git tag v0.14.0 && git push origin v0.14.0`.
 
 ## Troubleshooting
 

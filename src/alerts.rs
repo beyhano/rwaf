@@ -167,39 +167,34 @@ impl AlertManager {
                         }),
                     });
                 }
-                if settings.alert_new_ip && !entry.client_ip.is_empty() {
-                    let is_new = if state.seen_ips.contains(&entry.client_ip) {
-                        false
-                    } else {
-                        state.seen_ips.insert(entry.client_ip.clone());
-                        state.seen_ip_order.push_back(entry.client_ip.clone());
-                        if state.seen_ip_order.len() > SEEN_ATTACKER_IP_LIMIT
-                            && let Some(oldest) = state.seen_ip_order.pop_front()
-                        {
-                            state.seen_ips.remove(&oldest);
-                        }
-                        true
-                    };
-                    if is_new
-                        && state.cooldown_elapsed("new_attacker_ip", now, settings.cooldown_secs)
+                if settings.alert_new_ip
+                    && !entry.client_ip.is_empty()
+                    && !state.seen_ips.contains(&entry.client_ip)
+                    && state.cooldown_elapsed("new_attacker_ip", now, settings.cooldown_secs)
+                {
+                    state.seen_ips.insert(entry.client_ip.clone());
+                    state.seen_ip_order.push_back(entry.client_ip.clone());
+                    if state.seen_ip_order.len() > SEEN_ATTACKER_IP_LIMIT
+                        && let Some(oldest) = state.seen_ip_order.pop_front()
                     {
-                        messages.push(AlertMessage {
-                            event: "new_attacker_ip".to_string(),
-                            summary: format!(
-                                "New attacker IP {} blocked ({}) on {} {}",
-                                entry.client_ip, entry.reason, entry.host, entry.path
-                            ),
-                            details: json!({
-                                "client_ip": entry.client_ip,
-                                "host": entry.host,
-                                "path": entry.path,
-                                "reason": entry.reason,
-                                "request_id": entry.request_id,
-                                "risk_score": entry.risk_score,
-                                "matched_rules": entry.matched_rules,
-                            }),
-                        });
+                        state.seen_ips.remove(&oldest);
                     }
+                    messages.push(AlertMessage {
+                        event: "new_attacker_ip".to_string(),
+                        summary: format!(
+                            "New attacker IP {} blocked ({}) on {} {}",
+                            entry.client_ip, entry.reason, entry.host, entry.path
+                        ),
+                        details: json!({
+                            "client_ip": entry.client_ip,
+                            "host": entry.host,
+                            "path": entry.path,
+                            "reason": entry.reason,
+                            "request_id": entry.request_id,
+                            "risk_score": entry.risk_score,
+                            "matched_rules": entry.matched_rules,
+                        }),
+                    });
                 }
             }
             let reason_lower = entry.reason.to_ascii_lowercase();
@@ -579,5 +574,32 @@ mod tests {
         let result = manager.send_test().await;
         assert!(result.delivered_channels.is_empty());
         assert!(result.errors.iter().any(|e| e.contains("no alert channel")));
+    }
+
+    #[test]
+    fn new_attacker_ip_during_cooldown_is_not_permanently_suppressed() {
+        let mut cfg = settings();
+        cfg.block_threshold = 999;
+        cfg.watch_reasons.clear();
+        cfg.cooldown_secs = 60;
+        let manager = Arc::new(AlertManager::new(&cfg));
+
+        let ip1 = entry("203.0.113.10", LogAction::Block, "waf");
+        let mut ip2_cooldown = entry("203.0.113.20", LogAction::Block, "waf");
+        ip2_cooldown.timestamp_unix = ip1.timestamp_unix + 10;
+        let mut ip2_after = entry("203.0.113.20", LogAction::Block, "waf");
+        ip2_after.timestamp_unix = ip1.timestamp_unix + 61;
+
+        manager.observe(&ip1);
+        assert_eq!(manager.history().len(), 1);
+        manager.observe(&ip2_cooldown);
+        assert_eq!(manager.history().len(), 1);
+        // Must NOT be permanently suppressed once cooldown expires.
+        manager.observe(&ip2_after);
+        assert_eq!(manager.history().len(), 2);
+        assert!(
+            manager.history()[0].summary.contains("203.0.113.20")
+                || manager.history()[1].summary.contains("203.0.113.20")
+        );
     }
 }

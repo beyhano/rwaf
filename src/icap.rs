@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Beyhan Oğur
-use crate::response::{ResponseFormat, build_block_response, inspect_response_body_leaks};
-use crate::state::{IcapClientSettings, IcapSettings};
+use crate::response::{
+    ResponseFormat, build_block_response, decode_compressed_body,
+    inspect_response_body_leaks_with_rules, parse_response_encoding,
+};
+use crate::state::{IcapClientSettings, IcapSettings, ResponseInspectMode};
 use crate::waf::WafEngine;
 use arc_swap::ArcSwap;
 use std::fmt;
@@ -1000,9 +1003,72 @@ fn handle_reqmod(message: &IcapMessage, engine: &WafEngine) -> Vec<u8> {
             .headers
             .get("content-type")
             .and_then(|value| value.to_str().ok());
-        let (inspect, is_form) = engine.should_inspect_body(path, content_type);
+        let (inspect, _is_form) = engine.should_inspect_body(path, content_type);
         if inspect {
-            verdict = engine.inspect_body(&req.body, is_form, verdict.score, &verdict.matched);
+            let limit = engine
+                .body_inspection_limit_bytes()
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(req.body.len());
+            let capped_len = req.body.len().min(limit);
+            let complete = req.body.len() <= limit;
+            let content_encoding = req_header
+                .headers
+                .get("content-encoding")
+                .and_then(|value| value.to_str().ok());
+            let scan_bytes: std::borrow::Cow<'_, [u8]> =
+                match parse_response_encoding(content_encoding) {
+                    Ok(Some(enc)) => {
+                        match decode_compressed_body(&req.body[..capped_len], enc, limit, complete)
+                        {
+                            Some(decoded) => std::borrow::Cow::Owned(decoded),
+                            None => {
+                                let (body, content_type) = build_block_response(
+                                    400,
+                                    "invalid_content_encoding",
+                                    "icap",
+                                    ResponseFormat::Html,
+                                );
+                                let body_bytes = body.into_bytes();
+                                let res = HttpMessage {
+                                    is_request: false,
+                                    method: String::new(),
+                                    target: String::new(),
+                                    version: "HTTP/1.1".to_string(),
+                                    status: 400,
+                                    reason: "Bad Request".to_string(),
+                                    headers: vec![
+                                        ("Content-Type".to_string(), content_type.to_string()),
+                                        (
+                                            "Content-Length".to_string(),
+                                            body_bytes.len().to_string(),
+                                        ),
+                                        ("Cache-Control".to_string(), "no-store".to_string()),
+                                        ("X-Request-Id".to_string(), "icap".to_string()),
+                                    ],
+                                    body: body_bytes,
+                                };
+                                let res_head = res.to_head_bytes();
+                                return build_icap_response(
+                                    200,
+                                    "OK",
+                                    &[],
+                                    &[
+                                        ("res-hdr", res_head.as_slice()),
+                                        ("res-body", res.body.as_slice()),
+                                    ],
+                                );
+                            }
+                        }
+                    }
+                    Ok(None) => std::borrow::Cow::Borrowed(&req.body[..capped_len]),
+                    Err(_) => std::borrow::Cow::Borrowed(&req.body[..capped_len]),
+                };
+            verdict = engine.inspect_body_structured(
+                scan_bytes.as_ref(),
+                content_type,
+                verdict.score,
+                &verdict.matched,
+            );
         }
     }
     if !verdict.blocked {
@@ -1048,16 +1114,46 @@ fn handle_respmod(message: &IcapMessage, engine: &WafEngine) -> Vec<u8> {
     if !cfg.enabled || !cfg.inspect_body_leaks {
         return build_icap_response(204, "No Content", &[], &[]);
     }
-    let encoding = res
-        .header("content-encoding")
-        .map(str::trim)
-        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("identity"));
-    if encoding.is_some() {
-        return build_icap_response(204, "No Content", &[], &[]);
-    }
-    let ids = inspect_response_body_leaks(&mut res.body, true);
+    let mask = cfg.mode == ResponseInspectMode::Mask;
+    let leak_rules = engine.compiled_leak_rules();
+    let max_bytes = usize::try_from(cfg.max_inspect_bytes).unwrap_or(usize::MAX);
+    let encoding = match parse_response_encoding(res.header("content-encoding")) {
+        Ok(enc) => enc,
+        Err(_) => return build_icap_response(204, "No Content", &[], &[]),
+    };
+    let (ids, modified_compressed) = match encoding {
+        None => {
+            let inspect_len = res.body.len().min(max_bytes);
+            let ids = inspect_response_body_leaks_with_rules(
+                &mut res.body[..inspect_len],
+                mask,
+                &leak_rules,
+            );
+            (ids, None)
+        }
+        Some(enc) => {
+            let complete = res.body.len() <= max_bytes;
+            let Some(mut decoded) = decode_compressed_body(&res.body, enc, max_bytes, complete)
+            else {
+                return build_icap_response(204, "No Content", &[], &[]);
+            };
+            let ids = inspect_response_body_leaks_with_rules(&mut decoded, mask, &leak_rules);
+            (ids, Some(decoded))
+        }
+    };
     if ids.is_empty() {
         return build_icap_response(204, "No Content", &[], &[]);
+    }
+    if !mask {
+        tracing::warn!(
+            rules = ?ids,
+            "sensitive data detected in ICAP RESPMOD response body (monitor mode)"
+        );
+        return build_icap_response(204, "No Content", &[], &[]);
+    }
+    if let Some(decoded) = modified_compressed {
+        res.body = decoded;
+        res.remove_header("Content-Encoding");
     }
     res.set_header("Content-Length", res.body.len().to_string());
     res.remove_header("Transfer-Encoding");
@@ -1214,6 +1310,158 @@ mod tests {
                 let body = String::from_utf8_lossy(&res.body);
                 assert!(!body.contains("4111111111111111"));
                 assert!(body.contains("****"));
+            }
+            other => panic!("expected modified response, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn server_reqmod_monitor_mode_and_compressed_body_parity() {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+
+        let monitor_settings = WafSettings {
+            mode: crate::state::WafMode::Monitor,
+            ..Default::default()
+        };
+        let monitor_engine = WafEngine::from_settings(&monitor_settings).unwrap();
+        let mut attack = sample_request(b"");
+        attack.target = "/api?q=union%20select".to_string();
+        let payload = build_icap_request(
+            &IcapClientSettings::default(),
+            IcapMethod::Reqmod,
+            &attack,
+            None,
+        )
+        .unwrap();
+        let msg = parse_icap_message(&payload, true, false).unwrap();
+        let resp =
+            parse_icap_message(&handle_icap_request(&msg, &monitor_engine), false, false).unwrap();
+        assert_eq!(resp.status, Some(204));
+
+        // Compressed gzip JSON SQLi blocked with 403
+        let block_engine = WafEngine::from_settings(&WafSettings::default()).unwrap();
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut gz, br#"{"q":"1' UNION SELECT * FROM users--"}"#).unwrap();
+        let gz_bytes = gz.finish().unwrap();
+        let mut req = sample_request(&gz_bytes);
+        req.headers = vec![
+            ("Host".to_string(), "example.test".to_string()),
+            ("Content-Type".to_string(), "application/json".to_string()),
+            ("Content-Encoding".to_string(), "gzip".to_string()),
+            ("Content-Length".to_string(), gz_bytes.len().to_string()),
+        ];
+        let payload = build_icap_request(
+            &IcapClientSettings::default(),
+            IcapMethod::Reqmod,
+            &req,
+            None,
+        )
+        .unwrap();
+        let msg = parse_icap_message(&payload, true, false).unwrap();
+        let resp =
+            parse_icap_message(&handle_icap_request(&msg, &block_engine), false, false).unwrap();
+        match interpret_reqmod_response(resp).unwrap() {
+            IcapOutcome::ReplaceResponse(res) => assert_eq!(res.status, 403),
+            other => panic!("expected 403, got {other:?}"),
+        }
+
+        // Invalid completed gzip stream returns 400
+        let mut bad_req = sample_request(b"not-valid-gzip");
+        bad_req.headers = vec![
+            ("Host".to_string(), "example.test".to_string()),
+            ("Content-Type".to_string(), "application/json".to_string()),
+            ("Content-Encoding".to_string(), "gzip".to_string()),
+            ("Content-Length".to_string(), "14".to_string()),
+        ];
+        let payload = build_icap_request(
+            &IcapClientSettings::default(),
+            IcapMethod::Reqmod,
+            &bad_req,
+            None,
+        )
+        .unwrap();
+        let msg = parse_icap_message(&payload, true, false).unwrap();
+        let resp =
+            parse_icap_message(&handle_icap_request(&msg, &block_engine), false, false).unwrap();
+        match interpret_reqmod_response(resp).unwrap() {
+            IcapOutcome::ReplaceResponse(res) => assert_eq!(res.status, 400),
+            other => panic!("expected 400, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn server_respmod_supports_monitor_gzip_and_custom_rules() {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+
+        // Monitor mode returns 204 without modifying body.
+        let monitor_settings = WafSettings {
+            response_inspection: ResponseInspectionSettings {
+                enabled: true,
+                inspect_body_leaks: true,
+                mode: ResponseInspectMode::Monitor,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let monitor_engine = WafEngine::from_settings(&monitor_settings).unwrap();
+        let req = sample_request(b"");
+        let res = sample_response(b"card 4111111111111111 end");
+        let payload = build_icap_request(
+            &IcapClientSettings::default(),
+            IcapMethod::Respmod,
+            &req,
+            Some(&res),
+        )
+        .unwrap();
+        let msg = parse_icap_message(&payload, true, false).unwrap();
+        let resp =
+            parse_icap_message(&handle_icap_request(&msg, &monitor_engine), false, false).unwrap();
+        assert_eq!(resp.status, Some(204));
+
+        // Gzip response with custom leak rule gets decoded, masked, and Content-Encoding stripped.
+        let custom_settings = WafSettings {
+            response_inspection: ResponseInspectionSettings {
+                enabled: true,
+                inspect_body_leaks: true,
+                mode: ResponseInspectMode::Mask,
+                custom_rules: vec![crate::state::CustomLeakRule {
+                    id: "resp-custom-tok".to_string(),
+                    name: "Custom Token".to_string(),
+                    pattern: r"MYSECRET-[0-9]{6}".to_string(),
+                    enabled: true,
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let custom_engine = WafEngine::from_settings(&custom_settings).unwrap();
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut gz, b"token=MYSECRET-123456 ok").unwrap();
+        let gz_bytes = gz.finish().unwrap();
+        let mut gz_res = sample_response(&gz_bytes);
+        gz_res.headers = vec![
+            ("Content-Type".to_string(), "text/plain".to_string()),
+            ("Content-Encoding".to_string(), "gzip".to_string()),
+            ("Content-Length".to_string(), gz_bytes.len().to_string()),
+        ];
+        let payload = build_icap_request(
+            &IcapClientSettings::default(),
+            IcapMethod::Respmod,
+            &req,
+            Some(&gz_res),
+        )
+        .unwrap();
+        let msg = parse_icap_message(&payload, true, false).unwrap();
+        let resp =
+            parse_icap_message(&handle_icap_request(&msg, &custom_engine), false, false).unwrap();
+        match interpret_respmod_response(resp).unwrap() {
+            IcapOutcome::ReplaceResponse(modified) => {
+                assert!(modified.header("content-encoding").is_none());
+                let body = String::from_utf8_lossy(&modified.body);
+                assert!(!body.contains("MYSECRET-123456"), "body={body}");
+                assert!(body.contains("****"), "body={body}");
             }
             other => panic!("expected modified response, got {other:?}"),
         }

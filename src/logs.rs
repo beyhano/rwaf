@@ -141,9 +141,22 @@ pub struct LogAnalytics {
 fn increment_capped(map: &mut HashMap<String, u64>, key: &str, cap: usize) {
     if let Some(count) = map.get_mut(key) {
         *count = count.saturating_add(1);
-    } else if map.len() < cap {
-        map.insert(key.to_string(), 1);
+        return;
     }
+    if map.len() >= cap {
+        map.retain(|_, count| *count > 1);
+        if map.len() >= cap {
+            let target = (cap * 3 / 4).max(1);
+            let mut entries: Vec<(String, u64)> =
+                map.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            let remove_count = map.len().saturating_sub(target);
+            for (old_key, _) in entries.into_iter().take(remove_count) {
+                map.remove(&old_key);
+            }
+        }
+    }
+    map.insert(key.to_string(), 1);
 }
 
 fn sorted_top(map: &HashMap<String, u64>, limit: usize) -> Vec<NamedCount> {
@@ -397,14 +410,18 @@ pub struct LogStore {
     challenged_requests: AtomicU64,
     honeypot_requests: AtomicU64,
     dropped_disk_writes: AtomicU64,
+    clear_generation: Arc<AtomicU64>,
+    db_write_lock: Arc<Mutex<()>>,
     db: Option<Arc<Database>>,
-    tx: Option<mpsc::Sender<LogEntry>>,
+    tx: Option<mpsc::Sender<(u64, LogEntry)>>,
 }
 
 pub struct LogWriter {
     db: Arc<Database>,
-    rx: mpsc::Receiver<LogEntry>,
+    rx: mpsc::Receiver<(u64, LogEntry)>,
     max_entries: usize,
+    clear_generation: Arc<AtomicU64>,
+    db_write_lock: Arc<Mutex<()>>,
 }
 
 impl LogStore {
@@ -423,6 +440,8 @@ impl LogStore {
             challenged_requests: AtomicU64::new(0),
             honeypot_requests: AtomicU64::new(0),
             dropped_disk_writes: AtomicU64::new(0),
+            clear_generation: Arc::new(AtomicU64::new(0)),
+            db_write_lock: Arc::new(Mutex::new(())),
             db: None,
             tx: None,
         })
@@ -500,6 +519,8 @@ impl LogStore {
         }
 
         let db = Arc::new(db);
+        let clear_generation = Arc::new(AtomicU64::new(0));
+        let db_write_lock = Arc::new(Mutex::new(()));
         let (tx, rx) = mpsc::channel(DISK_CHANNEL_CAPACITY);
         let store = Arc::new(Self {
             ring: Mutex::new(ring),
@@ -512,6 +533,8 @@ impl LogStore {
             challenged_requests: AtomicU64::new(challenged_requests),
             honeypot_requests: AtomicU64::new(honeypot_requests),
             dropped_disk_writes: AtomicU64::new(0),
+            clear_generation: Arc::clone(&clear_generation),
+            db_write_lock: Arc::clone(&db_write_lock),
             db: Some(Arc::clone(&db)),
             tx: Some(tx),
         });
@@ -519,6 +542,8 @@ impl LogStore {
             db,
             rx,
             max_entries,
+            clear_generation,
+            db_write_lock,
         };
         Ok((store, writer))
     }
@@ -569,10 +594,11 @@ impl LogStore {
             ring.push_back(entry);
         }
 
-        if let (Some(tx), Some(disk_entry)) = (&self.tx, for_disk)
-            && tx.try_send(disk_entry).is_err()
-        {
-            self.dropped_disk_writes.fetch_add(1, Ordering::Relaxed);
+        if let (Some(tx), Some(disk_entry)) = (&self.tx, for_disk) {
+            let generation = self.clear_generation.load(Ordering::Acquire);
+            if tx.try_send((generation, disk_entry)).is_err() {
+                self.dropped_disk_writes.fetch_add(1, Ordering::Relaxed);
+            }
         }
         id
     }
@@ -683,6 +709,11 @@ impl LogStore {
     }
 
     pub fn clear(&self) -> Result<(), LogError> {
+        let _write_guard = self
+            .db_write_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.clear_generation.fetch_add(1, Ordering::AcqRel);
         {
             let mut ring = self
                 .ring
@@ -806,21 +837,21 @@ pub fn entries_to_csv(entries: &[LogEntry]) -> String {
 /// Background Tokio task that coalesces queued log entries and commits them in
 /// batched `redb` write transactions on the blocking thread pool.
 pub async fn writer_loop(mut writer: LogWriter) {
-    let mut batch: Vec<LogEntry> = Vec::with_capacity(WRITER_BATCH_MAX);
+    let mut batch: Vec<(u64, LogEntry)> = Vec::with_capacity(WRITER_BATCH_MAX);
     while let Some(first) = writer.rx.recv().await {
         batch.clear();
         batch.push(first);
         let deadline = tokio::time::Instant::now() + WRITER_FLUSH_INTERVAL;
         while batch.len() < WRITER_BATCH_MAX {
             match writer.rx.try_recv() {
-                Ok(entry) => batch.push(entry),
+                Ok(item) => batch.push(item),
                 Err(mpsc::error::TryRecvError::Empty) => {
                     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if remaining.is_zero() {
                         break;
                     }
                     match tokio::time::timeout(remaining, writer.rx.recv()).await {
-                        Ok(Some(entry)) => batch.push(entry),
+                        Ok(Some(item)) => batch.push(item),
                         Ok(None) | Err(_) => break,
                     }
                 }
@@ -828,11 +859,33 @@ pub async fn writer_loop(mut writer: LogWriter) {
             }
         }
 
+        let current_gen = writer.clear_generation.load(Ordering::Acquire);
+        if !batch
+            .iter()
+            .any(|(generation, _)| *generation >= current_gen)
+        {
+            continue;
+        }
         let db = Arc::clone(&writer.db);
+        let clear_generation = Arc::clone(&writer.clear_generation);
+        let db_write_lock = Arc::clone(&writer.db_write_lock);
         let to_write = std::mem::take(&mut batch);
         let max_entries = writer.max_entries;
-        match tokio::task::spawn_blocking(move || write_batch_to_db(&db, &to_write, max_entries))
-            .await
+        match tokio::task::spawn_blocking(move || {
+            let _guard = db_write_lock
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let active_gen = clear_generation.load(Ordering::Acquire);
+            let surviving: Vec<LogEntry> = to_write
+                .into_iter()
+                .filter_map(|(generation, entry)| (generation >= active_gen).then_some(entry))
+                .collect();
+            if surviving.is_empty() {
+                return Ok(());
+            }
+            write_batch_to_db(&db, &surviving, max_entries)
+        })
+        .await
         {
             Ok(Ok(())) => {}
             Ok(Err(err)) => {
@@ -1208,5 +1261,60 @@ mod tests {
             Some(0)
         );
         assert!(cleared.top_ips.is_empty());
+    }
+
+    #[test]
+    fn increment_capped_evicts_low_count_keys_instead_of_freezing() {
+        let mut map = HashMap::new();
+        for i in 0..8 {
+            increment_capped(&mut map, &format!("ip-{i}"), 8);
+        }
+        increment_capped(&mut map, "hot-ip", 8);
+        increment_capped(&mut map, "hot-ip", 8);
+        assert_eq!(map.get("hot-ip"), Some(&2));
+        // When all entries have count > 1, lowest-count entries are evicted to make room.
+        let mut warm = HashMap::new();
+        for i in 0..4 {
+            increment_capped(&mut warm, &format!("k-{i}"), 4);
+            increment_capped(&mut warm, &format!("k-{i}"), 4);
+        }
+        increment_capped(&mut warm, "k-new", 4);
+        assert_eq!(warm.get("k-new"), Some(&1));
+        assert!(warm.len() <= 4);
+    }
+
+    #[tokio::test]
+    async fn clear_drops_queued_pre_clear_entries() {
+        let dir = TempDir::new("clear-gen");
+        let path = dir.join("logs.redb");
+        let (store, writer) = LogStore::open(&path, 100, 10).unwrap();
+        store.record(sample_entry(
+            "198.51.100.1",
+            "a.test",
+            "/before-clear",
+            LogAction::Block,
+            "waf",
+            vec!["sqli"],
+        ));
+        store.clear().unwrap();
+        let writer_task = tokio::spawn(writer_loop(writer));
+        store.record(sample_entry(
+            "198.51.100.2",
+            "a.test",
+            "/after-clear",
+            LogAction::Allow,
+            "allow",
+            Vec::new(),
+        ));
+        drop(store);
+        let _ = writer_task.await;
+
+        let (reopened, _) = LogStore::open(&path, 100, 10).unwrap();
+        let entries = reopened.query(&LogQuery {
+            limit: 10,
+            ..Default::default()
+        });
+        assert_eq!(entries.len(), 1, "entries: {entries:?}");
+        assert_eq!(entries[0].path, "/after-clear");
     }
 }

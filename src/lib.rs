@@ -4,9 +4,11 @@
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod access_list;
 pub mod acme;
 pub mod admin;
 pub mod alerts;
+pub mod cache;
 pub mod certs;
 pub mod challenges;
 pub mod config;

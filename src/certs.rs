@@ -489,6 +489,7 @@ mod tests {
             not_after_unix: Some(not_after_unix),
             status: CertStatus::Active,
             last_error: None,
+            acme_challenge: None,
         }
     }
 
@@ -634,6 +635,7 @@ mod tests {
                 not_after_unix: None,
                 status: CertStatus::Pending,
                 last_error: None,
+                acme_challenge: None,
             },
             CertificateRecord {
                 id: "error".to_string(),
@@ -644,6 +646,7 @@ mod tests {
                 not_after_unix: None,
                 status: CertStatus::Error,
                 last_error: Some("failed".to_string()),
+                acme_challenge: None,
             },
         ]);
 
@@ -700,6 +703,7 @@ mod tests {
             not_after_unix: None,
             status: CertStatus::Active,
             last_error: None,
+            acme_challenge: None,
         }]);
         assert!(matches!(
             CertStore::from_state(&state),
@@ -748,6 +752,7 @@ mod tests {
             not_after_unix: None,
             status: CertStatus::Active,
             last_error: None,
+            acme_challenge: None,
         }]);
         assert!(matches!(
             reload_cert_store(&store, &bad),
@@ -811,6 +816,7 @@ mod tests {
                 not_after_unix: None,
                 status: CertStatus::Active,
                 last_error: None,
+                acme_challenge: None,
             },
             CertificateRecord {
                 id: "exact".to_string(),
@@ -821,6 +827,7 @@ mod tests {
                 not_after_unix: None,
                 status: CertStatus::Active,
                 last_error: None,
+                acme_challenge: None,
             },
         ]);
         let store = CertStore::from_state(&state).expect("build cert store");

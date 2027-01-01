@@ -42,7 +42,7 @@ jobs:
           node-version: "20"
 
       - name: Check admin SPA JavaScript syntax
-        run: node --check admin-ui/app.js
+        run: node --check admin-ui/i18n.js && node --check admin-ui/app.js
 
   windows-check:
     name: Tests (x86_64 Windows)

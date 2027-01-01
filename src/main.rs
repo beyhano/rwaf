@@ -126,6 +126,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         Arc::clone(&runtime.alerts),
         Arc::clone(&runtime.syslog),
         Arc::clone(&runtime.icap),
+        Arc::clone(&runtime.cache),
+        Arc::clone(&runtime.access_lists),
         config.web.listen,
     );
 

@@ -7,10 +7,11 @@ use crate::feeds;
 use crate::logs::{LogAction, LogQuery, entries_to_csv};
 use crate::runtime::{Runtime, RuntimeError};
 use crate::state::{
-    AcmeSettings, AdminAccount, CertSource, CertStatus, CertificateRecord, CorsConfig,
-    CustomHeadersConfig, DEFAULT_REDIRECT_STATUS, HostType, HostWafPolicy, HttpHealthCheckConfig,
-    LoadBalancingAlgorithm, PathRoute, ProxyHost, UpstreamScheme, UpstreamTarget,
-    UpstreamTlsConfig, WafSettings, default_upstream_weight, normalize_domain,
+    AccessList, AccessListAuthUser, AccessListClientRule, AcmeChallengeType, AcmeDnsProviderConfig,
+    AcmeSettings, AdminAccount, AdminRole, CertSource, CertStatus, CertificateRecord, CorsConfig,
+    CustomHeadersConfig, DEFAULT_REDIRECT_STATUS, DnsProviderKind, HostType, HostWafPolicy,
+    HttpHealthCheckConfig, LoadBalancingAlgorithm, PathRoute, ProxyHost, UpstreamScheme,
+    UpstreamTarget, UpstreamTlsConfig, WafSettings, default_upstream_weight, normalize_domain,
     normalize_path_prefix,
 };
 use crate::update::{UpdateError, UpdateResult, UpdateStatus};
@@ -113,6 +114,7 @@ type RestartTrigger = Arc<dyn Fn() + Send + Sync>;
 #[derive(Debug, Clone)]
 pub struct Session {
     pub username: String,
+    pub role: AdminRole,
     pub csrf_token: String,
     pub created_at_unix: i64,
     pub expires_at_unix: i64,
@@ -158,8 +160,13 @@ impl SessionStore {
         self.sessions.remove(token).map(|(_, session)| session)
     }
 
-    fn retain_only(&self, keep_token: &str) {
-        self.sessions.retain(|k, _| k == keep_token);
+    fn retain_user_token(&self, username: &str, keep_token: &str) {
+        self.sessions
+            .retain(|k, s| s.username != username || k == keep_token);
+    }
+
+    fn remove_user_sessions(&self, username: &str) {
+        self.sessions.retain(|_, s| s.username != username);
     }
 }
 
@@ -436,12 +443,17 @@ pub(crate) fn require_csrf(headers: &HeaderMap, session: &Session) -> Result<(),
     Ok(())
 }
 
-fn create_session(state: &AdminState, username: String) -> Result<(String, Session), ApiError> {
+fn create_session(
+    state: &AdminState,
+    username: String,
+    role: AdminRole,
+) -> Result<(String, Session), ApiError> {
     let token = random_token()?;
     let csrf_token = random_token()?;
     let now = now_unix_secs();
     let session = Session {
         username,
+        role,
         csrf_token,
         created_at_unix: now,
         expires_at_unix: now.saturating_add(SESSION_TTL_SECS),
@@ -453,14 +465,16 @@ fn create_session(state: &AdminState, username: String) -> Result<(String, Sessi
 fn session_json_response(
     state: &AdminState,
     username: String,
+    role: AdminRole,
     status: StatusCode,
     is_https: bool,
 ) -> Result<Response, ApiError> {
-    let (token, session) = create_session(state, username)?;
+    let (token, session) = create_session(state, username, role)?;
     let mut response = (
         status,
         Json(json!({
             "username": session.username,
+            "role": session.role,
             "csrf_token": session.csrf_token,
         })),
     )
@@ -522,8 +536,37 @@ fn map_update_error(err: UpdateError) -> ApiError {
     }
 }
 
+fn require_role(
+    state: &AdminState,
+    headers: &HeaderMap,
+    min_role: AdminRole,
+) -> Result<(String, Session), ApiError> {
+    let (token, session) = require_session(state, headers)?;
+    if session.role < min_role {
+        return Err(ApiError::forbidden(
+            "insufficient permissions for this operation",
+        ));
+    }
+    Ok((token, session))
+}
+
+fn require_mutation_role(
+    state: &AdminState,
+    headers: &HeaderMap,
+    min_role: AdminRole,
+) -> Result<(String, Session), ApiError> {
+    let (token, session) = require_session(state, headers)?;
+    require_csrf(headers, &session)?;
+    if session.role < min_role {
+        return Err(ApiError::forbidden(
+            "insufficient permissions for this operation",
+        ));
+    }
+    Ok((token, session))
+}
+
 fn require_admin(state: &AdminState, headers: &HeaderMap) -> Result<(), ApiError> {
-    let _ = require_session(state, headers)?;
+    let _ = require_role(state, headers, AdminRole::Viewer)?;
     Ok(())
 }
 
@@ -531,9 +574,7 @@ fn require_admin_mutation(
     state: &AdminState,
     headers: &HeaderMap,
 ) -> Result<(String, Session), ApiError> {
-    let (token, session) = require_session(state, headers)?;
-    require_csrf(headers, &session)?;
-    Ok((token, session))
+    require_mutation_role(state, headers, AdminRole::Operator)
 }
 
 fn normalize_domains(domains: Vec<String>) -> Vec<String> {
@@ -626,11 +667,21 @@ struct HostInput {
     custom_headers: CustomHeadersConfig,
     #[serde(default)]
     cors: CorsConfig,
+    #[serde(default)]
+    cache_enabled: Option<bool>,
+    #[serde(default)]
+    cache_ttl_secs: Option<u64>,
+    #[serde(default)]
+    access_list_id: Option<String>,
 }
 
 fn normalize_path_route(mut route: PathRoute) -> PathRoute {
     route.path_prefix = normalize_path_prefix(&route.path_prefix);
     route.upstream_tls = route.upstream_tls.and_then(|cfg| cfg.normalized());
+    route.access_list_id = route
+        .access_list_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     route
 }
 
@@ -709,6 +760,12 @@ impl HostInput {
             upstream_tls: self.upstream_tls.and_then(|cfg| cfg.normalized()),
             custom_headers: self.custom_headers,
             cors: self.cors,
+            cache_enabled: self.cache_enabled,
+            cache_ttl_secs: self.cache_ttl_secs,
+            access_list_id: self
+                .access_list_id
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
         }
     }
 }
@@ -753,6 +810,7 @@ struct PathRouteView {
     strip_prefix: bool,
     rewrite_prefix: Option<String>,
     upstream_host_header: Option<String>,
+    access_list_id: Option<String>,
 }
 
 impl From<&PathRoute> for PathRouteView {
@@ -772,6 +830,7 @@ impl From<&PathRoute> for PathRouteView {
             strip_prefix: route.strip_prefix,
             rewrite_prefix: route.rewrite_prefix.clone(),
             upstream_host_header: route.upstream_host_header.clone(),
+            access_list_id: route.access_list_id.clone(),
         }
     }
 }
@@ -810,6 +869,9 @@ struct ProxyHostView {
     upstream_tls: Option<UpstreamTlsView>,
     custom_headers: CustomHeadersConfig,
     cors: CorsConfig,
+    cache_enabled: Option<bool>,
+    cache_ttl_secs: Option<u64>,
+    access_list_id: Option<String>,
 }
 
 impl From<&ProxyHost> for ProxyHostView {
@@ -847,6 +909,9 @@ impl From<&ProxyHost> for ProxyHostView {
             upstream_tls: host.upstream_tls.as_ref().map(UpstreamTlsView::from),
             custom_headers: host.custom_headers.clone(),
             cors: host.cors.clone(),
+            cache_enabled: host.cache_enabled,
+            cache_ttl_secs: host.cache_ttl_secs,
+            access_list_id: host.access_list_id.clone(),
         }
     }
 }
@@ -881,13 +946,35 @@ struct UploadCertificateRequest {
     key_pem: String,
 }
 
-async fn get_acme_settings(
-    State(state): State<Arc<AdminState>>,
-    headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&state, &headers)?;
-    let snapshot = state.runtime.state.load();
-    let settings = snapshot.acme.clone().unwrap_or_default();
+#[derive(Debug, Default, Deserialize)]
+struct AcmeDnsProviderUpdate {
+    #[serde(default)]
+    provider: DnsProviderKind,
+    #[serde(default)]
+    api_token: Option<String>,
+    #[serde(default)]
+    clear_api_token: bool,
+    #[serde(default)]
+    zone_id: Option<String>,
+    #[serde(default)]
+    webhook_url: Option<String>,
+    #[serde(default)]
+    propagation_secs: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct AcmeSettingsUpdate {
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    directory_url: Option<String>,
+    #[serde(default)]
+    challenge_type: AcmeChallengeType,
+    #[serde(default)]
+    dns_provider: AcmeDnsProviderUpdate,
+}
+
+fn acme_settings_view(settings: &AcmeSettings) -> serde_json::Value {
     let email = settings
         .email
         .as_deref()
@@ -900,40 +987,88 @@ async fn get_acme_settings(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
-    Ok(Json(json!({
+    let dns = &settings.dns_provider;
+    let has_api_token = dns
+        .api_token
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    json!({
         "email": email,
         "directory_url": directory_url,
         "configured": email.is_some(),
-    })))
+        "challenge_type": settings.challenge_type,
+        "dns_provider": {
+            "provider": dns.provider,
+            "zone_id": dns.zone_id,
+            "webhook_url": dns.webhook_url,
+            "propagation_secs": dns.propagation_secs,
+            "has_api_token": has_api_token,
+        },
+    })
+}
+
+async fn get_acme_settings(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&state, &headers)?;
+    let snapshot = state.runtime.state.load();
+    let settings = snapshot.acme.clone().unwrap_or_default();
+    Ok(Json(acme_settings_view(&settings)))
 }
 
 async fn update_acme_settings(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
-    payload: Result<Json<AcmeSettings>, JsonRejection>,
+    payload: Result<Json<AcmeSettingsUpdate>, JsonRejection>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (_, session) = require_admin_mutation(&state, &headers)?;
-    let AcmeSettings {
-        email,
-        directory_url,
-    } = parse_json(payload)?;
+    let (_, session) = require_mutation_role(&state, &headers, AdminRole::Admin)?;
+    let update = parse_json(payload)?;
+    let existing_token = state
+        .runtime
+        .state
+        .load()
+        .acme
+        .as_ref()
+        .and_then(|a| a.dns_provider.api_token.clone());
+    let api_token = if update.dns_provider.clear_api_token {
+        None
+    } else if let Some(tok) = update
+        .dns_provider
+        .api_token
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        Some(tok)
+    } else {
+        existing_token
+    };
     let normalized = AcmeSettings {
-        email: email.and_then(|value| {
+        email: update.email.and_then(|value| {
             let trimmed = value.trim().to_string();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
+            (!trimmed.is_empty()).then_some(trimmed)
         }),
-        directory_url: directory_url.and_then(|value| {
+        directory_url: update.directory_url.and_then(|value| {
             let trimmed = value.trim().to_string();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
+            (!trimmed.is_empty()).then_some(trimmed)
         }),
+        challenge_type: update.challenge_type,
+        dns_provider: AcmeDnsProviderConfig {
+            provider: update.dns_provider.provider,
+            api_token,
+            zone_id: update.dns_provider.zone_id.and_then(|value| {
+                let trimmed = value.trim().to_string();
+                (!trimmed.is_empty()).then_some(trimmed)
+            }),
+            webhook_url: update.dns_provider.webhook_url.and_then(|value| {
+                let trimmed = value.trim().to_string();
+                (!trimmed.is_empty()).then_some(trimmed)
+            }),
+            propagation_secs: update
+                .dns_provider
+                .propagation_secs
+                .unwrap_or(crate::state::DEFAULT_DNS_PROPAGATION_SECS),
+        },
     };
     let saved = state
         .runtime
@@ -944,34 +1079,20 @@ async fn update_acme_settings(
         })
         .map_err(map_runtime_error)?;
     let settings = saved.acme.unwrap_or_default();
-    let email = settings
-        .email
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
-    let directory_url = settings
-        .directory_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
     state.audit.record(
         &session.username,
         "acme_update",
         "acme",
         "updated ACME settings",
     );
-    Ok(Json(json!({
-        "email": email,
-        "directory_url": directory_url,
-        "configured": email.is_some(),
-    })))
+    Ok(Json(acme_settings_view(&settings)))
 }
 
 #[derive(Debug, Deserialize)]
 struct AcmeCertificateRequest {
     domains: Vec<String>,
+    #[serde(default)]
+    challenge_type: Option<AcmeChallengeType>,
 }
 
 async fn setup_status(State(state): State<Arc<AdminState>>) -> Json<serde_json::Value> {
@@ -1017,6 +1138,7 @@ async fn setup(
             next.admin = Some(AdminAccount {
                 username: username_for_mutation,
                 password_hash,
+                role: AdminRole::Admin,
             });
             Ok(next)
         })
@@ -1027,6 +1149,7 @@ async fn setup(
     session_json_response(
         &state,
         username,
+        AdminRole::Admin,
         StatusCode::CREATED,
         request_is_https(&headers),
     )
@@ -1047,23 +1170,28 @@ async fn login(
         return Err(ApiError::bad_request("password must not exceed 256 bytes"));
     }
 
-    let admin = state.runtime.state.load().admin.clone();
-    let Some(admin) = admin else {
+    let snapshot = state.runtime.state.load();
+    let trimmed_user = payload.username.trim();
+    let mut matched: Option<(String, AdminRole, String)> = None;
+    for user in snapshot.all_admin_users() {
+        if constant_time_eq(trimmed_user, &user.username) {
+            matched = Some((user.username.clone(), user.role, user.password_hash.clone()));
+        }
+    }
+    let Some((username, role, password_hash)) = matched else {
         return Err(ApiError::invalid_credentials());
     };
-
-    let username_matches = constant_time_eq(payload.username.trim(), &admin.username);
-    let password_matches = verify_password(&payload.password, &admin.password_hash);
-    if !(username_matches && password_matches) {
+    if !verify_password(&payload.password, &password_hash) {
         return Err(ApiError::invalid_credentials());
     }
 
     state
         .audit
-        .record(&admin.username, "login", "session", addr.ip().to_string());
+        .record(&username, "login", "session", addr.ip().to_string());
     session_json_response(
         &state,
-        admin.username,
+        username,
+        role,
         StatusCode::OK,
         request_is_https(&headers),
     )
@@ -1099,6 +1227,7 @@ async fn session_status(
         Some(session) => Json(json!({
             "authenticated": true,
             "username": session.username,
+            "role": session.role,
             "csrf_token": session.csrf_token,
         })),
         None => Json(json!({ "authenticated": false })),
@@ -1157,7 +1286,7 @@ async fn update_apply(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
 ) -> Result<Json<UpdateResult>, ApiError> {
-    let (_, session) = require_admin_mutation(&state, &headers)?;
+    let (_, session) = require_mutation_role(&state, &headers, AdminRole::Admin)?;
     let _guard = state.update_lock.lock().await;
     let apply = Arc::clone(&state.update_apply);
     let mut result = run_blocking("update apply task failed", move || apply())
@@ -1406,6 +1535,7 @@ async fn upload_certificate(
         not_after_unix: Some(not_after_unix),
         status: CertStatus::Active,
         last_error: None,
+        acme_challenge: None,
     };
     let record_for_mutation = record.clone();
     state
@@ -1468,14 +1598,31 @@ async fn request_acme_certificate(
     payload: Result<Json<AcmeCertificateRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let (_, session) = require_admin_mutation(&state, &headers)?;
-    let AcmeCertificateRequest { domains } = parse_json(payload)?;
+    let AcmeCertificateRequest {
+        domains,
+        challenge_type,
+    } = parse_json(payload)?;
     if state.runtime.acme_config().is_none() {
         return Err(ApiError::bad_request(
             "acme is not configured (set ACME email in Admin Settings)",
         ));
     }
-    let domains = crate::acme::normalize_and_validate_domains(&domains)
+    let acme_settings = state.runtime.state.load().acme.clone().unwrap_or_default();
+    let has_wildcard = domains.iter().any(|d| d.trim().starts_with("*."));
+    let effective_challenge = match challenge_type {
+        Some(ct) => ct,
+        None if has_wildcard => AcmeChallengeType::Dns01,
+        None => acme_settings.challenge_type,
+    };
+    let domains = crate::acme::normalize_and_validate_domains_for(&domains, effective_challenge)
         .map_err(|err| ApiError::bad_request(err.to_string()))?;
+    if effective_challenge == AcmeChallengeType::Dns01
+        && acme_settings.dns_provider.provider == DnsProviderKind::None
+    {
+        return Err(ApiError::bad_request(
+            "DNS-01 challenge requires a configured DNS provider in ACME settings",
+        ));
+    }
 
     let record = CertificateRecord {
         id: random_id()?,
@@ -1486,6 +1633,7 @@ async fn request_acme_certificate(
         not_after_unix: None,
         status: CertStatus::Pending,
         last_error: None,
+        acme_challenge: Some(effective_challenge),
     };
     let record_for_mutation = record.clone();
     state
@@ -1869,7 +2017,7 @@ async fn change_password(
     headers: HeaderMap,
     payload: Result<Json<PasswordChangeRequest>, JsonRejection>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (token, session) = require_admin_mutation(&state, &headers)?;
+    let (token, session) = require_mutation_role(&state, &headers, AdminRole::Viewer)?;
     let request = parse_json(payload)?;
     if request.new_password.len() > MAX_PASSWORD_BYTES {
         return Err(ApiError::bad_request("password must not exceed 256 bytes"));
@@ -1879,24 +2027,41 @@ async fn change_password(
             "password must be at least 8 characters",
         ));
     }
-    let Some(admin) = state.runtime.state.load().admin.clone() else {
+    let Some(account) = state
+        .runtime
+        .state
+        .load()
+        .find_admin_user(&session.username)
+        .cloned()
+    else {
         return Err(ApiError::invalid_credentials());
     };
-    if !verify_password(&request.current_password, &admin.password_hash) {
+    if !verify_password(&request.current_password, &account.password_hash) {
         return Err(ApiError::invalid_credentials());
     }
     let new_hash = hash_password(&request.new_password)?;
+    let target_username = session.username.clone();
     state
         .runtime
         .mutate(move |current| {
             let mut next = current.clone();
-            if let Some(account) = next.admin.as_mut() {
-                account.password_hash = new_hash;
+            if let Some(primary) = next.admin.as_mut()
+                && primary.username == target_username
+            {
+                primary.password_hash = new_hash;
+            } else if let Some(extra) = next
+                .admin_users
+                .iter_mut()
+                .find(|u| u.username == target_username)
+            {
+                extra.password_hash = new_hash;
+            } else {
+                return Err(RuntimeError::NotFound("user not found".to_string()));
             }
             Ok(next)
         })
         .map_err(map_runtime_error)?;
-    state.sessions.retain_only(&token);
+    state.sessions.retain_user_token(&session.username, &token);
     state.audit.record(
         &session.username,
         "password_change",
@@ -1910,7 +2075,7 @@ async fn export_backup(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    require_admin(&state, &headers)?;
+    let _ = require_role(&state, &headers, AdminRole::Admin)?;
     let snapshot = state.runtime.state.load();
     let mut hosts = snapshot.hosts.clone();
     for host in &mut hosts {
@@ -1927,12 +2092,16 @@ async fn export_backup(
     settings.alerting.webhook_url = None;
     settings.alerting.telegram_bot_token = None;
     settings.challenge.secret_key = None;
+    let mut acme = snapshot.acme.clone();
+    if let Some(acme_cfg) = acme.as_mut() {
+        acme_cfg.dns_provider.api_token = None;
+    }
     let body = serde_json::to_string_pretty(&json!({
         "version": crate::VERSION,
         "exported_at_unix": now_unix_secs(),
         "hosts": hosts,
         "settings": settings,
-        "acme": snapshot.acme,
+        "acme": acme,
     }))
     .map_err(|err| ApiError::internal("failed to serialize backup", err))?;
     let mut response = Response::new(axum::body::Body::from(body));
@@ -1964,7 +2133,7 @@ async fn restore_backup(
     headers: HeaderMap,
     payload: Result<Json<RestoreBackupRequest>, JsonRejection>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (_, session) = require_admin_mutation(&state, &headers)?;
+    let (_, session) = require_mutation_role(&state, &headers, AdminRole::Admin)?;
     let mut req = parse_json(payload)?;
     let host_count = req.hosts.len();
     state
@@ -1999,6 +2168,18 @@ async fn restore_backup(
                 .is_none_or(|s| s.trim().is_empty())
             {
                 req.settings.challenge.secret_key = current.settings.challenge.secret_key.clone();
+            }
+            if let Some(acme_cfg) = req.acme.as_mut()
+                && acme_cfg
+                    .dns_provider
+                    .api_token
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
+            {
+                acme_cfg.dns_provider.api_token = current
+                    .acme
+                    .as_ref()
+                    .and_then(|a| a.dns_provider.api_token.clone());
             }
             for host in &mut req.hosts {
                 if let Some(existing) = current.hosts.iter().find(|old| old.id == host.id) {
@@ -2068,7 +2249,7 @@ async fn waf_dry_run(
     headers: HeaderMap,
     payload: Result<Json<WafDryRunRequest>, JsonRejection>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin_mutation(&state, &headers)?;
+    require_mutation_role(&state, &headers, AdminRole::Viewer)?;
     let input = parse_json(payload)?;
     let method = input.method.trim().to_ascii_uppercase();
     let path = if input.path.starts_with('/') {
@@ -2236,7 +2417,499 @@ async fn refresh_ip_feeds(
     Ok(Json(json!({ "feeds": statuses })))
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct CachePurgeRequest {
+    #[serde(default)]
+    host: Option<String>,
+    #[serde(default)]
+    path_prefix: Option<String>,
+}
+
+async fn cache_stats(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<crate::cache::CacheStats>, ApiError> {
+    require_admin(&state, &headers)?;
+    Ok(Json(state.runtime.cache.stats()))
+}
+
+async fn cache_purge(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Option<Json<CachePurgeRequest>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (_, session) = require_admin_mutation(&state, &headers)?;
+    let req = payload.map(|Json(v)| v).unwrap_or_default();
+    let purged = state
+        .runtime
+        .cache
+        .purge(req.host.as_deref(), req.path_prefix.as_deref());
+    let target = req
+        .host
+        .as_deref()
+        .or(req.path_prefix.as_deref())
+        .unwrap_or("all");
+    state.audit.record(
+        &session.username,
+        "cache_purge",
+        target,
+        format!("purged {purged} entries"),
+    );
+    Ok(Json(json!({
+        "purged": purged,
+        "stats": state.runtime.cache.stats(),
+    })))
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AccessListUserView {
+    username: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AccessListView {
+    id: String,
+    name: String,
+    satisfy_any: bool,
+    pass_auth_header: bool,
+    users: Vec<AccessListUserView>,
+    clients: Vec<AccessListClientRule>,
+    in_use: bool,
+}
+
+fn access_list_in_use(hosts: &[ProxyHost], id: &str) -> bool {
+    hosts.iter().any(|host| {
+        host.access_list_id.as_deref() == Some(id)
+            || host
+                .path_routes
+                .iter()
+                .any(|pr| pr.access_list_id.as_deref() == Some(id))
+    })
+}
+
+fn access_list_view(list: &AccessList, hosts: &[ProxyHost]) -> AccessListView {
+    AccessListView {
+        id: list.id.clone(),
+        name: list.name.clone(),
+        satisfy_any: list.satisfy_any,
+        pass_auth_header: list.pass_auth_header,
+        users: list
+            .users
+            .iter()
+            .map(|u| AccessListUserView {
+                username: u.username.clone(),
+            })
+            .collect(),
+        clients: list.clients.clone(),
+        in_use: access_list_in_use(hosts, &list.id),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct AccessListUserInput {
+    username: String,
+    #[serde(default)]
+    password: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AccessListInput {
+    name: String,
+    #[serde(default)]
+    satisfy_any: bool,
+    #[serde(default)]
+    pass_auth_header: bool,
+    #[serde(default)]
+    users: Vec<AccessListUserInput>,
+    #[serde(default)]
+    clients: Vec<AccessListClientRule>,
+}
+
+fn compile_access_list_input(
+    id: String,
+    input: AccessListInput,
+    existing: Option<&AccessList>,
+) -> Result<AccessList, ApiError> {
+    let mut users = Vec::with_capacity(input.users.len());
+    for user in input.users {
+        let username = user.username.trim().to_string();
+        if username.is_empty() {
+            return Err(ApiError::bad_request(
+                "access list username must not be empty",
+            ));
+        }
+        let pw = user.password.unwrap_or_default();
+        let password_hash = if pw.is_empty() {
+            let prev = existing
+                .and_then(|list| list.users.iter().find(|u| u.username == username))
+                .ok_or_else(|| {
+                    ApiError::bad_request(format!(
+                        "password is required for new access list user '{username}'"
+                    ))
+                })?;
+            prev.password_hash.clone()
+        } else {
+            if pw.len() > MAX_PASSWORD_BYTES {
+                return Err(ApiError::bad_request(format!(
+                    "password for user '{username}' must not exceed {MAX_PASSWORD_BYTES} bytes"
+                )));
+            }
+            Argon2::default()
+                .hash_password(pw.as_bytes())
+                .map_err(|err| ApiError::internal("failed to hash access list password", err))?
+                .to_string()
+        };
+        users.push(AccessListAuthUser {
+            username,
+            password_hash,
+        });
+    }
+    Ok(AccessList {
+        id,
+        name: input.name.trim().to_string(),
+        satisfy_any: input.satisfy_any,
+        pass_auth_header: input.pass_auth_header,
+        users,
+        clients: input.clients,
+    })
+}
+
+async fn list_access_lists(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&state, &headers)?;
+    let snapshot = state.runtime.state.load();
+    let lists: Vec<AccessListView> = snapshot
+        .access_lists
+        .iter()
+        .map(|l| access_list_view(l, &snapshot.hosts))
+        .collect();
+    Ok(Json(json!({ "access_lists": lists })))
+}
+
+async fn create_access_list(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Result<Json<AccessListInput>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let (_, session) = require_admin_mutation(&state, &headers)?;
+    let input = parse_json(payload)?;
+    let id = random_id()?;
+    let list = compile_access_list_input(id, input, None)?;
+    let list_id = list.id.clone();
+    let list_name = list.name.clone();
+    let next_state = state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            next.access_lists.push(list);
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
+    let view = next_state
+        .access_lists
+        .iter()
+        .find(|l| l.id == list_id)
+        .map(|l| access_list_view(l, &next_state.hosts))
+        .ok_or_else(|| {
+            ApiError::internal("created access list missing", io::Error::other("missing"))
+        })?;
+    state
+        .audit
+        .record(&session.username, "access_list_create", list_id, list_name);
+    Ok((StatusCode::CREATED, Json(view)).into_response())
+}
+
+async fn update_access_list(
+    State(state): State<Arc<AdminState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    payload: Result<Json<AccessListInput>, JsonRejection>,
+) -> Result<Json<AccessListView>, ApiError> {
+    let (_, session) = require_admin_mutation(&state, &headers)?;
+    let input = parse_json(payload)?;
+    let existing = state
+        .runtime
+        .state
+        .load()
+        .access_lists
+        .iter()
+        .find(|l| l.id == id)
+        .cloned()
+        .ok_or_else(|| ApiError::not_found("access list not found"))?;
+    let updated = compile_access_list_input(id.clone(), input, Some(&existing))?;
+    let list_name = updated.name.clone();
+    let target_id = id.clone();
+    let next_state = state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            let Some(pos) = next.access_lists.iter().position(|l| l.id == target_id) else {
+                return Err(RuntimeError::NotFound("access list not found".to_string()));
+            };
+            next.access_lists[pos] = updated;
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
+    let view = next_state
+        .access_lists
+        .iter()
+        .find(|l| l.id == id)
+        .map(|l| access_list_view(l, &next_state.hosts))
+        .ok_or_else(|| ApiError::not_found("access list not found"))?;
+    state
+        .audit
+        .record(&session.username, "access_list_update", id, list_name);
+    Ok(Json(view))
+}
+
+async fn delete_access_list(
+    State(state): State<Arc<AdminState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (_, session) = require_admin_mutation(&state, &headers)?;
+    let target_id = id.clone();
+    state
+        .runtime
+        .mutate(move |current| {
+            if !current.access_lists.iter().any(|l| l.id == target_id) {
+                return Err(RuntimeError::NotFound("access list not found".to_string()));
+            }
+            if access_list_in_use(&current.hosts, &target_id) {
+                return Err(RuntimeError::Conflict(
+                    "access list is still assigned to a host or path route".to_string(),
+                ));
+            }
+            let mut next = current.clone();
+            next.access_lists.retain(|l| l.id != target_id);
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
+    state
+        .audit
+        .record(&session.username, "access_list_delete", id, "deleted");
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateUserRequest {
+    username: String,
+    password: String,
+    #[serde(default)]
+    role: AdminRole,
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateUserRequest {
+    #[serde(default)]
+    role: Option<AdminRole>,
+    #[serde(default)]
+    password: Option<String>,
+}
+
+async fn list_users(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let _ = require_role(&state, &headers, AdminRole::Admin)?;
+    let snapshot = state.runtime.state.load();
+    let primary_name = snapshot.admin.as_ref().map(|u| u.username.as_str());
+    let users: Vec<serde_json::Value> = snapshot
+        .all_admin_users()
+        .into_iter()
+        .map(|u| {
+            json!({
+                "username": u.username,
+                "role": u.role,
+                "is_primary": primary_name == Some(u.username.as_str()),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "users": users })))
+}
+
+async fn create_user(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    payload: Result<Json<CreateUserRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let (_, session) = require_mutation_role(&state, &headers, AdminRole::Admin)?;
+    let req = parse_json(payload)?;
+    let username = req.username.trim().to_string();
+    if username.is_empty() || username.bytes().any(|b| b.is_ascii_whitespace()) {
+        return Err(ApiError::bad_request(
+            "username must be non-empty without whitespace",
+        ));
+    }
+    if req.password.len() > MAX_PASSWORD_BYTES {
+        return Err(ApiError::bad_request("password must not exceed 256 bytes"));
+    }
+    if req.password.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(ApiError::bad_request(
+            "password must be at least 8 characters",
+        ));
+    }
+    let password_hash = hash_password(&req.password)?;
+    let role = req.role;
+    let uname_clone = username.clone();
+    state
+        .runtime
+        .mutate(move |current| {
+            if current.find_admin_user(&uname_clone).is_some() {
+                return Err(RuntimeError::Conflict(format!(
+                    "user '{uname_clone}' already exists"
+                )));
+            }
+            let mut next = current.clone();
+            next.admin_users.push(AdminAccount {
+                username: uname_clone,
+                password_hash,
+                role,
+            });
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
+    state.audit.record(
+        &session.username,
+        "user_create",
+        &username,
+        format!("role={role:?}"),
+    );
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "username": username, "role": role, "is_primary": false })),
+    )
+        .into_response())
+}
+
+async fn update_user(
+    State(state): State<Arc<AdminState>>,
+    Path(username): Path<String>,
+    headers: HeaderMap,
+    payload: Result<Json<UpdateUserRequest>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (_, session) = require_mutation_role(&state, &headers, AdminRole::Admin)?;
+    let req = parse_json(payload)?;
+    let new_hash = match req.password.as_deref().filter(|s| !s.is_empty()) {
+        Some(pw) => {
+            if pw.len() > MAX_PASSWORD_BYTES {
+                return Err(ApiError::bad_request("password must not exceed 256 bytes"));
+            }
+            if pw.chars().count() < MIN_PASSWORD_CHARS {
+                return Err(ApiError::bad_request(
+                    "password must be at least 8 characters",
+                ));
+            }
+            Some(hash_password(pw)?)
+        }
+        None => None,
+    };
+    let target = username.clone();
+    let new_role = req.role;
+    let password_changed = new_hash.is_some();
+    let next_state = state
+        .runtime
+        .mutate(move |current| {
+            let mut next = current.clone();
+            let account = if let Some(primary) = next.admin.as_mut()
+                && primary.username == target
+            {
+                primary
+            } else if let Some(extra) = next.admin_users.iter_mut().find(|u| u.username == target) {
+                extra
+            } else {
+                return Err(RuntimeError::NotFound("user not found".to_string()));
+            };
+            if let Some(r) = new_role {
+                account.role = r;
+            }
+            if let Some(h) = new_hash {
+                account.password_hash = h;
+            }
+            let admins_left = next
+                .all_admin_users()
+                .into_iter()
+                .filter(|u| u.role == AdminRole::Admin)
+                .count();
+            if admins_left == 0 {
+                return Err(RuntimeError::State(crate::state::StateError::Invalid(
+                    "cannot demote the last admin user".to_string(),
+                )));
+            }
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
+    let updated = next_state
+        .find_admin_user(&username)
+        .ok_or_else(|| ApiError::not_found("user not found"))?;
+    let is_primary =
+        next_state.admin.as_ref().map(|u| u.username.as_str()) == Some(username.as_str());
+    if new_role.is_some() || password_changed {
+        state.sessions.remove_user_sessions(&username);
+    }
+    state.audit.record(
+        &session.username,
+        "user_update",
+        &username,
+        format!("role={:?}", updated.role),
+    );
+    Ok(Json(json!({
+        "username": updated.username,
+        "role": updated.role,
+        "is_primary": is_primary,
+    })))
+}
+
+async fn delete_user(
+    State(state): State<Arc<AdminState>>,
+    Path(username): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (_, session) = require_mutation_role(&state, &headers, AdminRole::Admin)?;
+    if session.username == username {
+        return Err(ApiError::bad_request(
+            "cannot delete the currently signed-in user",
+        ));
+    }
+    let target = username.clone();
+    state
+        .runtime
+        .mutate(move |current| {
+            if current.admin.as_ref().map(|u| u.username.as_str()) == Some(target.as_str()) {
+                return Err(RuntimeError::State(crate::state::StateError::Invalid(
+                    "cannot delete the primary admin account".to_string(),
+                )));
+            }
+            let before = current.admin_users.len();
+            let mut next = current.clone();
+            next.admin_users.retain(|u| u.username != target);
+            if next.admin_users.len() == before {
+                return Err(RuntimeError::NotFound("user not found".to_string()));
+            }
+            let admins_left = next
+                .all_admin_users()
+                .into_iter()
+                .filter(|u| u.role == AdminRole::Admin)
+                .count();
+            if admins_left == 0 {
+                return Err(RuntimeError::State(crate::state::StateError::Invalid(
+                    "cannot delete the last admin user".to_string(),
+                )));
+            }
+            Ok(next)
+        })
+        .map_err(map_runtime_error)?;
+    state.sessions.remove_user_sessions(&username);
+    state
+        .audit
+        .record(&session.username, "user_delete", &username, "deleted");
+    Ok(Json(json!({ "ok": true })))
+}
+
 const INDEX_HTML: &str = include_str!("../admin-ui/index.html");
+const I18N_JS: &str = include_str!("../admin-ui/i18n.js");
 const APP_JS: &str = include_str!("../admin-ui/app.js");
 const STYLES_CSS: &str = include_str!("../admin-ui/styles.css");
 
@@ -2255,6 +2928,10 @@ async fn index_asset() -> Response {
     static_response("text/html; charset=utf-8", INDEX_HTML)
 }
 
+async fn i18n_asset() -> Response {
+    static_response("application/javascript; charset=utf-8", I18N_JS)
+}
+
 async fn app_asset() -> Response {
     static_response("application/javascript; charset=utf-8", APP_JS)
 }
@@ -2266,6 +2943,7 @@ async fn styles_asset() -> Response {
 pub fn router(state: Arc<AdminState>) -> axum::Router {
     axum::Router::new()
         .route("/", get(index_asset))
+        .route("/i18n.js", get(i18n_asset))
         .route("/app.js", get(app_asset))
         .route("/styles.css", get(styles_asset))
         .route("/healthz", get(healthz_endpoint))
@@ -2306,6 +2984,21 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
         .route("/api/ip-feeds/status", get(get_ip_feed_status))
         .route("/api/ip-feeds/refresh", post(refresh_ip_feeds))
         .route("/api/geoip/reload", post(reload_geoip))
+        .route("/api/cache/stats", get(cache_stats))
+        .route("/api/cache/purge", post(cache_purge))
+        .route(
+            "/api/access-lists",
+            get(list_access_lists).post(create_access_list),
+        )
+        .route(
+            "/api/access-lists/{id}",
+            put(update_access_list).delete(delete_access_list),
+        )
+        .route("/api/users", get(list_users).post(create_user))
+        .route(
+            "/api/users/{username}",
+            put(update_user).delete(delete_user),
+        )
         .route("/api/logs", get(get_logs).delete(clear_logs))
         .route("/api/logs/export", get(export_logs))
         .route("/api/alerts/history", get(alert_history))
@@ -3099,6 +3792,7 @@ mod tests {
     fn csrf_helper_requires_matching_header() {
         let session = Session {
             username: "admin".to_string(),
+            role: AdminRole::Admin,
             csrf_token: "csrf-token-123".to_string(),
             created_at_unix: 0,
             expires_at_unix: i64::MAX,
@@ -4251,6 +4945,15 @@ mod tests {
                 "challenge_ja4h": [],
                 "blocked_tls_profiles": [],
             },
+            "cache": {
+                "enabled": false,
+                "max_bytes": 67108864,
+                "max_object_bytes": 2097152,
+                "default_ttl_secs": 60,
+                "max_ttl_secs": 3600,
+                "respect_cache_control": true,
+                "bypass_cookies": true,
+            },
         });
 
         let (status, _, body) = send(
@@ -5149,7 +5852,7 @@ mod tests {
     #[tokio::test]
     async fn static_assets_served_without_auth_with_content_types() {
         let app = TestApp::new("static-assets");
-        let cases: [(&str, &str, &[&str]); 3] = [
+        let cases: [(&str, &str, &[&str]); 4] = [
             (
                 "/",
                 "text/html; charset=utf-8",
@@ -5157,9 +5860,15 @@ mod tests {
                     "<!DOCTYPE html>",
                     "rwaf",
                     "Admin Console",
+                    "/i18n.js",
                     "/app.js",
                     "/styles.css",
                 ],
+            ),
+            (
+                "/i18n.js",
+                "application/javascript; charset=utf-8",
+                &["RWAF_I18N", "\"tr\"", "\"de\""],
             ),
             (
                 "/app.js",
@@ -5965,6 +6674,7 @@ mod tests {
             "expired".to_string(),
             Session {
                 username: "admin".to_string(),
+                role: AdminRole::Admin,
                 csrf_token: "c".to_string(),
                 created_at_unix: now - 100,
                 expires_at_unix: now - 1,
@@ -5977,6 +6687,7 @@ mod tests {
                 format!("tok-{i}"),
                 Session {
                     username: "admin".to_string(),
+                    role: AdminRole::Admin,
                     csrf_token: "c".to_string(),
                     created_at_unix: now + i as i64,
                     expires_at_unix: now + SESSION_TTL_SECS,
@@ -6016,5 +6727,405 @@ mod tests {
             spawn_on(addr, admin_state, rt.handle()),
             Err(AdminError::Bind(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn stage3a_cache_and_access_lists_admin_roundtrip() {
+        let app = TestApp::new("stage3a-cache-acl");
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (st, _, stats) = send(
+            &app.app,
+            Method::GET,
+            "/api/cache/stats",
+            None,
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(stats["enabled"], false);
+
+        let (st, _, purged) = send(
+            &app.app,
+            Method::POST,
+            "/api/cache/purge",
+            Some(json!({ "host": "app.test" })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(purged["purged"], 0);
+
+        let (st, _, created_acl) = send(
+            &app.app,
+            Method::POST,
+            "/api/access-lists",
+            Some(json!({
+                "name": "Office Only",
+                "satisfy_any": false,
+                "pass_auth_header": false,
+                "users": [{ "username": "alice", "password": "secret" }],
+                "clients": [{ "directive": "allow", "address": "192.168.1.0/24" }]
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "acl={created_acl}");
+        let acl_id = created_acl["id"].as_str().unwrap().to_string();
+        assert!(created_acl["users"][0].get("password_hash").is_none());
+        assert_eq!(created_acl["in_use"], false);
+
+        let (st, _, updated_acl) = send(
+            &app.app,
+            Method::PUT,
+            &format!("/api/access-lists/{acl_id}"),
+            Some(json!({
+                "name": "Office + Staff",
+                "satisfy_any": true,
+                "pass_auth_header": true,
+                "users": [{ "username": "alice" }],
+                "clients": [{ "directive": "allow", "address": "10.0.0.0/8" }]
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "acl={updated_acl}");
+        assert_eq!(updated_acl["satisfy_any"], true);
+
+        let (st, _, host) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(json!({
+                "domains": ["secure.test"],
+                "scheme": "http",
+                "upstream_host": "127.0.0.1",
+                "upstream_port": 8080,
+                "cache_enabled": true,
+                "cache_ttl_secs": 120,
+                "access_list_id": acl_id
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "host={host}");
+        assert_eq!(host["cache_enabled"], true);
+        assert_eq!(host["cache_ttl_secs"], 120);
+        assert_eq!(host["access_list_id"], acl_id);
+
+        let (st, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            &format!("/api/access-lists/{acl_id}"),
+            None,
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn stage3b_rbac_user_crud_and_role_enforcement() {
+        let app = TestApp::new("stage3b-rbac");
+        let (admin_cookie, admin_csrf) = app.authenticated().await;
+
+        // Create viewer & operator
+        let (st, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/users",
+            Some(json!({ "username": "viewer1", "password": "password123", "role": "viewer" })),
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+
+        let (st, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/users",
+            Some(json!({ "username": "ops1", "password": "password123", "role": "operator" })),
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+
+        // Login as viewer1
+        let (st, v_cookie_opt, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/login",
+            Some(json!({ "username": "viewer1", "password": "password123" })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "body={body}");
+        assert_eq!(body["role"], "viewer");
+        let v_cookie = v_cookie_opt.unwrap();
+        let v_csrf = body["csrf_token"].as_str().unwrap().to_string();
+
+        // Viewer can read & dry-run, cannot mutate hosts or read /api/users or /api/backup
+        let (st, _, _) = send(
+            &app.app,
+            Method::GET,
+            "/api/hosts",
+            None,
+            Some(&v_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/waf/test",
+            Some(json!({ "method": "GET", "path": "/", "query": "a=1" })),
+            Some(&v_cookie),
+            Some(&v_csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(json!({ "domains": ["x.test"], "host_type": "block404" })),
+            Some(&v_cookie),
+            Some(&v_csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _, _) = send(
+            &app.app,
+            Method::GET,
+            "/api/users",
+            None,
+            Some(&v_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _, _) = send(
+            &app.app,
+            Method::GET,
+            "/api/backup",
+            None,
+            Some(&v_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+
+        // Login as ops1
+        let (st, o_cookie_opt, body) = send(
+            &app.app,
+            Method::POST,
+            "/api/login",
+            Some(json!({ "username": "ops1", "password": "password123" })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "body={body}");
+        assert_eq!(body["role"], "operator");
+        let o_cookie = o_cookie_opt.unwrap();
+        let o_csrf = body["csrf_token"].as_str().unwrap().to_string();
+
+        // Operator can create hosts & purge cache, cannot manage users or backup
+        let (st, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/hosts",
+            Some(json!({ "domains": ["ops.test"], "host_type": "block404" })),
+            Some(&o_cookie),
+            Some(&o_csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let (st, _, _) = send(
+            &app.app,
+            Method::GET,
+            "/api/users",
+            None,
+            Some(&o_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _, _) = send(
+            &app.app,
+            Method::GET,
+            "/api/backup",
+            None,
+            Some(&o_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+
+        // Last admin cannot be demoted or deleted
+        let (st, _, _) = send(
+            &app.app,
+            Method::PUT,
+            "/api/users/admin",
+            Some(json!({ "role": "viewer" })),
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        // Viewer can change own password without logging out admin
+        let (st, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/account/password",
+            Some(json!({ "current_password": "password123", "new_password": "newpassword123" })),
+            Some(&v_cookie),
+            Some(&v_csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _, _) = send(
+            &app.app,
+            Method::GET,
+            "/api/hosts",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        // Admin deletes viewer1; viewer1 session is revoked
+        let (st, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/users/viewer1",
+            None,
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _, _) = send(
+            &app.app,
+            Method::GET,
+            "/api/hosts",
+            None,
+            Some(&v_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn stage3b_dns01_acme_settings_redaction_and_wildcard() {
+        let app = TestApp::new("stage3b-dns01");
+        let (cookie, csrf) = app.authenticated().await;
+
+        let (st, _, saved) = send(
+            &app.app,
+            Method::PUT,
+            "/api/acme/settings",
+            Some(json!({
+                "email": "ops@example.test",
+                "challenge_type": "dns01",
+                "dns_provider": {
+                    "provider": "webhook",
+                    "api_token": "super-secret-dns-token",
+                    "webhook_url": "https://dns.example.test/hook",
+                    "propagation_secs": 10
+                }
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "saved={saved}");
+        assert_eq!(saved["challenge_type"], "dns01");
+        assert_eq!(saved["dns_provider"]["has_api_token"], true);
+        assert!(saved["dns_provider"].get("api_token").is_none());
+
+        // Blank api_token preserves existing secret
+        let (st, _, kept) = send(
+            &app.app,
+            Method::PUT,
+            "/api/acme/settings",
+            Some(json!({
+                "email": "ops@example.test",
+                "challenge_type": "dns01",
+                "dns_provider": {
+                    "provider": "webhook",
+                    "webhook_url": "https://dns.example.test/hook",
+                    "propagation_secs": 15
+                }
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(kept["dns_provider"]["has_api_token"], true);
+
+        // HTTP-01 rejects wildcard
+        let (st, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/acme",
+            Some(json!({
+                "domains": ["*.example.test"],
+                "challenge_type": "http01"
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        // DNS-01 accepts wildcard
+        let (st, _, cert) = send(
+            &app.app,
+            Method::POST,
+            "/api/certificates/acme",
+            Some(json!({
+                "domains": ["*.example.test"]
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::ACCEPTED, "cert={cert}");
+        assert_eq!(cert["status"], "pending");
+
+        // Clear api_token
+        let (st, _, cleared) = send(
+            &app.app,
+            Method::PUT,
+            "/api/acme/settings",
+            Some(json!({
+                "email": "ops@example.test",
+                "challenge_type": "http01",
+                "dns_provider": {
+                    "provider": "none",
+                    "clear_api_token": true
+                }
+            })),
+            Some(&cookie),
+            Some(&csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(cleared["dns_provider"]["has_api_token"], false);
     }
 }

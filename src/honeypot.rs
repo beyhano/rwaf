@@ -204,22 +204,37 @@ pub async fn server_loop(controller: HoneypotController) {
                         );
                     }
                 });
-                tokio::select! {
-                    changed = rx.changed() => {
-                        handle.abort();
-                        if changed.is_err() {
-                            break;
+                let should_break = loop {
+                    tokio::select! {
+                        changed = rx.changed() => {
+                            if changed.is_err() {
+                                handle.abort();
+                                let _ = handle.await;
+                                break true;
+                            }
+                            let next = rx.borrow().clone();
+                            if next.enabled && next.listen == listen {
+                                // Identical running config: avoid needless rebind.
+                                continue;
+                            }
+                            handle.abort();
+                            let _ = handle.await;
+                            break false;
+                        }
+                        _ = &mut handle => {
+                            controller.set_stopped(
+                                &listen,
+                                Some(format!("embedded honeypot server on {listen} stopped unexpectedly")),
+                            );
+                            if rx.changed().await.is_err() {
+                                break true;
+                            }
+                            break false;
                         }
                     }
-                    _ = &mut handle => {
-                        controller.set_stopped(
-                            &listen,
-                            Some(format!("embedded honeypot server on {listen} stopped unexpectedly")),
-                        );
-                        if rx.changed().await.is_err() {
-                            break;
-                        }
-                    }
+                };
+                if should_break {
+                    break;
                 }
             }
             Err(err) => {
@@ -343,6 +358,62 @@ mod tests {
         assert!(status.running, "status: {status:?}");
         assert_eq!(status.listen, free.to_string());
         drop(occupied);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn rapid_rebind_and_identical_update_do_not_fail() {
+        let addr_a = free_addr();
+        let addr_b = free_addr();
+        let controller = HoneypotController::new();
+        let task = tokio::spawn(server_loop(controller.clone()));
+
+        controller.apply_settings(&EmbeddedHoneypotSettings {
+            enabled: true,
+            listen: addr_a.to_string(),
+        });
+        let status =
+            wait_status(&controller, |s| s.running && s.listen == addr_a.to_string()).await;
+        assert!(
+            status.running && status.error.is_none(),
+            "status: {status:?}"
+        );
+
+        // Identical config update keeps listener running cleanly.
+        controller.apply_settings(&EmbeddedHoneypotSettings {
+            enabled: true,
+            listen: addr_a.to_string(),
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        let status = controller.status();
+        assert!(
+            status.running && status.error.is_none(),
+            "status: {status:?}"
+        );
+
+        // Rapid switch A -> B -> A must wait for the old listener to release its socket.
+        controller.apply_settings(&EmbeddedHoneypotSettings {
+            enabled: true,
+            listen: addr_b.to_string(),
+        });
+        let status =
+            wait_status(&controller, |s| s.running && s.listen == addr_b.to_string()).await;
+        assert!(
+            status.running && status.error.is_none(),
+            "status: {status:?}"
+        );
+
+        controller.apply_settings(&EmbeddedHoneypotSettings {
+            enabled: true,
+            listen: addr_a.to_string(),
+        });
+        let status =
+            wait_status(&controller, |s| s.running && s.listen == addr_a.to_string()).await;
+        assert!(
+            status.running && status.error.is_none(),
+            "status: {status:?}"
+        );
+
         task.abort();
     }
 }

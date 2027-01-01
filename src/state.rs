@@ -96,18 +96,74 @@ impl<'de> Deserialize<'de> for IpEntry {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AcmeChallengeType {
+    #[default]
+    Http01,
+    Dns01,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsProviderKind {
+    #[default]
+    None,
+    Cloudflare,
+    Webhook,
+}
+
+pub const DEFAULT_DNS_PROPAGATION_SECS: u64 = 30;
+pub const MAX_DNS_PROPAGATION_SECS: u64 = 300;
+
+fn default_dns_propagation_secs() -> u64 {
+    DEFAULT_DNS_PROPAGATION_SECS
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcmeDnsProviderConfig {
+    #[serde(default)]
+    pub provider: DnsProviderKind,
+    #[serde(default)]
+    pub api_token: Option<String>,
+    #[serde(default)]
+    pub zone_id: Option<String>,
+    #[serde(default)]
+    pub webhook_url: Option<String>,
+    #[serde(default = "default_dns_propagation_secs")]
+    pub propagation_secs: u64,
+}
+
+impl Default for AcmeDnsProviderConfig {
+    fn default() -> Self {
+        Self {
+            provider: DnsProviderKind::None,
+            api_token: None,
+            zone_id: None,
+            webhook_url: None,
+            propagation_secs: DEFAULT_DNS_PROPAGATION_SECS,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcmeSettings {
     #[serde(default)]
     pub email: Option<String>,
     #[serde(default)]
     pub directory_url: Option<String>,
+    #[serde(default)]
+    pub challenge_type: AcmeChallengeType,
+    #[serde(default)]
+    pub dns_provider: AcmeDnsProviderConfig,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppState {
     #[serde(default)]
     pub admin: Option<AdminAccount>,
+    #[serde(default)]
+    pub admin_users: Vec<AdminAccount>,
     #[serde(default)]
     pub hosts: Vec<ProxyHost>,
     #[serde(default)]
@@ -122,6 +178,102 @@ pub struct AppState {
     pub challenge_secret: Option<String>,
     #[serde(default)]
     pub ip_feed_cache: Vec<IpFeedCacheEntry>,
+    #[serde(default)]
+    pub access_lists: Vec<AccessList>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessDirective {
+    #[default]
+    Allow,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessListAuthUser {
+    pub username: String,
+    pub password_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessListClientRule {
+    #[serde(default)]
+    pub directive: AccessDirective,
+    pub address: IpEntry,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessList {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub satisfy_any: bool,
+    #[serde(default)]
+    pub pass_auth_header: bool,
+    #[serde(default)]
+    pub users: Vec<AccessListAuthUser>,
+    #[serde(default)]
+    pub clients: Vec<AccessListClientRule>,
+}
+
+pub const MIN_CACHE_BYTES: u64 = 1024 * 1024;
+pub const MAX_CACHE_BYTES: u64 = 1024 * 1024 * 1024;
+pub const DEFAULT_CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub const MIN_CACHE_OBJECT_BYTES: u64 = 1024;
+pub const MAX_CACHE_OBJECT_BYTES: u64 = 64 * 1024 * 1024;
+pub const DEFAULT_CACHE_MAX_OBJECT_BYTES: u64 = 2 * 1024 * 1024;
+pub const DEFAULT_CACHE_TTL_SECS: u64 = 60;
+pub const MAX_CACHE_DEFAULT_TTL_SECS: u64 = 86_400;
+pub const DEFAULT_CACHE_MAX_TTL_SECS: u64 = 3600;
+pub const MAX_CACHE_TTL_SECS: u64 = 7 * 86_400;
+
+fn default_cache_max_bytes() -> u64 {
+    DEFAULT_CACHE_MAX_BYTES
+}
+
+fn default_cache_max_object_bytes() -> u64 {
+    DEFAULT_CACHE_MAX_OBJECT_BYTES
+}
+
+fn default_cache_ttl_secs() -> u64 {
+    DEFAULT_CACHE_TTL_SECS
+}
+
+fn default_cache_max_ttl_secs() -> u64 {
+    DEFAULT_CACHE_MAX_TTL_SECS
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_cache_max_bytes")]
+    pub max_bytes: u64,
+    #[serde(default = "default_cache_max_object_bytes")]
+    pub max_object_bytes: u64,
+    #[serde(default = "default_cache_ttl_secs")]
+    pub default_ttl_secs: u64,
+    #[serde(default = "default_cache_max_ttl_secs")]
+    pub max_ttl_secs: u64,
+    #[serde(default = "default_true")]
+    pub respect_cache_control: bool,
+    #[serde(default = "default_true")]
+    pub bypass_cookies: bool,
+}
+
+impl Default for CacheSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_bytes: DEFAULT_CACHE_MAX_BYTES,
+            max_object_bytes: DEFAULT_CACHE_MAX_OBJECT_BYTES,
+            default_ttl_secs: DEFAULT_CACHE_TTL_SECS,
+            max_ttl_secs: DEFAULT_CACHE_MAX_TTL_SECS,
+            respect_cache_control: true,
+            bypass_cookies: true,
+        }
+    }
 }
 
 /// Supported remote IP feed formats.
@@ -184,10 +336,21 @@ pub struct IpFeedCacheEntry {
     pub last_error: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdminRole {
+    Viewer,
+    Operator,
+    #[default]
+    Admin,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminAccount {
     pub username: String,
     pub password_hash: String,
+    #[serde(default)]
+    pub role: AdminRole,
 }
 
 pub const DEFAULT_MAX_REQUEST_BODY_BYTES: u64 = 10 * 1024 * 1024;
@@ -564,6 +727,8 @@ pub struct PathRoute {
     pub rewrite_prefix: Option<String>,
     #[serde(default)]
     pub upstream_host_header: Option<String>,
+    #[serde(default)]
+    pub access_list_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -962,6 +1127,12 @@ pub struct ProxyHost {
     pub custom_headers: CustomHeadersConfig,
     #[serde(default)]
     pub cors: CorsConfig,
+    #[serde(default)]
+    pub cache_enabled: Option<bool>,
+    #[serde(default)]
+    pub cache_ttl_secs: Option<u64>,
+    #[serde(default)]
+    pub access_list_id: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -1004,6 +1175,8 @@ pub struct CertificateRecord {
     pub status: CertStatus,
     #[serde(default)]
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub acme_challenge: Option<AcmeChallengeType>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1243,6 +1416,8 @@ pub struct WafSettings {
     pub compression: CompressionSettings,
     #[serde(default)]
     pub fingerprint: FingerprintSettings,
+    #[serde(default)]
+    pub cache: CacheSettings,
 }
 
 impl Default for WafSettings {
@@ -1274,6 +1449,7 @@ impl Default for WafSettings {
             connection_pool: ConnectionPoolSettings::default(),
             compression: CompressionSettings::default(),
             fingerprint: FingerprintSettings::default(),
+            cache: CacheSettings::default(),
         }
     }
 }
@@ -1528,6 +1704,41 @@ fn validate_acme_settings(settings: &AcmeSettings) -> Result<(), StateError> {
             return Err(StateError::Invalid(
                 "acme.email is required when acme.directory_url is set".to_string(),
             ));
+        }
+    }
+    let dns = &settings.dns_provider;
+    if dns.propagation_secs > MAX_DNS_PROPAGATION_SECS {
+        return Err(StateError::Invalid(format!(
+            "acme.dns_provider.propagation_secs must not exceed {MAX_DNS_PROPAGATION_SECS}"
+        )));
+    }
+    match dns.provider {
+        DnsProviderKind::None => {}
+        DnsProviderKind::Cloudflare => {
+            let token = dns.api_token.as_deref().map(str::trim).unwrap_or("");
+            if token.is_empty()
+                || token
+                    .bytes()
+                    .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            {
+                return Err(StateError::Invalid(
+                    "acme.dns_provider.api_token must be non-empty without whitespace for Cloudflare"
+                        .to_string(),
+                ));
+            }
+        }
+        DnsProviderKind::Webhook => {
+            let url = dns.webhook_url.as_deref().map(str::trim).unwrap_or("");
+            if !(url.starts_with("http://") || url.starts_with("https://"))
+                || url
+                    .bytes()
+                    .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            {
+                return Err(StateError::Invalid(
+                    "acme.dns_provider.webhook_url must be a valid http:// or https:// URL"
+                        .to_string(),
+                ));
+            }
         }
     }
     Ok(())
@@ -1953,6 +2164,21 @@ fn validate_rules(rules: &[RuleConfig], context: &str) -> Result<(), StateError>
 }
 
 impl AppState {
+    pub fn all_admin_users(&self) -> Vec<&AdminAccount> {
+        let mut users = Vec::new();
+        if let Some(primary) = self.admin.as_ref() {
+            users.push(primary);
+        }
+        users.extend(self.admin_users.iter());
+        users
+    }
+
+    pub fn find_admin_user(&self, username: &str) -> Option<&AdminAccount> {
+        self.all_admin_users()
+            .into_iter()
+            .find(|u| u.username == username)
+    }
+
     /// Removes cached feed entries that no longer match a configured feed
     /// (removed entries, or changed URL/format). Disabled feeds keep their
     /// cache so re-enabling applies the last good list immediately.
@@ -1980,6 +2206,38 @@ impl AppState {
             if !admin.password_hash.starts_with("$argon2") {
                 return Err(StateError::Invalid(
                     "admin password_hash must be an argon2 phc string".to_string(),
+                ));
+            }
+        }
+        if self.admin.is_some() || !self.admin_users.is_empty() {
+            let mut seen_admins = HashSet::new();
+            let mut admin_role_count = 0usize;
+            for user in self.all_admin_users() {
+                let uname = user.username.trim();
+                if uname.is_empty() || uname.bytes().any(|b| b.is_ascii_whitespace()) {
+                    return Err(StateError::Invalid(format!(
+                        "admin username '{uname}' must be non-empty without whitespace"
+                    )));
+                }
+                if !seen_admins.insert(uname) {
+                    return Err(StateError::Invalid(format!(
+                        "duplicate admin username '{uname}'"
+                    )));
+                }
+                if user.password_hash.trim().is_empty()
+                    || !user.password_hash.starts_with("$argon2")
+                {
+                    return Err(StateError::Invalid(format!(
+                        "admin user '{uname}' password_hash must be an argon2 phc string"
+                    )));
+                }
+                if user.role == AdminRole::Admin {
+                    admin_role_count = admin_role_count.saturating_add(1);
+                }
+            }
+            if self.admin.is_some() && admin_role_count == 0 {
+                return Err(StateError::Invalid(
+                    "at least one admin user with role 'admin' is required".to_string(),
                 ));
             }
         }
@@ -2787,6 +3045,125 @@ impl AppState {
             })?;
         }
 
+        // Cache settings validation
+        let cache = &settings.cache;
+        if !(MIN_CACHE_BYTES..=MAX_CACHE_BYTES).contains(&cache.max_bytes) {
+            return Err(StateError::Invalid(format!(
+                "cache.max_bytes must be between {MIN_CACHE_BYTES} and {MAX_CACHE_BYTES}"
+            )));
+        }
+        if !(MIN_CACHE_OBJECT_BYTES..=MAX_CACHE_OBJECT_BYTES).contains(&cache.max_object_bytes) {
+            return Err(StateError::Invalid(format!(
+                "cache.max_object_bytes must be between {MIN_CACHE_OBJECT_BYTES} and {MAX_CACHE_OBJECT_BYTES}"
+            )));
+        }
+        if cache.max_object_bytes > cache.max_bytes {
+            return Err(StateError::Invalid(
+                "cache.max_object_bytes must not exceed cache.max_bytes".to_string(),
+            ));
+        }
+        if !(1..=MAX_CACHE_DEFAULT_TTL_SECS).contains(&cache.default_ttl_secs) {
+            return Err(StateError::Invalid(format!(
+                "cache.default_ttl_secs must be between 1 and {MAX_CACHE_DEFAULT_TTL_SECS}"
+            )));
+        }
+        if cache.max_ttl_secs < cache.default_ttl_secs || cache.max_ttl_secs > MAX_CACHE_TTL_SECS {
+            return Err(StateError::Invalid(format!(
+                "cache.max_ttl_secs must be between cache.default_ttl_secs and {MAX_CACHE_TTL_SECS}"
+            )));
+        }
+
+        // Access lists validation
+        let mut access_list_ids = HashSet::new();
+        let mut access_list_names = HashSet::new();
+        for list in &self.access_lists {
+            let id = list.id.trim();
+            if id.is_empty() || id.bytes().any(|b| b.is_ascii_whitespace()) {
+                return Err(StateError::Invalid(
+                    "access_list id must be non-empty without whitespace".to_string(),
+                ));
+            }
+            if !access_list_ids.insert(id) {
+                return Err(StateError::Invalid(format!(
+                    "duplicate access_list id '{id}'"
+                )));
+            }
+            let name = list.name.trim();
+            if name.is_empty() {
+                return Err(StateError::Invalid(format!(
+                    "access_list '{id}' name must not be empty"
+                )));
+            }
+            let name_lower = name.to_ascii_lowercase();
+            if !access_list_names.insert(name_lower) {
+                return Err(StateError::Invalid(format!(
+                    "duplicate access_list name '{name}'"
+                )));
+            }
+            if list.users.is_empty() && list.clients.is_empty() {
+                return Err(StateError::Invalid(format!(
+                    "access_list '{name}' must define at least one user or client rule"
+                )));
+            }
+            let mut usernames = HashSet::new();
+            for user in &list.users {
+                let uname = user.username.trim();
+                if uname.is_empty() || uname.bytes().any(|b| b.is_ascii_whitespace() || b == b':') {
+                    return Err(StateError::Invalid(format!(
+                        "access_list '{name}' contains invalid username '{uname}'"
+                    )));
+                }
+                if !usernames.insert(uname) {
+                    return Err(StateError::Invalid(format!(
+                        "access_list '{name}' contains duplicate username '{uname}'"
+                    )));
+                }
+                if user.password_hash.trim().is_empty() {
+                    return Err(StateError::Invalid(format!(
+                        "access_list '{name}' user '{uname}' password_hash must not be empty"
+                    )));
+                }
+            }
+        }
+
+        // Per-host cache overrides & access_list_id references
+        for host in &self.hosts {
+            if let Some(ttl) = host.cache_ttl_secs
+                && !(1..=MAX_CACHE_TTL_SECS).contains(&ttl)
+            {
+                return Err(StateError::Invalid(format!(
+                    "host '{}' cache_ttl_secs must be between 1 and {MAX_CACHE_TTL_SECS}",
+                    host.id
+                )));
+            }
+            if let Some(list_id) = host
+                .access_list_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                && !access_list_ids.contains(list_id)
+            {
+                return Err(StateError::Invalid(format!(
+                    "host '{}' references unknown access_list_id '{list_id}'",
+                    host.id
+                )));
+            }
+            for route in &host.path_routes {
+                if let Some(list_id) = route
+                    .access_list_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && !access_list_ids.contains(list_id)
+                {
+                    return Err(StateError::Invalid(format!(
+                        "host '{}' path_route '{}' references unknown access_list_id '{list_id}'",
+                        host.id, route.path_prefix
+                    )));
+                }
+            }
+        }
+
         Ok(())
     }
 }
@@ -2813,7 +3190,9 @@ mod tests {
             admin: Some(AdminAccount {
                 username: "admin".to_string(),
                 password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string(),
+                role: AdminRole::Admin,
             }),
+            admin_users: Vec::new(),
             hosts: vec![ProxyHost {
                 id: "host-1".to_string(),
                 domains: vec!["Example.COM.".to_string(), "www.example.com".to_string()],
@@ -2847,6 +3226,9 @@ mod tests {
                 passive_fail_timeout_secs: None,
                 custom_headers: CustomHeadersConfig::default(),
                 cors: CorsConfig::default(),
+                cache_enabled: None,
+                cache_ttl_secs: None,
+                access_list_id: None,
             }],
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),
@@ -2859,6 +3241,7 @@ mod tests {
                 not_after_unix: Some(1_900_000_000),
                 status: CertStatus::Active,
                 last_error: None,
+                acme_challenge: None,
             }],
             settings: WafSettings {
                 rate_limit: RateLimitSettings {
@@ -2897,6 +3280,7 @@ mod tests {
             acme: None,
             challenge_secret: None,
             ip_feed_cache: Vec::new(),
+            access_lists: Vec::new(),
         }
     }
 
@@ -2974,18 +3358,21 @@ mod tests {
         state.admin = Some(AdminAccount {
             username: "  ".to_string(),
             password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string(),
+            role: AdminRole::Admin,
         });
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
 
         state.admin = Some(AdminAccount {
             username: "admin".to_string(),
             password_hash: "".to_string(),
+            role: AdminRole::Admin,
         });
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
 
         state.admin = Some(AdminAccount {
             username: "admin".to_string(),
             password_hash: "plain-text-password".to_string(),
+            role: AdminRole::Admin,
         });
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
     }
@@ -3036,6 +3423,9 @@ mod tests {
             passive_fail_timeout_secs: None,
             custom_headers: CustomHeadersConfig::default(),
             cors: CorsConfig::default(),
+            cache_enabled: None,
+            cache_ttl_secs: None,
+            access_list_id: None,
         });
         assert!(matches!(state.validate(), Err(StateError::Invalid(_))));
     }
@@ -3336,6 +3726,8 @@ mod tests {
             directory_url: Some(
                 "https://acme-staging-v02.api.letsencrypt.org/directory".to_string(),
             ),
+            challenge_type: AcmeChallengeType::Http01,
+            dns_provider: AcmeDnsProviderConfig::default(),
         });
         assert!(ok.validate().is_ok());
 
@@ -3343,6 +3735,8 @@ mod tests {
         email_only.acme = Some(AcmeSettings {
             email: Some("admin@example.com".to_string()),
             directory_url: None,
+            challenge_type: AcmeChallengeType::Http01,
+            dns_provider: AcmeDnsProviderConfig::default(),
         });
         assert!(email_only.validate().is_ok());
 
@@ -3363,6 +3757,8 @@ mod tests {
                 bad.acme = Some(AcmeSettings {
                     email: Some(email.to_string()),
                     directory_url: with_dir.map(str::to_string),
+                    challenge_type: AcmeChallengeType::Http01,
+                    dns_provider: AcmeDnsProviderConfig::default(),
                 });
                 assert!(
                     matches!(bad.validate(), Err(StateError::Invalid(_))),
@@ -3381,6 +3777,8 @@ mod tests {
             bad.acme = Some(AcmeSettings {
                 email: Some("admin@example.com".to_string()),
                 directory_url: Some(url.to_string()),
+                challenge_type: AcmeChallengeType::Http01,
+                dns_provider: AcmeDnsProviderConfig::default(),
             });
             assert!(matches!(bad.validate(), Err(StateError::Invalid(_))));
         }
@@ -3388,6 +3786,8 @@ mod tests {
         dir_without_email.acme = Some(AcmeSettings {
             email: None,
             directory_url: Some("https://acme.example.test/directory".to_string()),
+            challenge_type: AcmeChallengeType::Http01,
+            dns_provider: AcmeDnsProviderConfig::default(),
         });
         assert!(matches!(
             dir_without_email.validate(),
@@ -4015,6 +4415,7 @@ mod tests {
             strip_prefix: false,
             rewrite_prefix: None,
             upstream_host_header: None,
+            access_list_id: None,
         });
         assert!(matches!(
             pr_bad_prefix.validate(),
@@ -4038,6 +4439,7 @@ mod tests {
                 strip_prefix: false,
                 rewrite_prefix: None,
                 upstream_host_header: None,
+                access_list_id: None,
             });
         }
         assert!(matches!(pr_dup.validate(), Err(StateError::Invalid(_))));
@@ -4266,6 +4668,7 @@ mod tests {
             strip_prefix: false,
             rewrite_prefix: Some("no-slash".to_string()),
             upstream_host_header: None,
+            access_list_id: None,
         });
         assert!(bad_rewrite.validate().is_err());
     }

@@ -1,6 +1,37 @@
 # rwaf Roadmap
 
-Status as of v0.13.6 (2027-01-01).
+Status as of v0.14.0 (2027-01-01).
+
+## Completed in v0.14.0 — Faz 4, HTTP Cache, Access Lists, RBAC, DNS-01 ACME & Honeypot Hardening
+
+- [x] **Faz 4 — P2 & technical debt cleanup:** normalized honeypot
+  `trap_paths` (including NUL-byte stripping) and race-free listener rebind,
+  plus stripping spoofed `X-Rwaf-Honeypot` headers on real backend requests
+  (`src/proxy.rs`, `src/honeypot.rs`); cooldown-safe `new_attacker_ip` alert
+  tracking (`src/alerts.rs`); `LogStore::clear` generation counter +
+  `db_write_lock` and low-count eviction in `AnalyticsState` (`src/logs.rs`);
+  built-in ICAP server parity for body limits, compression, `Monitor` mode, and
+  custom leak rules (`src/icap.rs`, `src/proxy.rs`); single WAF compilation in
+  `Runtime::apply_locked` (`src/waf.rs`, `src/runtime.rs`); extracted
+  `admin-ui/i18n.js` from `admin-ui/app.js`.
+- [x] **HTTP response cache (`src/cache.rs`):** bounded pure-Rust in-memory
+  `GET`/`HEAD` cache with `Cache-Control` (`s-maxage`/`max-age`/`private`/
+  `no-store`), `Set-Cookie`/`Vary: *` bypass, per-host enable/TTL overrides,
+  expiry + oldest eviction, `X-Rwaf-Cache` / `Age` headers, Prometheus metrics,
+  and admin stats/purge UI (`/api/cache/stats`, `/api/cache/purge`).
+- [x] **Reusable host & path access lists (`src/access_list.rs`):** ordered
+  IP/CIDR `allow`/`deny` rules, Argon2 HTTP Basic Auth, `satisfy_any`,
+  `pass_auth_header` stripping, `/api/access-lists` CRUD with hash redaction
+  and in-use `409` protection, host/path assignment UI (EN/TR/DE).
+- [x] **Multi-user admin RBAC (`Viewer` / `Operator` / `Admin`):** persisted
+  `admin_users`, role-scoped sessions and endpoint enforcement, `/api/users`
+  CRUD with last-Admin/primary/self guards and session revocation, header role
+  badge, and Admin Users UI (EN/TR/DE).
+- [x] **DNS-01 ACME wildcard automation (`src/acme.rs`):** single-label
+  wildcard domain support under DNS-01, pure-Rust Cloudflare (auto zone lookup,
+  TXT create/delete) and Webhook providers with guaranteed cleanup, redacted
+  `api_token` handling, auto-`Dns01` selection for wildcards, and ACME DNS-01
+  UI (EN/TR/DE).
 
 ## Completed in v0.13.6 — security hardening, reverse proxy core, WAF depth, and observability
 
@@ -192,25 +223,20 @@ Status as of v0.13.6 (2027-01-01).
   before `response_body_filter`; they stay as sanitized empty `5xx` responses.
 - **Body leak enforcement:** Pingora streams response headers before body
   chunks, so a body leak cannot be turned into `500`; only `mask` and `monitor`
-  modes exist. User-defined leak patterns are not configurable.
-- **Compressed responses:** leak inspection decodes the body; re-compression is
-  not performed, so clients receive identity-encoded bodies for inspected
-  responses. Bodies beyond `max_inspect_bytes` are inspected up to the limit
-  and passed through unchanged afterwards.
+  modes exist (custom and toggleable leak patterns are supported).
+- **Compressed responses:** leak inspection decodes the body and optional
+  on-the-fly `gzip`/`br` compression re-encodes outgoing responses. Bodies
+  beyond `max_inspect_bytes` are inspected up to the limit and passed through
+  unchanged afterwards.
 - **Connection draining:** replaced route pools swap atomically, but draining
   in-flight upstream connections on config reload is not implemented.
-- **Default CSP:** `Content-Security-Policy` is opt-in because inline admin UI /
-  upstream scripts may break under a default policy.
-- **Wildcard domains / DNS-01 ACME automation:** wildcard hosts and DNS-01
-  certificate issuance are not supported.
+- **Default CSP:** `Content-Security-Policy` is opt-in because inline upstream
+  scripts may break under a default policy.
 - **TCP/UDP stream proxying:** proxy scope is HTTP/HTTPS only.
-- **Host types:** redirect-only and 404-only host types, access lists, and
-  per-user roles/audit log are not implemented.
 - **Dashboard statistics:** deeper historical dashboards beyond the current
   log analytics/alert summaries and periodic rate-limiter eviction are pending.
 - **Windows managed restart:** the Windows Scheduled Task does not automatically
   restart after admin UI self-update (`install.ps1` also needs a real Windows
   runtime test).
-- **Live Let's Encrypt issuance:** real public-domain ACME issuance needs an
-  end-to-end test with a public DNS name; ACME pending state recovery across
-  restarts is not implemented.
+- **Live Let's Encrypt issuance:** real public-domain HTTP-01/DNS-01 issuance
+  needs an end-to-end test against a public DNS zone and ACME server.

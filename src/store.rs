@@ -287,7 +287,9 @@ mod tests {
             admin: Some(AdminAccount {
                 username: "admin".to_string(),
                 password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string(),
+                role: crate::state::AdminRole::Admin,
             }),
+            admin_users: Vec::new(),
             hosts: vec![ProxyHost {
                 id: "host-1".to_string(),
                 domains: vec!["example.com".to_string(), "www.example.com".to_string()],
@@ -321,6 +323,9 @@ mod tests {
                 passive_fail_timeout_secs: None,
                 custom_headers: CustomHeadersConfig::default(),
                 cors: CorsConfig::default(),
+                cache_enabled: None,
+                cache_ttl_secs: None,
+                access_list_id: None,
             }],
             certificates: vec![CertificateRecord {
                 id: "cert-1".to_string(),
@@ -333,6 +338,7 @@ mod tests {
                 not_after_unix: Some(1_900_000_000),
                 status: CertStatus::Pending,
                 last_error: Some("waiting for validation".to_string()),
+                acme_challenge: None,
             }],
             settings: WafSettings {
                 rate_limit: RateLimitSettings {
@@ -364,6 +370,7 @@ mod tests {
                 geoip: crate::state::GeoIpSettings::default(),
                 challenge: crate::state::ChallengeSettings::default(),
                 fingerprint: crate::state::FingerprintSettings::default(),
+                cache: crate::state::CacheSettings::default(),
                 rule_mode: crate::state::RuleMode::Auto,
                 disabled_builtin_categories: Vec::new(),
                 body_inspection: crate::state::BodyInspectionSettings::default(),
@@ -380,6 +387,7 @@ mod tests {
             acme: None,
             challenge_secret: None,
             ip_feed_cache: Vec::new(),
+            access_lists: Vec::new(),
         }
     }
 

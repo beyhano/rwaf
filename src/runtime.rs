@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Beyhan Oğur
+use crate::access_list::AccessListTable;
 use crate::alerts::AlertManager;
+use crate::cache::ResponseCache;
 use crate::certs::{CertStore, CertsError};
 use crate::challenges::AcmeChallenges;
 use crate::config::{AcmeConfig, GeoIpConfig};
@@ -165,6 +167,8 @@ pub struct Runtime {
     pub syslog: Arc<SyslogSink>,
     pub icap: Arc<IcapService>,
     pub honeypot: HoneypotController,
+    pub cache: Arc<ResponseCache>,
+    pub access_lists: Arc<ArcSwap<AccessListTable>>,
     pub ip_feed_refresh_lock: tokio::sync::Mutex<()>,
     write_lock: Mutex<()>,
 }
@@ -232,6 +236,7 @@ impl Runtime {
             state.acme = Some(AcmeSettings {
                 email: (!email.is_empty()).then(|| email.to_string()),
                 directory_url,
+                ..AcmeSettings::default()
             });
             seeded_acme = true;
         }
@@ -259,6 +264,8 @@ impl Runtime {
         icap.apply_settings(&state.settings.icap);
         let honeypot = HoneypotController::new();
         honeypot.apply_settings(&state.settings.honeypot.embedded_server);
+        let cache = Arc::new(ResponseCache::new(&state.settings.cache));
+        let access_lists = Arc::new(ArcSwap::from_pointee(AccessListTable::from_state(&state)));
 
         Ok(Self {
             state: Arc::new(ArcSwap::from_pointee(state)),
@@ -275,6 +282,8 @@ impl Runtime {
             syslog,
             icap,
             honeypot,
+            cache,
+            access_lists,
             ip_feed_refresh_lock: tokio::sync::Mutex::new(()),
             write_lock: Mutex::new(()),
         })
@@ -365,9 +374,9 @@ impl Runtime {
         let previous_routes = self.routes.load();
         let routes = RouteTable::try_from_state_preserving(&new_state, Some(&previous_routes))?;
         let certs = CertStore::from_state(&new_state)?;
-        // Compile the rule set up front so invalid regex rules fail before the
-        // state is persisted; the live engine is updated after persistence.
-        WafEngine::from_settings(&new_state.settings)?;
+        // Compile the rule set once up front so invalid regex rules fail before
+        // the state is persisted, then swap the compiled snapshot atomically.
+        let compiled_waf = WafEngine::compile_ruleset(&new_state.settings)?;
         let guard = build_guard(&new_state)?;
 
         if persist {
@@ -376,13 +385,7 @@ impl Runtime {
 
         self.routes.store(Arc::new(routes));
         self.certs.store(Arc::new(certs));
-        if let Err(err) = self.waf.apply_settings(&new_state.settings) {
-            tracing::error!(
-                error = %err,
-                "waf settings failed to apply after state persistence"
-            );
-            return Err(RuntimeError::Waf(err));
-        }
+        self.waf.swap_ruleset(compiled_waf);
         self.guard.replace(guard);
         self.geoip.replace_policy(&new_state.settings.geoip);
         self.js_challenge
@@ -392,6 +395,9 @@ impl Runtime {
         self.icap.apply_settings(&new_state.settings.icap);
         self.honeypot
             .apply_settings(&new_state.settings.honeypot.embedded_server);
+        self.cache.apply_settings(&new_state.settings.cache);
+        self.access_lists
+            .store(Arc::new(AccessListTable::from_state(&new_state)));
         self.state.store(Arc::new(new_state));
         Ok(())
     }
@@ -543,6 +549,7 @@ mod tests {
             not_after_unix: Some(not_after_unix),
             status: CertStatus::Active,
             last_error: None,
+            acme_challenge: None,
         }
     }
 
@@ -556,6 +563,7 @@ mod tests {
     fn baseline_state() -> AppState {
         AppState {
             admin: None,
+            admin_users: Vec::new(),
             hosts: vec![ProxyHost {
                 id: "host-1".to_string(),
                 domains: vec!["example.test".to_string()],
@@ -589,6 +597,9 @@ mod tests {
                 passive_fail_timeout_secs: None,
                 custom_headers: crate::state::CustomHeadersConfig::default(),
                 cors: crate::state::CorsConfig::default(),
+                cache_enabled: None,
+                cache_ttl_secs: None,
+                access_list_id: None,
             }],
             certificates: Vec::new(),
             settings: WafSettings {
@@ -621,6 +632,7 @@ mod tests {
                 geoip: crate::state::GeoIpSettings::default(),
                 challenge: crate::state::ChallengeSettings::default(),
                 fingerprint: crate::state::FingerprintSettings::default(),
+                cache: crate::state::CacheSettings::default(),
                 rule_mode: crate::state::RuleMode::Auto,
                 disabled_builtin_categories: Vec::new(),
                 body_inspection: crate::state::BodyInspectionSettings::default(),
@@ -637,6 +649,7 @@ mod tests {
             acme: None,
             challenge_secret: None,
             ip_feed_cache: Vec::new(),
+            access_lists: Vec::new(),
         }
     }
 
@@ -786,6 +799,9 @@ mod tests {
             passive_fail_timeout_secs: None,
             custom_headers: crate::state::CustomHeadersConfig::default(),
             cors: crate::state::CorsConfig::default(),
+            cache_enabled: None,
+            cache_ttl_secs: None,
+            access_list_id: None,
         });
         assert!(matches!(
             runtime.apply(duplicate_domains),
@@ -804,6 +820,7 @@ mod tests {
             not_after_unix: None,
             status: CertStatus::Active,
             last_error: None,
+            acme_challenge: None,
         });
         assert!(matches!(
             runtime.apply(bad_cert),
@@ -904,7 +921,9 @@ mod tests {
             admin: Some(AdminAccount {
                 username: "admin".to_string(),
                 password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string(),
+                role: crate::state::AdminRole::Admin,
             }),
+            admin_users: Vec::new(),
             hosts: vec![ProxyHost {
                 id: "host-1".to_string(),
                 domains: vec!["example.test".to_string()],
@@ -938,6 +957,9 @@ mod tests {
                 passive_fail_timeout_secs: None,
                 custom_headers: crate::state::CustomHeadersConfig::default(),
                 cors: crate::state::CorsConfig::default(),
+                cache_enabled: None,
+                cache_ttl_secs: None,
+                access_list_id: None,
             }],
             certificates: vec![active_cert("cert-1", &["example.test"])],
             settings: baseline_state().settings,
@@ -945,6 +967,7 @@ mod tests {
             acme: None,
             challenge_secret: None,
             ip_feed_cache: Vec::new(),
+            access_lists: Vec::new(),
         };
         JsonStore::new(&path)
             .save(&persisted)
@@ -1056,6 +1079,9 @@ mod tests {
                     passive_fail_timeout_secs: None,
                     custom_headers: crate::state::CustomHeadersConfig::default(),
                     cors: crate::state::CorsConfig::default(),
+                    cache_enabled: None,
+                    cache_ttl_secs: None,
+                    access_list_id: None,
                 };
                 barrier.wait();
                 runtime
@@ -1181,6 +1207,8 @@ mod tests {
         disabled.acme = Some(AcmeSettings {
             email: None,
             directory_url: None,
+            challenge_type: crate::state::AcmeChallengeType::Http01,
+            dns_provider: crate::state::AcmeDnsProviderConfig::default(),
         });
         runtime.apply(disabled).expect("disable acme live");
         assert!(runtime.acme_config().is_none());

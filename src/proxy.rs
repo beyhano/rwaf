@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Beyhan Oğur
+use crate::access_list::{AccessDecision, AccessListTable};
 use crate::alerts::AlertManager;
+use crate::cache::{CacheCheck, CachedResponse, ResponseCache};
 use crate::challenges::AcmeChallenges;
 use crate::fingerprint::{FingerprintAction, compute_ja4h, compute_tls_profile};
 use crate::geoip::{DynamicGeoIp, GeoIpAction};
@@ -93,7 +95,16 @@ pub fn pre_waf_request_decision(
 /// an exact path or a segment-boundary suffix (e.g. trap `/.env` matches
 /// `/app/.env`).
 fn honeypot_trap_matches(path: &str, trap_paths: &[String]) -> bool {
-    let trimmed = path.trim_end_matches('/');
+    let decoded = crate::normalize::decode_percent(path);
+    let normalized_path = crate::normalize::apply_transforms(
+        &decoded,
+        &[
+            crate::normalize::Transform::UrlDecode,
+            crate::normalize::Transform::NormalizePathWin,
+        ],
+    );
+    let cleaned = normalized_path.replace('\0', "");
+    let trimmed = cleaned.trim_end_matches('/');
     let normalized = if trimmed.is_empty() { "/" } else { trimmed };
     let path_lower = normalized.to_ascii_lowercase();
     trap_paths.iter().any(|trap| {
@@ -320,6 +331,17 @@ pub struct RequestCtx {
     pub request_origin: Option<String>,
     pub active_conn_tracked: bool,
     pub ja4h: Option<String>,
+    pub strip_auth_header: bool,
+    pub cache_status: Option<&'static str>,
+    pub cache_key: Option<String>,
+    pub cache_host: Option<String>,
+    pub cache_path: Option<String>,
+    pub cache_store_ttl: Option<u64>,
+    pub cache_store_status: u16,
+    pub cache_store_headers: Vec<(String, String)>,
+    pub cache_store_buf: Vec<u8>,
+    pub cache_store_active: bool,
+    pub cache_max_object_bytes: usize,
 }
 
 /// Joins all non-empty values for a repeated HTTP header using `", "` so
@@ -445,6 +467,8 @@ pub struct RwafProxy {
     alerts: Arc<AlertManager>,
     syslog: Arc<SyslogSink>,
     icap: Arc<IcapService>,
+    cache: Arc<ResponseCache>,
+    access_lists: Arc<ArcSwap<AccessListTable>>,
     web_upstream: SocketAddr,
 }
 
@@ -461,6 +485,8 @@ impl RwafProxy {
         alerts: Arc<AlertManager>,
         syslog: Arc<SyslogSink>,
         icap: Arc<IcapService>,
+        cache: Arc<ResponseCache>,
+        access_lists: Arc<ArcSwap<AccessListTable>>,
         web_upstream: SocketAddr,
     ) -> Self {
         Self {
@@ -474,6 +500,8 @@ impl RwafProxy {
             alerts,
             syslog,
             icap,
+            cache,
+            access_lists,
             web_upstream,
         }
     }
@@ -563,7 +591,25 @@ impl RwafProxy {
         }
         let max_body = usize::try_from(cfg.max_body_bytes).unwrap_or(usize::MAX);
         let mut too_large = false;
-        let body = if let Some(captured) = ctx.waf_pre_read_capture.take() {
+        let body = if let Some(mut captured) = ctx.waf_pre_read_capture.take() {
+            if session.retry_buffer_truncated() && captured.len() < max_body {
+                while captured.len() <= max_body {
+                    match session.read_request_body().await? {
+                        None => break,
+                        Some(chunk) => {
+                            let next_len = captured.len().saturating_add(chunk.len());
+                            captured.extend_from_slice(&chunk);
+                            if next_len > max_body {
+                                too_large = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !too_large {
+                    ctx.pre_read_replay = Some(captured.clone());
+                }
+            }
             captured
         } else if session.is_body_empty() {
             Vec::new()
@@ -1156,6 +1202,17 @@ impl ProxyHttp for RwafProxy {
             request_origin: None,
             active_conn_tracked: false,
             ja4h: None,
+            strip_auth_header: false,
+            cache_status: None,
+            cache_key: None,
+            cache_host: None,
+            cache_path: None,
+            cache_store_ttl: None,
+            cache_store_status: 0,
+            cache_store_headers: Vec::new(),
+            cache_store_buf: Vec::new(),
+            cache_store_active: false,
+            cache_max_object_bytes: 0,
         }
     }
 
@@ -1504,6 +1561,85 @@ impl ProxyHttp for RwafProxy {
                     return Ok(true);
                 }
                 HostType::Proxy => {
+                    let effective_list_id = ctx
+                        .selected_path_route
+                        .and_then(|idx| route.path_routes.get(idx))
+                        .and_then(|pr| pr.access_list_id.as_deref())
+                        .or(route.access_list_id.as_deref());
+                    if let Some(list_id) = effective_list_id {
+                        let auth_header = session
+                            .req_header()
+                            .headers
+                            .get("authorization")
+                            .and_then(|v| v.to_str().ok());
+                        match self
+                            .access_lists
+                            .load()
+                            .evaluate(list_id, client_ip, auth_header)
+                        {
+                            AccessDecision::Allow { strip_auth_header } => {
+                                ctx.strip_auth_header = strip_auth_header;
+                            }
+                            AccessDecision::DenyForbidden => {
+                                ctx.blocked = true;
+                                ctx.log_action = LogAction::Block;
+                                ctx.log_reason = "access_list_ip";
+                                ctx.block_status = Some(403);
+                                write_block_response(
+                                    session,
+                                    403,
+                                    "access_list_ip",
+                                    &ctx.request_id,
+                                )
+                                .await?;
+                                return Ok(true);
+                            }
+                            AccessDecision::ChallengeBasic { realm } => {
+                                ctx.blocked = true;
+                                ctx.log_action = LogAction::Block;
+                                ctx.log_reason = "access_list_auth";
+                                ctx.block_status = Some(401);
+                                let accept = session
+                                    .req_header()
+                                    .headers
+                                    .get("accept")
+                                    .and_then(|v| v.to_str().ok());
+                                let format = negotiate_format(accept);
+                                let (body, content_type) = build_block_response(
+                                    401,
+                                    "access_list_auth",
+                                    &ctx.request_id,
+                                    format,
+                                );
+                                let body_bytes = body.into_bytes();
+                                let mut header = ResponseHeader::build(401, None)?;
+                                header.insert_header(
+                                    "WWW-Authenticate",
+                                    format!("Basic realm=\"{realm}\""),
+                                )?;
+                                header.insert_header("Content-Type", content_type)?;
+                                header.insert_header(
+                                    "Content-Length",
+                                    body_bytes.len().to_string(),
+                                )?;
+                                header.insert_header("Cache-Control", "no-store")?;
+                                header.insert_header("X-Request-Id", ctx.request_id.as_str())?;
+                                if let Some(tp) = ctx.traceparent.as_deref() {
+                                    header.insert_header("traceparent", tp)?;
+                                }
+                                let sec = self.engine.security_headers();
+                                apply_security_headers(&mut header, &sec, ctx.is_https)?;
+                                session.set_keepalive(None);
+                                session
+                                    .write_response_header(Box::new(header), false)
+                                    .await?;
+                                session
+                                    .write_response_body(Some(Bytes::from(body_bytes)), true)
+                                    .await?;
+                                return Ok(true);
+                            }
+                        }
+                    }
                     if route.force_https && !ctx.is_https {
                         let clean_host = raw_host
                             .as_deref()
@@ -1993,6 +2129,102 @@ impl ProxyHttp for RwafProxy {
                 return Ok(true);
             }
         }
+        if !ctx.route_to_honeypot
+            && let Some(route) = ctx.host_route.as_ref().map(Arc::clone)
+            && route.host_type == HostType::Proxy
+        {
+            match self.cache.is_request_cacheable(
+                &ctx.method,
+                route.cache_enabled,
+                session.req_header(),
+            ) {
+                CacheCheck::Disabled => {}
+                CacheCheck::Bypass => {
+                    self.cache.record_bypass();
+                    ctx.cache_status = Some("BYPASS");
+                }
+                CacheCheck::Eligible => {
+                    let compression = self.engine.compression();
+                    let enc_bucket = if compression.enabled {
+                        let accept_enc = session
+                            .req_header()
+                            .headers
+                            .get("accept-encoding")
+                            .and_then(|v| v.to_str().ok());
+                        match negotiate_compression(accept_enc, &compression) {
+                            Some(crate::response::CompressionEncoding::Brotli) => "br",
+                            Some(crate::response::CompressionEncoding::Gzip) => "gzip",
+                            None => "identity",
+                        }
+                    } else {
+                        "identity"
+                    };
+                    let pq = session
+                        .req_header()
+                        .uri
+                        .path_and_query()
+                        .map(|p| p.as_str())
+                        .unwrap_or(req_path.as_str());
+                    let key = ResponseCache::make_key(&ctx.method, &host_key, pq, enc_bucket);
+                    if let Some((cached, age_secs)) = self.cache.get(&key) {
+                        let mut header = ResponseHeader::build(cached.status, None)?;
+                        for (name, value) in &cached.headers {
+                            let lower = name.to_ascii_lowercase();
+                            if matches!(
+                                lower.as_str(),
+                                "connection"
+                                    | "keep-alive"
+                                    | "transfer-encoding"
+                                    | "content-length"
+                                    | "x-rwaf-cache"
+                                    | "age"
+                                    | "x-request-id"
+                                    | "traceparent"
+                            ) {
+                                continue;
+                            }
+                            let _ = header.insert_header(name.clone(), value.as_str());
+                        }
+                        header.insert_header("Content-Length", cached.body.len().to_string())?;
+                        header.insert_header("X-Rwaf-Cache", "HIT")?;
+                        header.insert_header("Age", age_secs.to_string())?;
+                        header.insert_header("X-Request-Id", ctx.request_id.as_str())?;
+                        if let Some(tp) = ctx.traceparent.as_deref() {
+                            header.insert_header("traceparent", tp)?;
+                        }
+                        let sec = self.engine.security_headers();
+                        apply_security_headers(&mut header, &sec, ctx.is_https)?;
+                        apply_custom_response_headers(&mut header, &route.custom_headers)?;
+                        if route.cors.enabled
+                            && let Some(origin) = ctx.request_origin.as_deref()
+                            && let Some(allow_origin) = match_cors_origin(origin, &route.cors)
+                        {
+                            apply_cors_headers(&mut header, allow_origin, &route.cors, false)?;
+                        }
+                        ctx.blocked = true;
+                        ctx.log_action = LogAction::Allow;
+                        ctx.log_reason = "cache_hit";
+                        ctx.block_status = Some(cached.status);
+                        ctx.cache_status = Some("HIT");
+                        let is_head = ctx.method.eq_ignore_ascii_case("HEAD");
+                        session.set_keepalive(None);
+                        session
+                            .write_response_header(Box::new(header), is_head)
+                            .await?;
+                        if !is_head {
+                            session
+                                .write_response_body(Some(Bytes::from(cached.body)), true)
+                                .await?;
+                        }
+                        return Ok(true);
+                    }
+                    ctx.cache_status = Some("MISS");
+                    ctx.cache_key = Some(key);
+                    ctx.cache_host = Some(host_key.clone());
+                    ctx.cache_path = Some(req_path.clone());
+                }
+            }
+        }
         self.apply_icap_reqmod(session, ctx, allowlisted).await
     }
 
@@ -2349,8 +2581,13 @@ impl ProxyHttp for RwafProxy {
             }
             apply_custom_request_headers(upstream_request, &route.custom_headers)?;
         }
+        if ctx.strip_auth_header {
+            upstream_request.remove_header("authorization");
+        }
         if ctx.route_to_honeypot {
             upstream_request.insert_header("X-Rwaf-Honeypot", "1")?;
+        } else {
+            upstream_request.remove_header("x-rwaf-honeypot");
         }
         Ok(())
     }
@@ -2403,6 +2640,28 @@ impl ProxyHttp for RwafProxy {
                     status,
                     "client temporarily banned by brute-force protection"
                 );
+            }
+        }
+        if ctx.cache_key.is_some() && !ctx.blocked && !ctx.method.eq_ignore_ascii_case("HEAD") {
+            let host_ttl = ctx.host_route.as_ref().and_then(|r| r.cache_ttl_secs);
+            let cache_cfg = self.cache.settings();
+            let max_obj = usize::try_from(cache_cfg.max_object_bytes).unwrap_or(usize::MAX);
+            let content_len_ok = upstream_response
+                .headers
+                .get("content-length")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .is_none_or(|len| len <= cache_cfg.max_object_bytes);
+            if content_len_ok
+                && let Some(ttl) =
+                    self.cache
+                        .compute_response_ttl(status, upstream_response, host_ttl)
+            {
+                ctx.cache_store_ttl = Some(ttl);
+                ctx.cache_store_status = status;
+                ctx.cache_store_active = true;
+                ctx.cache_max_object_bytes = max_obj;
+                ctx.cache_store_buf.clear();
             }
         }
         if !cfg.enabled && !icap_respmod && !compression.enabled {
@@ -2709,7 +2968,7 @@ impl ProxyHttp for RwafProxy {
             return Ok(None);
         }
         if !ctx.response_inspect_active && ctx.response_decode.is_none() {
-            if let Some(encoder) = ctx.response_encode.as_mut() {
+            let mut out = if let Some(encoder) = ctx.response_encode.as_mut() {
                 let incoming = body.take();
                 let mut encoded = Vec::new();
                 if let Some(chunk) = incoming.as_ref() {
@@ -2718,12 +2977,43 @@ impl ProxyHttp for RwafProxy {
                 if end_of_stream && let Some(encoder) = ctx.response_encode.take() {
                     encoded.extend_from_slice(&encoder.finish());
                 }
-                *body = if encoded.is_empty() {
-                    None
+                encoded
+            } else {
+                body.take().map(|b| b.to_vec()).unwrap_or_default()
+            };
+            if ctx.cache_store_active {
+                if ctx.cache_store_buf.len().saturating_add(out.len()) <= ctx.cache_max_object_bytes
+                {
+                    ctx.cache_store_buf.extend_from_slice(&out);
                 } else {
-                    Some(Bytes::from(encoded))
-                };
+                    ctx.cache_store_active = false;
+                    ctx.cache_store_buf.clear();
+                }
+                if end_of_stream
+                    && ctx.cache_store_active
+                    && let (Some(key), Some(ttl)) =
+                        (ctx.cache_key.take(), ctx.cache_store_ttl.take())
+                {
+                    let mut headers = std::mem::take(&mut ctx.cache_store_headers);
+                    let data = std::mem::take(&mut ctx.cache_store_buf);
+                    headers.push(("Content-Length".to_string(), data.len().to_string()));
+                    let entry = CachedResponse::new(
+                        ctx.cache_store_status,
+                        headers,
+                        data,
+                        ctx.cache_host.take().unwrap_or_default(),
+                        ctx.cache_path.take().unwrap_or_default(),
+                        ttl,
+                    );
+                    self.cache.put(key, entry);
+                    ctx.cache_store_active = false;
+                }
             }
+            *body = if out.is_empty() {
+                None
+            } else {
+                Some(Bytes::from(std::mem::take(&mut out)))
+            };
             return Ok(None);
         }
         let cfg = self.engine.response_inspection();
@@ -2790,6 +3080,34 @@ impl ProxyHttp for RwafProxy {
             output.extend_from_slice(&encoder.finish());
         }
 
+        if ctx.cache_store_active {
+            if ctx.cache_store_buf.len().saturating_add(output.len()) <= ctx.cache_max_object_bytes
+            {
+                ctx.cache_store_buf.extend_from_slice(&output);
+            } else {
+                ctx.cache_store_active = false;
+                ctx.cache_store_buf.clear();
+            }
+            if end_of_stream
+                && ctx.cache_store_active
+                && let (Some(key), Some(ttl)) = (ctx.cache_key.take(), ctx.cache_store_ttl.take())
+            {
+                let mut headers = std::mem::take(&mut ctx.cache_store_headers);
+                let data = std::mem::take(&mut ctx.cache_store_buf);
+                headers.push(("Content-Length".to_string(), data.len().to_string()));
+                let entry = CachedResponse::new(
+                    ctx.cache_store_status,
+                    headers,
+                    data,
+                    ctx.cache_host.take().unwrap_or_default(),
+                    ctx.cache_path.take().unwrap_or_default(),
+                    ttl,
+                );
+                self.cache.put(key, entry);
+                ctx.cache_store_active = false;
+            }
+        }
+
         *body = if output.is_empty() {
             None
         } else {
@@ -2823,6 +3141,33 @@ impl ProxyHttp for RwafProxy {
             {
                 apply_cors_headers(upstream_response, allow_origin, &route.cors, false)?;
             }
+        }
+        if let Some(cache_status) = ctx.cache_status {
+            upstream_response.insert_header("X-Rwaf-Cache", cache_status)?;
+        }
+        if ctx.cache_store_active {
+            ctx.cache_store_headers = upstream_response
+                .headers
+                .iter()
+                .filter_map(|(name, value)| {
+                    let lower = name.as_str().to_ascii_lowercase();
+                    if matches!(
+                        lower.as_str(),
+                        "connection"
+                            | "keep-alive"
+                            | "transfer-encoding"
+                            | "content-length"
+                            | "x-rwaf-cache"
+                            | "age"
+                            | "x-request-id"
+                            | "traceparent"
+                    ) {
+                        return None;
+                    }
+                    let val = value.to_str().ok()?;
+                    Some((name.as_str().to_string(), val.to_string()))
+                })
+                .collect();
         }
         Ok(())
     }
@@ -2923,6 +3268,8 @@ mod tests {
             )),
             Arc::new(crate::syslog::SyslogSink::new()),
             Arc::new(crate::icap::IcapService::new()),
+            Arc::new(ResponseCache::new(&crate::state::CacheSettings::default())),
+            Arc::new(ArcSwap::from_pointee(AccessListTable::default())),
             "127.0.0.1:9001".parse().unwrap(),
         )
     }
@@ -3092,6 +3439,12 @@ mod tests {
         assert!(honeypot_trap_matches("/.env", &traps));
         assert!(honeypot_trap_matches("/.ENV/", &traps));
         assert!(honeypot_trap_matches("/app/.env", &traps));
+        assert!(honeypot_trap_matches("/%2eenv", &traps));
+        assert!(honeypot_trap_matches("/a/../.env", &traps));
+        assert!(honeypot_trap_matches("//.env", &traps));
+        assert!(honeypot_trap_matches("/%2e%2e/.env", &traps));
+        assert!(honeypot_trap_matches("/.env%00", &traps));
+        assert!(honeypot_trap_matches("/app/.env%00", &traps));
         assert!(honeypot_trap_matches("/WP-Login.php", &traps));
         assert!(honeypot_trap_matches("/sub/.git/config", &traps));
         assert!(!honeypot_trap_matches("/", &traps));
@@ -3142,6 +3495,9 @@ mod tests {
                     passive_fail_timeout_secs: None,
                     custom_headers: crate::state::CustomHeadersConfig::default(),
                     cors: crate::state::CorsConfig::default(),
+                    cache_enabled: None,
+                    cache_ttl_secs: None,
+                    access_list_id: None,
                 },
                 crate::state::ProxyHost {
                     id: "h2".to_string(),
@@ -3176,6 +3532,9 @@ mod tests {
                     passive_fail_timeout_secs: None,
                     custom_headers: crate::state::CustomHeadersConfig::default(),
                     cors: crate::state::CorsConfig::default(),
+                    cache_enabled: None,
+                    cache_ttl_secs: None,
+                    access_list_id: None,
                 },
             ],
             ..Default::default()
@@ -3337,6 +3696,9 @@ mod tests {
             passive_fail_timeout_secs: None,
             custom_headers: crate::state::CustomHeadersConfig::default(),
             cors: crate::state::CorsConfig::default(),
+            cache_enabled: None,
+            cache_ttl_secs: None,
+            access_list_id: None,
         };
         let state = crate::state::AppState {
             hosts: vec![h.clone()],
