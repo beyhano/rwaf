@@ -1,6 +1,17 @@
 # rwaf Roadmap
 
-Status as of v0.14.1 (2027-01-01).
+Status as of v0.14.2 (2027-01-01).
+
+## Completed in v0.14.2 — Built-in Honeypot Activity Capture & Live Inspector
+
+- [x] **Honeypot activity capture (`src/honeypot.rs`, `src/proxy.rs`,
+  `src/admin.rs`, `admin-ui/`):** bounded 500-event in-memory FIFO capture log
+  for the built-in decoy server with realistic POST feedback
+  (`DECOY_LOGIN_FAILED_HTML`), form-urlencoded and JSON credential extraction,
+  16 KiB read / 2 KiB sanitized payload preview, `ConnectInfo` peer IP
+  fallback, `X-Rwaf-Honeypot-Reason` forwarding and non-honeypot stripping,
+  `GET`/`DELETE /api/honeypot/events` (RBAC/CSRF/audit), live Honeypot
+  Activity UI with 5s auto-refresh, search, Inspect modal, and 31 TR/DE keys.
 
 ## Completed in v0.14.1 — Admin Console UX & Navigation Redesign
 

@@ -6449,7 +6449,7 @@
       ),
       el(
         "div",
-        { class: "panel-body" },
+        { class: "panel-body panel-pad" },
         el(
           "div",
           { class: "form-grid" },
@@ -6462,6 +6462,423 @@
       )
     );
     body.appendChild(statusPanel);
+
+    // ---- Honeypot Activity / Live Capture Log ----
+    function rawEl(tag, className, rawText) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      node.textContent = rawText != null ? String(rawText) : "";
+      return node;
+    }
+
+    const hpActivityCountBadge = badge("0 / 500", "neutral");
+    const hpAutoRefreshCb = el("input", { id: "hp-auto-refresh", type: "checkbox" });
+    hpAutoRefreshCb.checked = true;
+    const hpSearchInput = el("input", {
+      id: "hp-activity-search",
+      type: "search",
+      class: "hp-search-input",
+      placeholder: "Filter by IP, path, user-agent, payload, credential…",
+      spellcheck: false,
+    });
+    const hpStatsStrip = el("div", { class: "hp-stats-strip" });
+    const hpActivityBody = el("div", { class: "panel-body-flush" });
+    const hpClearBtn =
+      state.role !== "viewer"
+        ? el("button", {
+            type: "button",
+            class: "btn btn-small btn-danger-ghost",
+            text: "Clear",
+          })
+        : null;
+    let hpSearchTimer = null;
+    let hpPollTimer = null;
+
+    function openHoneypotEventModal(ev) {
+      const detailGrid = el("div", { class: "hp-detail-grid" });
+      const addDetail = (label, value) => {
+        detailGrid.appendChild(
+          el(
+            "div",
+            { class: "hp-detail-item" },
+            el("span", { class: "hp-detail-label", text: label }),
+            rawEl("span", "hp-detail-val", value || "—")
+          )
+        );
+      };
+      addDetail("Time", ev.timestamp_unix ? new Date(ev.timestamp_unix * 1000).toLocaleString() : "—");
+      addDetail("Client IP", ev.client_ip || "unknown");
+      addDetail("Host", ev.host || "—");
+      addDetail("Request ID", ev.request_id || "—");
+      addDetail("Trigger", ev.reason || "direct");
+      addDetail("Method", ev.method || "—");
+      addDetail("Path", ev.path || "—");
+      addDetail("Content-Type", ev.content_type || "—");
+      addDetail("User-Agent", ev.user_agent || "—");
+
+      const content = el("div", { class: "cmd-search-wrap" }, detailGrid);
+
+      if (ev.credentials && (ev.credentials.username || ev.credentials.password)) {
+        const credsBox = el(
+          "div",
+          { class: "hp-creds-box" },
+          el("h3", { text: "Captured credentials" }),
+          el(
+            "div",
+            { class: "hp-detail-grid" },
+            el(
+              "div",
+              { class: "hp-detail-item" },
+              el("span", { class: "hp-detail-label", text: "Username" }),
+              rawEl("span", "hp-detail-val", ev.credentials.username || "—")
+            ),
+            el(
+              "div",
+              { class: "hp-detail-item" },
+              el("span", { class: "hp-detail-label", text: "Password" }),
+              rawEl("span", "hp-detail-val", ev.credentials.password || "—")
+            )
+          )
+        );
+        content.appendChild(credsBox);
+      }
+
+      if (Array.isArray(ev.headers) && ev.headers.length) {
+        const hTable = el("table", { class: "data-table" });
+        const hBody = el("tbody");
+        for (const pair of ev.headers) {
+          if (!Array.isArray(pair) || pair.length < 2) continue;
+          const tr = document.createElement("tr");
+          tr.appendChild(rawEl("td", "mono", pair[0]));
+          tr.appendChild(rawEl("td", "mono", pair[1]));
+          hBody.appendChild(tr);
+        }
+        hTable.appendChild(
+          el(
+            "thead",
+            null,
+            el("tr", null, el("th", { text: "Header" }), el("th", { text: "Value" }))
+          )
+        );
+        hTable.appendChild(hBody);
+        content.appendChild(el("h3", { class: "sub-title", text: "Captured headers" }));
+        content.appendChild(el("div", { class: "table-wrap" }, hTable));
+      }
+
+      if (ev.body_preview || ev.body_truncated) {
+        const headRow = el(
+          "div",
+          { class: "section-head" },
+          el("h3", { class: "sub-title", text: "Captured payload" }),
+          badge(
+            ev.body_truncated
+              ? tf("{bytes} B (truncated)", { bytes: ev.body_size || 0 })
+              : tf("{bytes} B", { bytes: ev.body_size || 0 }),
+            ev.body_truncated ? "warn" : "neutral"
+          )
+        );
+        content.appendChild(headRow);
+        if (ev.body_preview) {
+          content.appendChild(rawEl("pre", "code-block mono", ev.body_preview));
+        } else {
+          content.appendChild(
+            el("p", {
+              class: "muted",
+              text: "Payload exceeded the capture buffer and was omitted.",
+            })
+          );
+        }
+      }
+
+      openModal({
+        title: "Honeypot event details",
+        bodyNode: content,
+        footer: (close) => [
+          el("button", {
+            type: "button",
+            class: "btn",
+            text: "Copy IP",
+            onclick: async () => {
+              try {
+                if (navigator.clipboard && ev.client_ip) {
+                  await navigator.clipboard.writeText(ev.client_ip);
+                  toast("IP copied.", "ok");
+                }
+              } catch (err) {
+                toast("Could not copy IP.", "error");
+              }
+            },
+          }),
+          el("button", {
+            type: "button",
+            class: "btn",
+            text: "Open in Logs",
+            onclick: () => {
+              close();
+              navigate("logs");
+            },
+          }),
+          el("button", { type: "button", class: "btn btn-primary", text: "Close", onclick: close }),
+        ],
+      });
+    }
+
+    function renderActivityStats(events, totalCaptured) {
+      clear(hpStatsStrip);
+      const uniqueIps = new Set();
+      let credCount = 0;
+      let postCount = 0;
+      for (const ev of events) {
+        if (ev.client_ip) uniqueIps.add(ev.client_ip);
+        if (ev.credentials && (ev.credentials.username || ev.credentials.password)) credCount += 1;
+        if (ev.method === "POST" || (ev.body_size || 0) > 0) postCount += 1;
+      }
+      hpStatsStrip.appendChild(
+        el(
+          "div",
+          { class: "stat-mini-grid" },
+          el(
+            "div",
+            { class: "stat-mini" },
+            el("span", { class: "stat-mini-label", text: "Captured events" }),
+            rawEl("span", "stat-mini-value", String(totalCaptured))
+          ),
+          el(
+            "div",
+            { class: "stat-mini" },
+            el("span", { class: "stat-mini-label", text: "Unique IPs" }),
+            rawEl("span", "stat-mini-value", String(uniqueIps.size))
+          ),
+          el(
+            "div",
+            { class: "stat-mini" },
+            el("span", { class: "stat-mini-label", text: "Credential attempts" }),
+            rawEl("span", "stat-mini-value", String(credCount))
+          ),
+          el(
+            "div",
+            { class: "stat-mini" },
+            el("span", { class: "stat-mini-label", text: "POST payloads" }),
+            rawEl("span", "stat-mini-value", String(postCount))
+          )
+        )
+      );
+    }
+
+    async function loadHoneypotEvents() {
+      if (seq !== state.renderSeq || !hpActivityBody.isConnected) return;
+      const q = hpSearchInput.value.trim();
+      const qs = new URLSearchParams({ limit: "100" });
+      if (q) qs.set("search", q);
+      try {
+        const res = await api(`/api/honeypot/events?${qs.toString()}`);
+        if (seq !== state.renderSeq || !hpActivityBody.isConnected) return;
+        const events = res && Array.isArray(res.events) ? res.events : [];
+        const totalCaptured = res && typeof res.total_captured === "number" ? res.total_captured : events.length;
+        const capacity = res && typeof res.capacity === "number" ? res.capacity : 500;
+        hpActivityCountBadge.textContent = `${totalCaptured} / ${capacity}`;
+        hpActivityCountBadge.className = `badge badge-${totalCaptured > 0 ? "warn" : "neutral"}`;
+        renderActivityStats(events, totalCaptured);
+
+        clear(hpActivityBody);
+        if (!events.length) {
+          hpActivityBody.appendChild(
+            el(
+              "div",
+              { class: "empty-state" },
+              el("span", { class: "empty-mark", "aria-hidden": "true", text: "HP" }),
+              el("p", { text: "No honeypot activity captured yet." }),
+              el("p", {
+                class: "muted",
+                text: "Requests routed to the built-in honeypot server appear here with paths, headers, payloads, and login attempts.",
+              })
+            )
+          );
+          return;
+        }
+
+        const table = el("table", { class: "data-table" });
+        table.appendChild(
+          el(
+            "thead",
+            null,
+            el(
+              "tr",
+              null,
+              el("th", { scope: "col", text: "Time" }),
+              el("th", { scope: "col", text: "Client IP" }),
+              el("th", { scope: "col", text: "Request" }),
+              el("th", { scope: "col", text: "Trigger / Credentials" }),
+              el("th", { scope: "col", text: "Payload / Agent" }),
+              el("th", { scope: "col", class: "col-actions", text: "Actions" })
+            )
+          )
+        );
+        const tbody = el("tbody");
+        for (const ev of events) {
+          const reqCell = el("td");
+          const reqTop = el("div", { class: "hp-cell-stack" });
+          reqTop.appendChild(rawEl("span", "badge badge-method", ev.method || "GET"));
+          reqTop.appendChild(rawEl("span", "mono", ev.path || "/"));
+          reqCell.appendChild(reqTop);
+          if (ev.host && ev.host !== "-") {
+            reqCell.appendChild(rawEl("span", "hp-sub-meta", ev.host));
+          }
+
+          const triggerCell = el("td");
+          const triggerStack = el("div", { class: "hp-cell-stack" });
+          triggerStack.appendChild(
+            rawEl(
+              "span",
+              `badge badge-${ev.reason === "honeypot_trap" ? "danger" : "honeypot"}`,
+              ev.reason || "direct"
+            )
+          );
+          if (ev.credentials && (ev.credentials.username || ev.credentials.password)) {
+            triggerStack.appendChild(badge("creds", "warn"));
+          }
+          triggerCell.appendChild(triggerStack);
+
+          const previewText = ev.credentials
+            ? `${ev.credentials.username || "—"} : ${ev.credentials.password || "—"}`
+            : ev.body_preview || ev.user_agent || "—";
+          const previewCell = el("td");
+          const previewNode = rawEl("span", "hp-cell-preview", previewText);
+          previewNode.title = previewText;
+          previewCell.appendChild(previewNode);
+
+          tbody.appendChild(
+            el(
+              "tr",
+              null,
+              rawEl(
+                "td",
+                "mono",
+                ev.timestamp_unix ? new Date(ev.timestamp_unix * 1000).toLocaleTimeString() : "—"
+              ),
+              rawEl("td", "mono", ev.client_ip || "unknown"),
+              reqCell,
+              triggerCell,
+              previewCell,
+              el(
+                "td",
+                { class: "col-actions" },
+                el("button", {
+                  type: "button",
+                  class: "btn btn-small",
+                  text: "Inspect",
+                  onclick: () => openHoneypotEventModal(ev),
+                })
+              )
+            )
+          );
+        }
+        table.appendChild(tbody);
+        hpActivityBody.appendChild(el("div", { class: "table-wrap" }, table));
+      } catch (err) {
+        if (seq !== state.renderSeq || err.status === 401 || !hpActivityBody.isConnected) return;
+        clear(hpActivityBody);
+        hpActivityBody.appendChild(
+          el("p", {
+            class: "field-error view-alert",
+            text: err.message || t("Failed to load honeypot events."),
+          })
+        );
+      }
+    }
+
+    if (hpClearBtn) {
+      hpClearBtn.addEventListener("click", async () => {
+        const ok = await confirmDialog({
+          title: "Clear honeypot activity",
+          message: "Remove all captured honeypot events from memory?",
+          confirmLabel: "Clear",
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          const res = await api("/api/honeypot/events", { method: "DELETE" });
+          toast(tf("Cleared {count} honeypot events.", { count: res.cleared || 0 }), "ok");
+          void loadHoneypotEvents();
+          void refreshStatus();
+        } catch (err) {
+          if (err.status !== 401) toast(err.message || t("Failed to clear honeypot events."), "error");
+        }
+      });
+    }
+
+    hpSearchInput.addEventListener("input", () => {
+      if (hpSearchTimer) window.clearTimeout(hpSearchTimer);
+      hpSearchTimer = window.setTimeout(() => {
+        void loadHoneypotEvents();
+      }, 250);
+    });
+
+    const hpRefreshEventsBtn = el("button", {
+      type: "button",
+      class: "btn btn-small",
+      text: "Refresh",
+      onclick: () => {
+        void loadHoneypotEvents();
+        void refreshStatus();
+      },
+    });
+
+    function scheduleHpPoll() {
+      if (hpPollTimer) {
+        window.clearInterval(hpPollTimer);
+        hpPollTimer = null;
+      }
+      if (!hpAutoRefreshCb.checked) return;
+      hpPollTimer = window.setInterval(() => {
+        if (seq !== state.renderSeq || !hpActivityBody.isConnected) {
+          window.clearInterval(hpPollTimer);
+          hpPollTimer = null;
+          return;
+        }
+        void loadHoneypotEvents();
+        void refreshStatus();
+      }, 5000);
+    }
+    hpAutoRefreshCb.addEventListener("change", scheduleHpPoll);
+
+    const activityPanel = el(
+      "section",
+      { class: "panel", "aria-labelledby": "hp-activity-title" },
+      el(
+        "div",
+        { class: "panel-head" },
+        el(
+          "div",
+          null,
+          el("p", { class: "eyebrow", text: "Live capture" }),
+          el("h2", { id: "hp-activity-title", text: "Honeypot activity" })
+        ),
+        el(
+          "div",
+          { class: "row-actions" },
+          hpActivityCountBadge,
+          hpRefreshEventsBtn,
+          hpClearBtn
+        )
+      ),
+      el(
+        "div",
+        { class: "hp-toolbar" },
+        hpSearchInput,
+        el(
+          "label",
+          { class: "log-auto-refresh", for: "hp-auto-refresh" },
+          hpAutoRefreshCb,
+          el("span", { text: "Auto-refresh" })
+        )
+      ),
+      hpStatsStrip,
+      hpActivityBody
+    );
+    body.appendChild(activityPanel);
+    void loadHoneypotEvents();
+    scheduleHpPoll();
 
     const hpEnabledCheckbox = el("input", { id: "hp-enabled", type: "checkbox" });
     hpEnabledCheckbox.checked = Boolean(hpCfg.enabled);

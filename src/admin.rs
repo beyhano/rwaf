@@ -2372,6 +2372,50 @@ async fn honeypot_status(
     Ok(Json(state.runtime.honeypot.status()))
 }
 
+#[derive(Deserialize)]
+struct HoneypotEventsQuery {
+    limit: Option<usize>,
+    search: Option<String>,
+}
+
+async fn list_honeypot_events(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    Query(query): Query<HoneypotEventsQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&state, &headers)?;
+    let limit = query
+        .limit
+        .unwrap_or(100)
+        .clamp(1, crate::honeypot::MAX_CAPTURED_EVENTS);
+    let (events, total_captured) = state
+        .runtime
+        .honeypot
+        .events(limit, query.search.as_deref());
+    let status = state.runtime.honeypot.status();
+    Ok(Json(json!({
+        "events": events,
+        "total_captured": total_captured,
+        "total_hits": status.hits,
+        "capacity": crate::honeypot::MAX_CAPTURED_EVENTS,
+    })))
+}
+
+async fn clear_honeypot_events(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (_, session) = require_admin_mutation(&state, &headers)?;
+    let cleared = state.runtime.honeypot.clear_events();
+    state.audit.record(
+        &session.username,
+        "honeypot.events.clear",
+        "honeypot",
+        format!("cleared {cleared} events"),
+    );
+    Ok(Json(json!({ "cleared": cleared })))
+}
+
 async fn get_ip_feed_status(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
@@ -2977,6 +3021,10 @@ pub fn router(state: Arc<AdminState>) -> axum::Router {
             )),
         )
         .route("/api/honeypot/status", get(honeypot_status))
+        .route(
+            "/api/honeypot/events",
+            get(list_honeypot_events).delete(clear_honeypot_events),
+        )
         .route(
             "/api/acme/settings",
             get(get_acme_settings).put(update_acme_settings),
@@ -6088,7 +6136,165 @@ mod tests {
         assert_eq!(body["running"], false);
         assert_eq!(body["listen"], "127.0.0.1:9999");
         assert_eq!(body["hits"], 0);
+        assert_eq!(body["captured_events"], 0);
         assert!(body.get("error").is_none_or(|v| v.is_null()));
+    }
+
+    #[tokio::test]
+    async fn honeypot_events_endpoint_lists_filters_and_clears_with_rbac_and_csrf() {
+        let app = TestApp::new("honeypot-events");
+        let (status, _, _) = send(
+            &app.app,
+            Method::GET,
+            "/api/honeypot/events",
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        app.runtime
+            .honeypot
+            .record_event(crate::honeypot::HoneypotEvent {
+                id: 0,
+                timestamp_unix: 1_700_000_010,
+                client_ip: "203.0.113.9".to_string(),
+                host: "app.example.com".to_string(),
+                method: "POST".to_string(),
+                path: "/wp-login.php".to_string(),
+                user_agent: Some("sqlmap/1.7".to_string()),
+                content_type: Some("application/x-www-form-urlencoded".to_string()),
+                request_id: Some("req-abc".to_string()),
+                reason: Some("honeypot_trap".to_string()),
+                headers: vec![("referer".to_string(), "http://evil.test".to_string())],
+                body_preview: Some("username=admin&password=pw".to_string()),
+                body_size: 26,
+                body_truncated: false,
+                credentials: Some(crate::honeypot::CapturedCredentials {
+                    username: Some("admin".to_string()),
+                    password: Some("pw".to_string()),
+                }),
+            });
+
+        let (admin_cookie, admin_csrf) = app.authenticated().await;
+        let (status, _, body) = send(
+            &app.app,
+            Method::GET,
+            "/api/honeypot/events?limit=50",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["total_captured"], 1);
+        assert_eq!(body["total_hits"], 1);
+        assert_eq!(body["capacity"], crate::honeypot::MAX_CAPTURED_EVENTS);
+        assert_eq!(body["events"][0]["client_ip"], "203.0.113.9");
+        assert_eq!(body["events"][0]["credentials"]["username"], "admin");
+
+        // Search filter matches and excludes.
+        let (status, _, hit) = send(
+            &app.app,
+            Method::GET,
+            "/api/honeypot/events?search=sqlmap",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(hit["events"].as_array().map(Vec::len), Some(1));
+
+        let (status, _, miss) = send(
+            &app.app,
+            Method::GET,
+            "/api/honeypot/events?search=nope-no-match",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(miss["events"].as_array().map(Vec::len), Some(0));
+        assert_eq!(miss["total_captured"], 1);
+
+        // Missing CSRF must be rejected on DELETE.
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/honeypot/events",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // Create viewer and verify DELETE is forbidden.
+        let (st, _, _) = send(
+            &app.app,
+            Method::POST,
+            "/api/users",
+            Some(json!({ "username": "viewer_hp", "password": "password123", "role": "viewer" })),
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let (st, v_cookie_opt, v_body) = send(
+            &app.app,
+            Method::POST,
+            "/api/login",
+            Some(json!({ "username": "viewer_hp", "password": "password123" })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let v_cookie = v_cookie_opt.unwrap();
+        let v_csrf = v_body["csrf_token"].as_str().unwrap().to_string();
+        let (status, _, _) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/honeypot/events",
+            None,
+            Some(&v_cookie),
+            Some(&v_csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // Admin DELETE clears events and records audit entry.
+        let (status, _, cleared) = send(
+            &app.app,
+            Method::DELETE,
+            "/api/honeypot/events",
+            None,
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cleared["cleared"], 1);
+        assert_eq!(app.runtime.honeypot.status().captured_events, 0);
+
+        let (status, _, audit) = send(
+            &app.app,
+            Method::GET,
+            "/api/audit",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(audit["entries"].as_array().is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|e| e["action"] == "honeypot.events.clear")
+        }));
     }
 
     #[tokio::test]

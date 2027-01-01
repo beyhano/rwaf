@@ -2586,8 +2586,15 @@ impl ProxyHttp for RwafProxy {
         }
         if ctx.route_to_honeypot {
             upstream_request.insert_header("X-Rwaf-Honeypot", "1")?;
+            let reason = if ctx.log_reason.is_empty() {
+                "honeypot"
+            } else {
+                ctx.log_reason
+            };
+            upstream_request.insert_header("X-Rwaf-Honeypot-Reason", reason)?;
         } else {
             upstream_request.remove_header("x-rwaf-honeypot");
+            upstream_request.remove_header("x-rwaf-honeypot-reason");
         }
         Ok(())
     }

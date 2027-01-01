@@ -4,6 +4,38 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.14.2] - 2027-01-01
+
+### Added
+
+- **Built-in honeypot activity capture (`src/honeypot.rs`):** added a bounded
+  500-event in-memory FIFO log (`HoneypotEvent`, `CapturedCredentials`) and
+  `captured_events` count on `HoneypotServerStatus`. `POST` submissions now
+  return `DECOY_LOGIN_FAILED_HTML` (*"Invalid username or password."*, HTTP
+  `200 OK`, `"Internal Portal"`). Extracts form-urlencoded and JSON
+  credentials, interesting headers, `request_id`, trigger reason, bounded
+  payload previews (16 KiB read cap / 2 KiB sanitized preview), and direct
+  peer IP via `ConnectInfo<SocketAddr>`.
+- **Trigger reason forwarding (`src/proxy.rs`):** forwarded
+  `X-Rwaf-Honeypot-Reason` on honeypot-routed requests and stripped both
+  `x-rwaf-honeypot` and `x-rwaf-honeypot-reason` on real backend requests.
+- **Honeypot events admin API (`src/admin.rs`):** added
+  `GET /api/honeypot/events?limit=...&search=...` (`Viewer+`) and
+  `DELETE /api/honeypot/events` (`Operator+`, CSRF-protected, audit entry
+  `honeypot.events.clear`).
+- **Live Honeypot Activity UI & inspector modal (`admin-ui/`):** added a
+  searchable activity table, live summary counters, 5-second auto-refresh,
+  clear button (hidden for `viewer`), and **Inspect** modal (metadata grid,
+  highlighted captured credentials box, headers table, payload preview, Copy
+  IP, Open in Logs). All attacker-controlled values are rendered strictly via
+  raw `.textContent` (no `innerHTML`, no `t()`). Added 31 new EN/TR/DE
+  translations in `admin-ui/i18n.js`.
+
+### Changed
+
+- **Release housekeeping:** version bumped to `0.14.2` across `Cargo.toml`,
+  `Cargo.lock`, `README.md` (`323 tests`), `install.sh`, and `roadmap.md`.
+
 ## [0.14.1] - 2027-01-01
 
 ### Added
