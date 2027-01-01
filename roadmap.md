@@ -1,6 +1,18 @@
 # rwaf Roadmap
 
-Status as of v0.14.0 (2027-01-01).
+Status as of v0.14.1 (2027-01-01).
+
+## Completed in v0.14.1 — Admin Console UX & Navigation Redesign
+
+- [x] **Admin console redesign (`admin-ui/`):** collapsible grouped sidebar
+  navigation (`Overview`, `Traffic & Routing`, `Edge Security`,
+  `Configuration`) with inline SVG icons, persisted desktop collapse, mobile
+  drawer, live host/certificate counts, slim topbar with breadcrumb,
+  `Ctrl+K`/`⌘K` Quick Jump command palette, 6-tab hash-routed Settings with a
+  sticky dirty-aware Save bar and auto-tab switch on validation error,
+  clickable Dashboard stat cards, Cache mini stat grid, TR/DE translations, and
+  4 UI bug fixes (`splitLines` scope, `toast` tone, `openModal`
+  `content`/`onConfirm`/close button, Admin Users RBAC badge tone).
 
 ## Completed in v0.14.0 — Faz 4, HTTP Cache, Access Lists, RBAC, DNS-01 ACME & Honeypot Hardening
 

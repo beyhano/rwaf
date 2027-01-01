@@ -4,6 +4,47 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.14.1] - 2027-01-01
+
+### Added
+
+- **Collapsible grouped sidebar and mobile drawer:** replaced the horizontal
+  top navigation with 4 grouped sections (`Overview`, `Traffic & Routing`,
+  `Edge Security`, `Configuration`), inline 16×16 SVG icons, persisted desktop
+  collapse state (`localStorage`), off-canvas mobile drawer, live
+  host/certificate count badges, and an engine status/version footer pill
+  (`admin-ui/index.html`, `admin-ui/styles.css`, `admin-ui/app.js`).
+- **Slim topbar and `Ctrl+K` / `⌘K` Quick Jump command palette:** added a
+  breadcrumb header, user/role badge chip, and keyboard-navigable command
+  palette filtering across active-language labels to jump directly to any view
+  or Settings panel.
+- **Tabbed Settings with sticky dirty-aware Save bar:** split Settings into 6
+  hash-routed tabs (`#settings/waf`, `#settings/protection`, `#settings/http`,
+  `#settings/tls`, `#settings/integrations`, `#settings/system`), moved IP
+  access lists into `Access & Protection`, added a sticky Save bar showing
+  unsaved changes, and automatically switched tabs when validation fails on a
+  hidden field.
+- **Interactive Dashboard and Cache cards:** turned Dashboard stat cards into
+  clickable shortcuts and rendered Cache statistics as a mini stat grid.
+- **Translations:** added 62 new EN/TR/DE strings in `admin-ui/i18n.js`.
+
+### Fixed
+
+- **Access Lists modal helper:** hoisted `splitLines` to top-level scope and
+  removed duplicate local definitions so creating/editing access lists never
+  hits a `ReferenceError` (`admin-ui/app.js`).
+- **Toast tone mapping:** normalized `toast(..., "success")` to `"ok"` so
+  success toasts display the proper green accent.
+- **Modal API consistency:** updated `openModal` to accept `content` as an
+  alias for `bodyNode`, added a header `×` close button, and auto-built
+  Cancel/Confirm footer actions when `onConfirm` is provided.
+- **RBAC role badges and visual polish:** fixed Admin Users role badge tones
+  (`admin`: `ok`, `operator`: `info`, `viewer`: `neutral`), converted
+  `cacheSection` from `<fieldset>/<legend>` to `<section>/<h3>`, and rendered
+  an `.empty-state` block when no access lists exist.
+- **Release housekeeping:** version bumped to `0.14.1` across `Cargo.toml`,
+  `Cargo.lock`, `README.md`, `install.sh`, and `roadmap.md`.
+
 ## [0.14.0] - 2027-01-01
 
 ### Added

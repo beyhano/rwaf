@@ -68,6 +68,8 @@
     applyStaticI18n();
     syncLanguageSelectors();
     if (dom.shell && !dom.shell.hidden) {
+      applySidebarCollapsed(dom.shell.classList.contains("sidebar-collapsed"));
+      if (dom.roleBadge) dom.roleBadge.textContent = t(state.role || "admin");
       navigate(state.view);
     } else if (dom.auth && !dom.auth.hidden) {
       showAuth(state.authMode);
@@ -105,6 +107,7 @@
     role: "admin",
     version: "",
     view: "dashboard",
+    settingsTab: "waf",
     renderSeq: 0,
     hosts: [],
     certs: [],
@@ -112,6 +115,30 @@
     lang: detectLanguage(),
     authMode: "login",
   };
+
+  const VIEW_META = {
+    dashboard: { group: "Overview", label: "Dashboard" },
+    logs: { group: "Overview", label: "Logs" },
+    hosts: { group: "Traffic & Routing", label: "Proxy Hosts" },
+    "load-balancing": { group: "Traffic & Routing", label: "Load Balancing" },
+    "health-checks": { group: "Traffic & Routing", label: "Health Checks" },
+    pooling: { group: "Traffic & Routing", label: "Connection Pooling" },
+    "rate-limit": { group: "Edge Security", label: "Rate Limiting" },
+    honeypot: { group: "Edge Security", label: "Honeypot" },
+    certificates: { group: "Edge Security", label: "SSL Certificates" },
+    settings: { group: "Configuration", label: "Settings" },
+  };
+
+  const SETTINGS_TABS = [
+    { id: "waf", label: "WAF & Rules" },
+    { id: "protection", label: "Access & Protection" },
+    { id: "http", label: "HTTP & Cache" },
+    { id: "tls", label: "TLS & ACME" },
+    { id: "integrations", label: "Integrations" },
+    { id: "system", label: "System & RBAC" },
+  ];
+
+  const SETTINGS_TAB_IDS = SETTINGS_TABS.map((item) => item.id);
 
   const dom = {
     boot: document.getElementById("boot-screen"),
@@ -126,8 +153,17 @@
     setupValidation: document.getElementById("setup-validation"),
     loginForm: document.getElementById("login-form"),
     shell: document.getElementById("shell"),
+    sidebar: document.getElementById("sidebar"),
+    sidebarBackdrop: document.getElementById("sidebar-backdrop"),
+    sidebarOpenBtn: document.getElementById("sidebar-open-btn"),
+    sidebarCloseBtn: document.getElementById("sidebar-close-btn"),
+    sidebarCollapseBtn: document.getElementById("sidebar-collapse-btn"),
+    topbarGroup: document.getElementById("topbar-group"),
+    topbarView: document.getElementById("topbar-view"),
+    cmdPaletteBtn: document.getElementById("cmd-palette-btn"),
     versionLabel: document.getElementById("version-label"),
     userLabel: document.getElementById("user-label"),
+    roleBadge: document.getElementById("role-badge"),
     logoutBtn: document.getElementById("logout-btn"),
     viewRoot: document.getElementById("view-root"),
     toastRegion: document.getElementById("toast-region"),
@@ -246,6 +282,13 @@
       .filter(Boolean);
   }
 
+  function splitLines(value) {
+    return String(value || "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
   function badge(text, tone) {
     return el("span", { class: `badge badge-${tone || "neutral"}`, text: text });
   }
@@ -268,7 +311,7 @@
   /* ---------- Toasts ---------- */
 
   function toast(message, kind) {
-    const tone = kind || "info";
+    const tone = kind === "success" ? "ok" : kind || "info";
     const mark = tone === "error" ? "!" : tone === "ok" ? "OK" : "i";
     const node = el(
       "div",
@@ -383,8 +426,20 @@
       "aria-labelledby": titleId,
       tabindex: "-1",
     });
-    const head = el("div", { class: "modal-head" }, el("h2", { id: titleId, class: "modal-title", text: t(options.title) }));
-    const bodyEl = el("div", { class: "modal-body" }, options.bodyNode);
+    const bodyContent = options.bodyNode || options.content || null;
+    const closeBtn = el("button", {
+      type: "button",
+      class: "icon-btn modal-close",
+      "aria-label": "Close",
+      text: "×",
+    });
+    const head = el(
+      "div",
+      { class: "modal-head" },
+      el("h2", { id: titleId, class: "modal-title", text: t(options.title) }),
+      closeBtn
+    );
+    const bodyEl = el("div", { class: "modal-body" }, bodyContent);
     const footEl = el("div", { class: "modal-foot" });
     dialog.append(head, bodyEl, footEl);
     overlay.appendChild(dialog);
@@ -410,6 +465,7 @@
         previousFocus.focus();
       }
     }
+    closeBtn.addEventListener("click", close);
 
     function focusables() {
       return Array.from(
@@ -448,8 +504,39 @@
       if (event.target === overlay) close();
     });
 
-    const footerNodes = typeof options.footer === "function" ? options.footer(close) : options.footer || [];
-    appendChildren(footEl, footerNodes);
+    let footerNodes = [];
+    if (typeof options.footer === "function") {
+      footerNodes = options.footer(close);
+    } else if (Array.isArray(options.footer)) {
+      footerNodes = options.footer;
+    } else if (typeof options.onConfirm === "function") {
+      const confirmLabel = t(options.confirmText || options.confirmLabel || "Confirm");
+      const cancelBtn = el("button", { type: "button", class: "btn", text: "Cancel", onclick: close });
+      const confirmBtn = el("button", {
+        type: "button",
+        class: options.danger ? "btn btn-danger" : "btn btn-primary",
+        text: confirmLabel,
+        onclick: async () => {
+          setPending(confirmBtn, true, "Saving…", confirmLabel);
+          cancelBtn.disabled = true;
+          try {
+            const result = await options.onConfirm(close);
+            if (result !== false) close();
+          } finally {
+            if (!closed) {
+              cancelBtn.disabled = false;
+              setPending(confirmBtn, false, "Saving…", confirmLabel);
+            }
+          }
+        },
+      });
+      footerNodes = [cancelBtn, confirmBtn];
+    }
+    if (footerNodes.length) {
+      appendChildren(footEl, footerNodes);
+    } else {
+      footEl.hidden = true;
+    }
 
     activeModal = { dialog: dialog, close: close };
     const autofocus = dialog.querySelector("[data-autofocus]");
@@ -535,7 +622,12 @@
     dom.boot.hidden = true;
     dom.auth.hidden = true;
     dom.shell.hidden = false;
-    dom.userLabel.textContent = `${state.username || "admin"} (${state.role || "admin"})`;
+    dom.userLabel.textContent = state.username || "admin";
+    const role = state.role || "admin";
+    if (dom.roleBadge) {
+      dom.roleBadge.textContent = t(role);
+      dom.roleBadge.className = `badge badge-${role === "admin" ? "ok" : role === "operator" ? "info" : "neutral"}`;
+    }
   }
 
   function bindAuthForms() {
@@ -641,31 +733,267 @@
 
   /* ---------- Navigation ---------- */
 
-  function updateNav(view) {
-    document.querySelectorAll(".nav-item").forEach((btn) => {
-      if (btn.dataset.view === view) btn.setAttribute("aria-current", "page");
-      else btn.removeAttribute("aria-current");
+  function parseRouteHash(rawHash) {
+    const cleaned = String(rawHash || "").replace(/^#/, "").trim();
+    if (!cleaned) return { view: "", settingsTab: "" };
+    const [viewPart, tabPart] = cleaned.split("/");
+    return {
+      view: viewPart || "",
+      settingsTab: tabPart && SETTINGS_TAB_IDS.includes(tabPart) ? tabPart : "",
+    };
+  }
+
+  function updateNavCounts(counts) {
+    if (!counts) return;
+    for (const key of ["hosts", "certificates"]) {
+      if (typeof counts[key] !== "number") continue;
+      const badgeNode = document.querySelector(`[data-nav-count="${key}"]`);
+      if (!badgeNode) continue;
+      if (counts[key] > 0) {
+        badgeNode.textContent = String(counts[key]);
+        badgeNode.hidden = false;
+      } else {
+        badgeNode.textContent = "";
+        badgeNode.hidden = true;
+      }
+    }
+  }
+
+  function closeMobileSidebar() {
+    if (dom.sidebar) dom.sidebar.classList.remove("open");
+    if (dom.sidebarBackdrop) dom.sidebarBackdrop.hidden = true;
+  }
+
+  function openMobileSidebar() {
+    if (dom.sidebar) dom.sidebar.classList.add("open");
+    if (dom.sidebarBackdrop) dom.sidebarBackdrop.hidden = false;
+    if (dom.sidebarCloseBtn) dom.sidebarCloseBtn.focus();
+  }
+
+  function applySidebarCollapsed(collapsed) {
+    if (!dom.shell) return;
+    dom.shell.classList.toggle("sidebar-collapsed", Boolean(collapsed));
+    if (dom.sidebarCollapseBtn) {
+      dom.sidebarCollapseBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      const label = t(collapsed ? "Expand sidebar" : "Collapse sidebar");
+      dom.sidebarCollapseBtn.setAttribute("aria-label", label);
+      dom.sidebarCollapseBtn.setAttribute("title", label);
+    }
+  }
+
+  function initSidebar() {
+    let savedCollapsed = false;
+    try {
+      savedCollapsed = localStorage.getItem("rwaf.sidebarCollapsed") === "1";
+    } catch (err) {
+      /* storage may be unavailable */
+    }
+    applySidebarCollapsed(savedCollapsed);
+    if (dom.sidebarCollapseBtn) {
+      dom.sidebarCollapseBtn.addEventListener("click", () => {
+        const next = !dom.shell.classList.contains("sidebar-collapsed");
+        applySidebarCollapsed(next);
+        try {
+          localStorage.setItem("rwaf.sidebarCollapsed", next ? "1" : "0");
+        } catch (err) {
+          /* storage may be unavailable */
+        }
+      });
+    }
+    if (dom.sidebarOpenBtn) {
+      dom.sidebarOpenBtn.addEventListener("click", openMobileSidebar);
+    }
+    if (dom.sidebarCloseBtn) {
+      dom.sidebarCloseBtn.addEventListener("click", closeMobileSidebar);
+    }
+    if (dom.sidebarBackdrop) {
+      dom.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+    }
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && dom.sidebar && dom.sidebar.classList.contains("open")) {
+        closeMobileSidebar();
+      }
     });
   }
 
-  function navigate(view, opts) {
-    const allowed = [
-      "dashboard",
-      "hosts",
-      "load-balancing",
-      "health-checks",
-      "pooling",
-      "rate-limit",
-      "honeypot",
-      "certificates",
-      "logs",
-      "settings",
+  function updateNav(view) {
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+      const btnView = btn.dataset.view;
+      if (btnView === view) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+      const meta = VIEW_META[btnView];
+      if (meta) btn.setAttribute("title", t(meta.label));
+    });
+    const meta = VIEW_META[view] || VIEW_META.dashboard;
+    if (dom.topbarGroup) dom.topbarGroup.textContent = t(meta.group);
+    if (dom.topbarView) dom.topbarView.textContent = t(meta.label);
+    document.title = `${t(meta.label)} · ${t("rwaf — Admin Console")}`;
+  }
+
+  function openCommandPalette() {
+    if (!state.authenticated || activeModal) return;
+    const destinations = [
+      ...Object.entries(VIEW_META)
+        .filter(([view]) => view !== "settings")
+        .map(([view, meta]) => ({
+          label: meta.label,
+          group: meta.group,
+          keywords: `${view} ${meta.label} ${meta.group}`,
+          action: () => navigate(view),
+        })),
+      ...SETTINGS_TABS.map((tab) => ({
+        label: tab.label,
+        group: "Settings",
+        keywords: `settings ${tab.id} ${tab.label}`,
+        action: () => navigate("settings", { settingsTab: tab.id }),
+      })),
+      {
+        label: "WAF dry-run rule tester",
+        group: "Settings / WAF & Rules",
+        keywords: "waf test dry run simulator",
+        action: () => navigate("settings", { settingsTab: "waf", scrollTo: "ops-tools-title" }),
+      },
+      {
+        label: "Access Lists",
+        group: "Settings / Access & Protection",
+        keywords: "acl access list basic auth ip allow deny",
+        action: () => navigate("settings", { settingsTab: "protection", scrollTo: "acl-panel-title" }),
+      },
+      {
+        label: "Cache statistics",
+        group: "Settings / HTTP & Cache",
+        keywords: "cache purge stats http",
+        action: () => navigate("settings", { settingsTab: "http", scrollTo: "cache-panel-title" }),
+      },
+      {
+        label: "Config backup & restore",
+        group: "Settings / System & RBAC",
+        keywords: "backup restore json export import",
+        action: () => navigate("settings", { settingsTab: "system", scrollTo: "br-panel-title" }),
+      },
+      {
+        label: "Admin audit log",
+        group: "Settings / System & RBAC",
+        keywords: "audit log history",
+        action: () => navigate("settings", { settingsTab: "system", scrollTo: "audit-panel-title" }),
+      },
     ];
-    const target = allowed.includes(view) ? view : "dashboard";
-    state.view = target;
-    if (!(opts && opts.fromHash) && window.location.hash !== `#${target}`) {
-      window.location.hash = `#${target}`;
+    if (state.role === "admin") {
+      destinations.push({
+        label: "Admin Users (RBAC)",
+        group: "Settings / System & RBAC",
+        keywords: "users rbac roles viewer operator admin",
+        action: () => navigate("settings", { settingsTab: "system", scrollTo: "users-panel-title" }),
+      });
     }
+
+    const searchInput = el("input", {
+      type: "text",
+      class: "cmd-input",
+      placeholder: "Jump to page or setting…",
+      "aria-label": "Jump to page or setting…",
+      "data-autofocus": true,
+      spellcheck: false,
+    });
+    const listNode = el("div", { class: "cmd-list", role: "listbox" });
+    let filtered = destinations.slice();
+    let activeIdx = 0;
+
+    let closePalette = () => {};
+    function runItem(item) {
+      if (!item) return;
+      closePalette();
+      item.action();
+    }
+
+    function renderItems() {
+      clear(listNode);
+      if (!filtered.length) {
+        listNode.appendChild(el("p", { class: "cmd-empty", text: "No matching destinations." }));
+        return;
+      }
+      if (activeIdx >= filtered.length) activeIdx = 0;
+      filtered.forEach((item, idx) => {
+        const btn = el(
+          "button",
+          {
+            type: "button",
+            role: "option",
+            class: `cmd-item${idx === activeIdx ? " active" : ""}`,
+            "aria-selected": idx === activeIdx ? "true" : "false",
+            onclick: () => runItem(item),
+          },
+          el("span", { text: t(item.label) }),
+          el("span", { class: "cmd-item-group", text: t(item.group) })
+        );
+        listNode.appendChild(btn);
+      });
+      const activeEl = listNode.children[activeIdx];
+      if (activeEl && typeof activeEl.scrollIntoView === "function") {
+        activeEl.scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    searchInput.addEventListener("input", () => {
+      const q = searchInput.value.trim().toLowerCase();
+      filtered = destinations.filter((item) => {
+        if (!q) return true;
+        const hay = `${item.keywords} ${t(item.label)} ${t(item.group)}`.toLowerCase();
+        return hay.includes(q);
+      });
+      activeIdx = 0;
+      renderItems();
+    });
+
+    searchInput.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (filtered.length) {
+          activeIdx = (activeIdx + 1) % filtered.length;
+          renderItems();
+        }
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (filtered.length) {
+          activeIdx = (activeIdx - 1 + filtered.length) % filtered.length;
+          renderItems();
+        }
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        if (filtered[activeIdx]) runItem(filtered[activeIdx]);
+      }
+    });
+
+    renderItems();
+    const wrap = el(
+      "div",
+      { class: "cmd-search-wrap" },
+      searchInput,
+      listNode,
+      el("p", { class: "cmd-hint", text: "Navigate with ↑↓ · Enter to open · Esc to close" })
+    );
+    const modal = openModal({ title: "Quick jump", bodyNode: wrap });
+    closePalette = modal.close;
+  }
+
+  function navigate(view, opts) {
+    const allowed = Object.keys(VIEW_META);
+    const parsed = typeof view === "string" ? parseRouteHash(view) : { view: "", settingsTab: "" };
+    const target = allowed.includes(parsed.view) ? parsed.view : "dashboard";
+    const requestedTab =
+      (opts && opts.settingsTab && SETTINGS_TAB_IDS.includes(opts.settingsTab)
+        ? opts.settingsTab
+        : parsed.settingsTab) || "";
+    if (target === "settings" && requestedTab) {
+      state.settingsTab = requestedTab;
+    }
+    state.view = target;
+    const targetHash =
+      target === "settings" ? `#settings/${state.settingsTab || "waf"}` : `#${target}`;
+    if (!(opts && opts.fromHash) && window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+    closeMobileSidebar();
     updateNav(target);
     closeActiveModal();
     const seq = ++state.renderSeq;
@@ -682,7 +1010,7 @@
     else if (target === "honeypot") renderHoneypot(mount, seq);
     else if (target === "certificates") renderCertificates(mount, seq);
     else if (target === "logs") renderLogs(mount, seq);
-    else renderSettings(mount, seq);
+    else renderSettings(mount, seq, { scrollTo: opts && opts.scrollTo });
     if (main) main.focus({ preventScroll: true });
   }
 
@@ -692,11 +1020,27 @@
         if (btn.dataset.view) navigate(btn.dataset.view);
       });
     });
+    if (dom.cmdPaletteBtn) {
+      dom.cmdPaletteBtn.addEventListener("click", openCommandPalette);
+    }
+    document.addEventListener("keydown", (event) => {
+      if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === "k") {
+        if (!state.authenticated || activeModal) return;
+        event.preventDefault();
+        openCommandPalette();
+      }
+    });
     window.addEventListener("hashchange", () => {
       if (!state.authenticated) return;
-      const hashView = window.location.hash.replace(/^#/, "");
-      if (hashView && hashView !== state.view) {
-        navigate(hashView, { fromHash: true });
+      const parsed = parseRouteHash(window.location.hash);
+      if (!parsed.view) return;
+      const sameView = parsed.view === state.view;
+      const sameTab =
+        parsed.view !== "settings" ||
+        !parsed.settingsTab ||
+        parsed.settingsTab === state.settingsTab;
+      if (!sameView || !sameTab) {
+        navigate(window.location.hash, { fromHash: true });
       }
     });
   }
@@ -741,10 +1085,18 @@
     );
   }
 
-  function statCard(label, value, note, tone) {
+  function statCard(label, value, note, tone, onClick) {
+    const tag = typeof onClick === "function" ? "button" : "div";
+    const attrs = {
+      class: `stat-card${tone ? ` stat-${tone}` : ""}${onClick ? " stat-card-link" : ""}`,
+    };
+    if (onClick) {
+      attrs.type = "button";
+      attrs.onclick = onClick;
+    }
     return el(
-      "div",
-      { class: `stat-card${tone ? ` stat-${tone}` : ""}` },
+      tag,
+      attrs,
       el("span", { class: "stat-label", text: label }),
       el("span", { class: "stat-value", text: value }),
       el("span", { class: "stat-note", text: note })
@@ -1095,6 +1447,10 @@
     const recentAttackEntries =
       recentBlocks && Array.isArray(recentBlocks.entries) ? recentBlocks.entries : [];
     state.certs = certList;
+    updateNavCounts({
+      hosts: status && typeof status.hosts === "number" ? status.hosts : undefined,
+      certificates: status && typeof status.certificates === "number" ? status.certificates : certList.length,
+    });
     const nowMs = Date.now();
     const expiring = certList
       .filter(
@@ -1109,35 +1465,47 @@
       el(
         "div",
         { class: "stat-grid" },
-        statCard("Proxy hosts", String(status && status.hosts != null ? status.hosts : 0), "routes on the edge"),
+        statCard(
+          "Proxy hosts",
+          String(status && status.hosts != null ? status.hosts : 0),
+          "routes on the edge",
+          "",
+          () => navigate("hosts")
+        ),
         statCard(
           "Certificates",
           String(status && status.certificates != null ? status.certificates : 0),
-          "stored TLS records"
+          "stored TLS records",
+          "",
+          () => navigate("certificates")
         ),
         statCard(
           tf("Expiring ≤ {days} days", { days: EXPIRY_SOON_DAYS }),
           String(expiring.length),
           expiring.length ? "action recommended" : "all clear",
-          expiring.length ? "warn" : "ok"
+          expiring.length ? "warn" : "ok",
+          () => navigate("certificates")
         ),
         statCard(
           "Total requests",
           String(status && status.total_requests != null ? status.total_requests : 0),
           "all traffic logged",
-          "info"
+          "info",
+          () => navigate("logs")
         ),
         statCard(
           "Blocked requests",
           String(status && status.blocked_requests != null ? status.blocked_requests : 0),
           "403 / 429 / 413",
-          status && status.blocked_requests > 0 ? "danger" : "ok"
+          status && status.blocked_requests > 0 ? "danger" : "ok",
+          () => navigate("logs")
         ),
         statCard(
           "Monitored requests",
           String(status && status.monitored_requests != null ? status.monitored_requests : 0),
           "log only",
-          "info"
+          "info",
+          () => navigate("logs")
         ),
         statCard(
           "Dropped log / syslog",
@@ -3721,6 +4089,7 @@
       const certs = Array.isArray(certData) ? certData : [];
       state.hosts = hosts;
       state.certs = certs;
+      updateNavCounts({ hosts: hosts.length, certificates: certs.length });
       clear(listBody);
       if (!hosts.length) {
         listBody.appendChild(
@@ -4118,6 +4487,7 @@
       if (seq !== state.renderSeq) return;
       const list = Array.isArray(certs) ? certs : [];
       state.certs = list;
+      updateNavCounts({ certificates: list.length });
       clear(listBody);
       if (!list.length) {
         listBody.appendChild(
@@ -6322,11 +6692,6 @@
           return;
         }
       }
-      const splitLines = (value) =>
-        value
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean);
       const hpTrapPaths = splitLines(hpTrapPathsInput.value);
       if (hpTrapPaths.length > 64) {
         setFieldError(errorNode, "Honeypot trap paths must be at most 64 entries.");
@@ -6395,7 +6760,7 @@
 
   /* ---------- Settings ---------- */
 
-  function buildSettingsForm(settings, acme, feedStatuses) {
+  function buildSettingsForm(settings, acme, feedStatuses, onTabRequest) {
     const rate = settings && settings.rate_limit ? settings.rate_limit : {};
     const form = el("form", { class: "panel settings-form", novalidate: true });
     form.appendChild(
@@ -6518,7 +6883,7 @@
 
     const trafficSection = el(
       "section",
-      { class: "form-section", "aria-labelledby": "set-traffic-title" },
+      { class: "form-section", "aria-labelledby": "set-traffic-title", "data-settings-tab": "waf" },
       el("h3", { id: "set-traffic-title", text: "Traffic controls" }),
       el(
         "div",
@@ -6548,7 +6913,14 @@
           bodyInspectInput,
           "Inspect up to N bytes of JSON/form/text request bodies (default 65536 = 64 KiB, max 10 MiB). Leave empty to disable."
         )
-      ),
+      )
+    );
+    body.appendChild(trafficSection);
+
+    const ipListsSection = el(
+      "section",
+      { class: "form-section", "aria-labelledby": "set-ip-lists-title", "data-settings-tab": "protection" },
+      el("h3", { id: "set-ip-lists-title", text: "IP access lists" }),
       field(
         "Blacklisted IPs / CIDRs",
         blacklistInput,
@@ -6569,7 +6941,7 @@
         )
       )
     );
-    body.appendChild(trafficSection);
+    body.appendChild(ipListsSection);
 
     const feedEntries = [];
     const feedStatusById = new Map();
@@ -7405,9 +7777,9 @@
       value: String(cacheCfg.max_ttl_secs ?? 3600),
     });
     const cacheSection = el(
-      "fieldset",
-      { class: "form-section" },
-      el("legend", { text: "HTTP Response Cache" }),
+      "section",
+      { class: "form-section", "aria-labelledby": "set-cache-title", "data-settings-tab": "http" },
+      el("h3", { id: "set-cache-title", text: "HTTP Response Cache" }),
       checkboxField(
         "Enable HTTP response cache",
         cacheEnabledCheckbox,
@@ -8122,13 +8494,61 @@
     );
     body.appendChild(rulesSection);
 
+    const sectionTabs = [
+      [ipFeedsSection, "protection"],
+      [securityHeadersSection, "http"],
+      [geoipSection, "protection"],
+      [challengeSection, "protection"],
+      [bodyModeSection, "waf"],
+      [requestHeadersSection, "http"],
+      [responseProtectionSection, "http"],
+      [compressionSection, "http"],
+      [cacheSection, "http"],
+      [fingerprintSection, "protection"],
+      [acmeSection, "tls"],
+      [alertingSection, "integrations"],
+      [syslogSection, "integrations"],
+      [icapSection, "integrations"],
+      [rulesSection, "waf"],
+    ];
+    for (const [sec, tabId] of sectionTabs) {
+      if (sec) sec.dataset.settingsTab = tabId;
+    }
+
     const errorNode = el("p", { class: "field-error", role: "alert", hidden: true });
     const successNode = el("div", { class: "alert alert-ok", role: "status", hidden: true });
+    const dirtyText = el("span", { text: "All changes saved" });
+    const dirtyIndicator = el(
+      "span",
+      { class: "dirty-indicator", role: "status", "aria-live": "polite" },
+      el("span", { class: "dirty-dot", "aria-hidden": "true" }),
+      dirtyText
+    );
     const saveBtn = el("button", { type: "submit", class: "btn btn-primary", text: "Save settings" });
-    const revertBtn = el("button", { type: "button", class: "btn", text: "Revert changes", onclick: () => navigate("settings") });
-    body.appendChild(errorNode);
-    body.appendChild(successNode);
-    body.appendChild(el("div", { class: "form-actions" }, revertBtn, saveBtn));
+    const revertBtn = el("button", {
+      type: "button",
+      class: "btn",
+      text: "Revert changes",
+      onclick: () => navigate("settings", { settingsTab: state.settingsTab }),
+    });
+    const saveBar = el(
+      "div",
+      { class: "settings-save-bar" },
+      errorNode,
+      successNode,
+      el(
+        "div",
+        { class: "settings-save-row" },
+        dirtyIndicator,
+        el("div", { class: "settings-save-actions" }, revertBtn, saveBtn)
+      )
+    );
+    form.appendChild(saveBar);
+
+    function setDirty(dirty) {
+      form.classList.toggle("is-dirty", Boolean(dirty));
+      dirtyText.textContent = t(dirty ? "Unsaved changes" : "All changes saved");
+    }
 
     function hideFeedback() {
       if (!successNode.hidden) {
@@ -8137,8 +8557,35 @@
       }
     }
 
+    function failValidation(message, control) {
+      if (control && typeof control.closest === "function") {
+        const section = control.closest("[data-settings-tab]");
+        if (section && section.dataset.settingsTab && typeof onTabRequest === "function") {
+          onTabRequest(section.dataset.settingsTab);
+        }
+      }
+      setFieldError(errorNode, message);
+      if (control && typeof control.focus === "function") {
+        control.focus();
+      }
+    }
+
     form.addEventListener("input", () => {
       hideFeedback();
+      setDirty(true);
+    });
+    form.addEventListener("change", () => {
+      hideFeedback();
+      setDirty(true);
+    });
+    form.addEventListener("click", (event) => {
+      if (event.target && event.target.closest("button") && event.target.closest(".form-section")) {
+        const btn = event.target.closest("button");
+        if (btn.type !== "submit" && (btn.textContent === t("Remove") || btn.textContent === t("Add rule") || btn.textContent === t("Add IP feed"))) {
+          hideFeedback();
+          setDirty(true);
+        }
+      }
     });
 
     function collectRules() {
@@ -8167,14 +8614,12 @@
       }
       const threshold = Number(thresholdInput.value.trim());
       if (!thresholdInput.value.trim() || !Number.isInteger(threshold) || threshold < 1) {
-        setFieldError(errorNode, "Anomaly threshold must be a positive integer.");
-        thresholdInput.focus();
+        failValidation("Anomaly threshold must be a positive integer.", thresholdInput);
         return;
       }
       const paranoiaLevel = Number(paranoiaLevelInput.value.trim());
       if (!paranoiaLevelInput.value.trim() || !Number.isInteger(paranoiaLevel) || paranoiaLevel < 1 || paranoiaLevel > 4) {
-        setFieldError(errorNode, "Paranoia level must be an integer between 1 and 4.");
-        paranoiaLevelInput.focus();
+        failValidation("Paranoia level must be an integer between 1 and 4.", paranoiaLevelInput);
         return;
       }
       let uriRps = null;
@@ -8204,8 +8649,7 @@
       if (maxBodyInput.value.trim() !== "") {
         maxBodyBytes = Number(maxBodyInput.value.trim());
         if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1) {
-          setFieldError(errorNode, "Max request body must be a positive integer or left empty.");
-          maxBodyInput.focus();
+          failValidation("Max request body must be a positive integer or left empty.", maxBodyInput);
           return;
         }
       }
@@ -8213,8 +8657,7 @@
       if (bodyInspectInput.value.trim() !== "") {
         bodyInspectBytes = Number(bodyInspectInput.value.trim());
         if (!Number.isInteger(bodyInspectBytes) || bodyInspectBytes < 1 || bodyInspectBytes > 10485760) {
-          setFieldError(errorNode, "Body inspection limit must be between 1 and 10485760 bytes or left empty.");
-          bodyInspectInput.focus();
+          failValidation("Body inspection limit must be between 1 and 10485760 bytes or left empty.", bodyInspectInput);
           return;
         }
       }
@@ -8222,8 +8665,7 @@
         const val = input.value.trim();
         if (val === "") return null;
         if (/[\r\n]/.test(val)) {
-          setFieldError(errorNode, "Header value must not contain CR or LF characters.");
-          input.focus();
+          failValidation("Header value must not contain CR or LF characters.", input);
           return undefined;
         }
         return val;
@@ -8241,11 +8683,10 @@
         const items = parseList(input.value).map((code) => code.toUpperCase());
         for (const code of items) {
           if (!/^[A-Z]{2}$/.test(code)) {
-            setFieldError(
-              errorNode,
-              tf("Country code '{code}' must be 2 ASCII letters (e.g. TR, US, DE).", { code: code })
+            failValidation(
+              tf("Country code '{code}' must be 2 ASCII letters (e.g. TR, US, DE).", { code: code }),
+              input
             );
-            input.focus();
             return null;
           }
         }
@@ -8260,22 +8701,19 @@
 
       const chalDiff = Number(chalDiffInput.value.trim());
       if (!chalDiffInput.value.trim() || !Number.isInteger(chalDiff) || chalDiff < 8 || chalDiff > 24) {
-        setFieldError(errorNode, "Challenge difficulty must be an integer between 8 and 24.");
-        chalDiffInput.focus();
+        failValidation("Challenge difficulty must be an integer between 8 and 24.", chalDiffInput);
         return;
       }
       const chalTtl = Number(chalTtlInput.value.trim());
       if (!chalTtlInput.value.trim() || !Number.isInteger(chalTtl) || chalTtl < 60 || chalTtl > 86400) {
-        setFieldError(errorNode, "Challenge cookie TTL must be an integer between 60 and 86400.");
-        chalTtlInput.focus();
+        failValidation("Challenge cookie TTL must be an integer between 60 and 86400.", chalTtlInput);
         return;
       }
       let chalScore = null;
       if (chalScoreInput.value.trim() !== "") {
         chalScore = Number(chalScoreInput.value.trim());
         if (!Number.isInteger(chalScore) || chalScore < 1) {
-          setFieldError(errorNode, "Challenge score threshold must be a positive integer or left empty.");
-          chalScoreInput.focus();
+          failValidation("Challenge score threshold must be a positive integer or left empty.", chalScoreInput);
           return;
         }
       }
@@ -8287,35 +8725,31 @@
         Boolean(chalSecretKey) || (hasSavedChallengeSecret && !chalClearSecret);
       if (chalEnabledCheckbox.checked && chalProvider !== "pow") {
         if (!chalSiteKey || /\s/.test(chalSiteKey)) {
-          setFieldError(errorNode, "Challenge site key is required for CAPTCHA providers.");
-          chalSiteKeyInput.focus();
+          failValidation("Challenge site key is required for CAPTCHA providers.", chalSiteKeyInput);
           return;
         }
         if (!effectiveHasChalSecret || /\s/.test(chalSecretKey)) {
-          setFieldError(errorNode, "Challenge secret key is required for CAPTCHA providers.");
-          chalSecretKeyInput.focus();
+          failValidation("Challenge secret key is required for CAPTCHA providers.", chalSecretKeyInput);
           return;
         }
       }
       const parsedGlobalBi = validateBodyInspectionInputs(biExcludedInput, biTypesInput, errorNode);
-      if (!parsedGlobalBi) return;
+      if (!parsedGlobalBi) {
+        if (typeof onTabRequest === "function") onTabRequest("waf");
+        return;
+      }
       let rules;
       try {
         rules = collectRules();
       } catch (err) {
+        if (typeof onTabRequest === "function") onTabRequest("waf");
         setFieldError(errorNode, err.message);
         return;
       }
-      const splitLines = (value) =>
-        value
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean);
       const stripHeaders = splitLines(rhStripInput.value);
       for (const h of stripHeaders) {
         if (!/^[A-Za-z0-9_-]+$/.test(h)) {
-          setFieldError(errorNode, "Invalid header name in request header cleanup list.");
-          rhStripInput.focus();
+          failValidation("Invalid header name in request header cleanup list.", rhStripInput);
           return;
         }
       }
@@ -8323,16 +8757,14 @@
       if (rpMaxInput.value.trim() !== "") {
         rpMaxBytes = Number(rpMaxInput.value.trim());
         if (!Number.isInteger(rpMaxBytes) || rpMaxBytes < 1024 || rpMaxBytes > 5242880) {
-          setFieldError(errorNode, "Response inspection limit must be between 1024 and 5242880 bytes.");
-          rpMaxInput.focus();
+          failValidation("Response inspection limit must be between 1024 and 5242880 bytes.", rpMaxInput);
           return;
         }
       }
       const rpTypes = splitLines(rpTypesInput.value);
       for (const ct of rpTypes) {
         if (!/^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+*-]*$/.test(ct)) {
-          setFieldError(errorNode, "Invalid content type in response inspection list.");
-          rpTypesInput.focus();
+          failValidation("Invalid content type in response inspection list.", rpTypesInput);
           return;
         }
       }
@@ -8340,8 +8772,7 @@
       for (const line of splitLines(rpCustomInput.value)) {
         const parts = line.split("|").map((p) => p.trim());
         if (parts.length < 3 || !parts[0] || !parts[1] || !parts.slice(2).join("|").trim()) {
-          setFieldError(errorNode, "Custom leak rule must be in 'id | name | regex' format.");
-          rpCustomInput.focus();
+          failValidation("Custom leak rule must be in 'id | name | regex' format.", rpCustomInput);
           return;
         }
         rpCustomRules.push({
@@ -8357,15 +8788,13 @@
       const compMinRaw = compMinBytesInput.value.trim();
       const compMinBytes = compMinRaw === "" ? 1024 : Number(compMinRaw);
       if (!Number.isInteger(compMinBytes) || compMinBytes < 0) {
-        setFieldError(errorNode, "Compression minimum size must be a non-negative integer.");
-        compMinBytesInput.focus();
+        failValidation("Compression minimum size must be a non-negative integer.", compMinBytesInput);
         return;
       }
       const compTypes = splitLines(compTypesInput.value);
       for (const ct of compTypes) {
         if (!/^[A-Za-z0-9.+-]+\/[A-Za-z0-9.+*-]*$/.test(ct)) {
-          setFieldError(errorNode, "Invalid content type in compression list.");
-          compTypesInput.focus();
+          failValidation("Invalid content type in compression list.", compTypesInput);
           return;
         }
       }
@@ -8376,24 +8805,21 @@
         (acmeEmail.length > 254 ||
           !/^[^\s@]+@[^\s@]+$/.test(acmeEmail))
       ) {
-        setFieldError(errorNode, "ACME email must be a valid email address.");
-        acmeEmailInput.focus();
+        failValidation("ACME email must be a valid email address.", acmeEmailInput);
         return;
       }
       if (
         acmeDirectory &&
         (!/^https?:\/\/\S+$/.test(acmeDirectory) || /[\r\n]/.test(acmeDirectory))
       ) {
-        setFieldError(
-          errorNode,
-          "ACME directory URL must start with http:// or https:// and contain no whitespace."
+        failValidation(
+          "ACME directory URL must start with http:// or https:// and contain no whitespace.",
+          acmeDirectoryInput
         );
-        acmeDirectoryInput.focus();
         return;
       }
       if (acmeDirectory && !acmeEmail) {
-        setFieldError(errorNode, "ACME email is required when a directory URL is set.");
-        acmeEmailInput.focus();
+        failValidation("ACME email is required when a directory URL is set.", acmeEmailInput);
         return;
       }
       const alEnabled = alEnabledCheckbox.checked;
@@ -8405,25 +8831,27 @@
       const effectiveHasWebhook = Boolean(alWebhook) || (hasSavedWebhook && !alClearWebhook);
       const effectiveHasToken = Boolean(alToken) || (hasSavedTgToken && !alClearToken);
       if (alWebhook && (!/^https?:\/\/\S+$/.test(alWebhook) || /[\r\n]/.test(alWebhook))) {
-        setFieldError(errorNode, "Webhook URL must start with http:// or https:// and contain no whitespace.");
-        alWebhookInput.focus();
+        failValidation("Webhook URL must start with http:// or https:// and contain no whitespace.", alWebhookInput);
         return;
       }
       if (effectiveHasToken || alChat) {
         if (!effectiveHasToken || !alChat) {
-          setFieldError(errorNode, "Both Telegram bot token and chat ID are required.");
-          (effectiveHasToken ? alTgChatInput : alTgTokenInput).focus();
+          failValidation(
+            "Both Telegram bot token and chat ID are required.",
+            effectiveHasToken ? alTgChatInput : alTgTokenInput
+          );
           return;
         }
         if (/\s/.test(alToken) || /\s/.test(alChat)) {
-          setFieldError(errorNode, "Telegram bot token and chat ID must not contain whitespace.");
-          (alToken ? alTgTokenInput : alTgChatInput).focus();
+          failValidation(
+            "Telegram bot token and chat ID must not contain whitespace.",
+            alToken ? alTgTokenInput : alTgChatInput
+          );
           return;
         }
       }
       if (alEnabled && !alWebhook && !(alToken && alChat)) {
-        setFieldError(errorNode, "Enable alerting requires a webhook URL or Telegram bot token and chat ID.");
-        alWebhookInput.focus();
+        failValidation("Enable alerting requires a webhook URL or Telegram bot token and chat ID.", alWebhookInput);
         return;
       }
       const parseAlertInt = (input, min, max, fallback, label) => {
@@ -8431,8 +8859,7 @@
         if (raw === "") return fallback;
         const num = Number(raw);
         if (!Number.isInteger(num) || num < min || num > max) {
-          setFieldError(errorNode, tf("{label} must be an integer between {min} and {max}.", { label: label, min: min, max: max }));
-          input.focus();
+          failValidation(tf("{label} must be an integer between {min} and {max}.", { label: label, min: min, max: max }), input);
           return undefined;
         }
         return num;
@@ -8446,8 +8873,7 @@
       const alReasons = splitLines(alReasonsInput.value).map((reason) => reason.toLowerCase());
       for (const reason of alReasons) {
         if (!/^[a-z0-9_-]{1,64}$/.test(reason)) {
-          setFieldError(errorNode, "Invalid reason in watched reasons list.");
-          alReasonsInput.focus();
+          failValidation("Invalid reason in watched reasons list.", alReasonsInput);
           return;
         }
       }
@@ -8459,13 +8885,11 @@
       const icapTimeout = Number(icapTimeoutInput.value.trim());
       const icapMaxBody = Number(icapMaxBodyInput.value.trim());
       if (!icapHost || icapHost.length > 255 || /\s/.test(icapHost)) {
-        setFieldError(errorNode, "ICAP host must be a non-empty hostname or IP without whitespace.");
-        icapHostInput.focus();
+        failValidation("ICAP host must be a non-empty hostname or IP without whitespace.", icapHostInput);
         return;
       }
       if (!icapPortRaw || !Number.isInteger(icapPort) || icapPort < 1 || icapPort > 65535) {
-        setFieldError(errorNode, "ICAP port must be an integer between 1 and 65535.");
-        icapPortInput.focus();
+        failValidation("ICAP port must be an integer between 1 and 65535.", icapPortInput);
         return;
       }
       for (const [label, value, input] of [
@@ -8473,22 +8897,19 @@
         ["RESPMOD service path", icapRespmod, icapRespmodInput],
       ]) {
         if (!value.startsWith("/") || value.length > 256 || /\s/.test(value)) {
-          setFieldError(
-            errorNode,
-            `${label} must start with '/' and contain no whitespace.`
+          failValidation(
+            `${label} must start with '/' and contain no whitespace.`,
+            input
           );
-          input.focus();
           return;
         }
       }
       if (!Number.isInteger(icapTimeout) || icapTimeout < 100 || icapTimeout > 60000) {
-        setFieldError(errorNode, "ICAP timeout must be an integer between 100 and 60000 ms.");
-        icapTimeoutInput.focus();
+        failValidation("ICAP timeout must be an integer between 100 and 60000 ms.", icapTimeoutInput);
         return;
       }
       if (!Number.isInteger(icapMaxBody) || icapMaxBody < 1024 || icapMaxBody > 67108864) {
-        setFieldError(errorNode, "ICAP max body must be between 1024 and 67108864 bytes.");
-        icapMaxBodyInput.focus();
+        failValidation("ICAP max body must be between 1024 and 67108864 bytes.", icapMaxBodyInput);
         return;
       }
       const syHost = syHostInput.value.trim();
@@ -8496,18 +8917,15 @@
       const syPort = Number(syPortRaw);
       const syAppName = syAppNameInput.value.trim();
       if (!syHost || syHost.length > 255 || /\s/.test(syHost)) {
-        setFieldError(errorNode, "Syslog host must be a non-empty hostname or IP without whitespace.");
-        syHostInput.focus();
+        failValidation("Syslog host must be a non-empty hostname or IP without whitespace.", syHostInput);
         return;
       }
       if (!syPortRaw || !Number.isInteger(syPort) || syPort < 1 || syPort > 65535) {
-        setFieldError(errorNode, "Syslog port must be an integer between 1 and 65535.");
-        syPortInput.focus();
+        failValidation("Syslog port must be an integer between 1 and 65535.", syPortInput);
         return;
       }
       if (!/^[A-Za-z0-9_.-]{1,48}$/.test(syAppName)) {
-        setFieldError(errorNode, "Syslog app name must be 1-48 ASCII letters, digits, '.', '_' or '-'.");
-        syAppNameInput.focus();
+        failValidation("Syslog app name must be 1-48 ASCII letters, digits, '.', '_' or '-'.", syAppNameInput);
         return;
       }
       const ipFeeds = [];
@@ -8517,24 +8935,21 @@
         const refreshRaw = entry.refreshInput.value.trim();
         const refreshHours = Number(refreshRaw === "" ? "6" : refreshRaw);
         if (!name) {
-          setFieldError(errorNode, "IP feed name is required.");
-          entry.nameInput.focus();
+          failValidation("IP feed name is required.", entry.nameInput);
           return;
         }
         if (!/^https?:\/\/\S+$/.test(url) || /[\r\n]/.test(url)) {
-          setFieldError(
-            errorNode,
-            "IP feed URL must start with http:// or https:// and contain no whitespace."
+          failValidation(
+            "IP feed URL must start with http:// or https:// and contain no whitespace.",
+            entry.urlInput
           );
-          entry.urlInput.focus();
           return;
         }
         if (!Number.isInteger(refreshHours) || refreshHours < 1 || refreshHours > 168) {
-          setFieldError(
-            errorNode,
-            "IP feed refresh hours must be an integer between 1 and 168."
+          failValidation(
+            "IP feed refresh hours must be an integer between 1 and 168.",
+            entry.refreshInput
           );
-          entry.refreshInput.focus();
           return;
         }
         ipFeeds.push({
@@ -8718,6 +9133,7 @@
         }
         savedFeedIds.clear();
         for (const feed of ipFeeds) savedFeedIds.add(feed.id);
+        setDirty(false);
         successNode.textContent = t("Settings saved and applied live.");
         successNode.hidden = false;
         toast("Settings saved and applied.", "ok");
@@ -8731,7 +9147,7 @@
     return form;
   }
 
-  async function renderSettings(mount, seq) {
+  async function renderSettings(mount, seq, opts) {
     mount.appendChild(
       pageHeader(
         "Policy",
@@ -8764,16 +9180,57 @@
     if (seq !== state.renderSeq) return;
     state.settings = settings;
     clear(body);
-    body.appendChild(
-      buildSettingsForm(
-        settings,
-        acme,
-        feedStatus && Array.isArray(feedStatus.feeds) ? feedStatus.feeds : []
-      )
+
+    const tabButtons = new Map();
+    const tabBar = el("div", { class: "settings-tabs", role: "tablist", "aria-label": "Settings" });
+    for (const tab of SETTINGS_TABS) {
+      const btn = el("button", {
+        type: "button",
+        role: "tab",
+        class: "settings-tab",
+        "data-tab-id": tab.id,
+        "aria-selected": "false",
+        text: tab.label,
+        onclick: () => setSettingsTab(tab.id),
+      });
+      tabButtons.set(tab.id, btn);
+      tabBar.appendChild(btn);
+    }
+    body.appendChild(tabBar);
+
+    const settingsForm = buildSettingsForm(
+      settings,
+      acme,
+      feedStatus && Array.isArray(feedStatus.feeds) ? feedStatus.feeds : [],
+      (tabId) => setSettingsTab(tabId)
     );
+    body.appendChild(settingsForm);
+
+    function setSettingsTab(tabId, tabOpts) {
+      const active = SETTINGS_TAB_IDS.includes(tabId) ? tabId : "waf";
+      state.settingsTab = active;
+      for (const [id, btn] of tabButtons.entries()) {
+        btn.setAttribute("aria-selected", id === active ? "true" : "false");
+      }
+      settingsForm.hidden = active === "system";
+      settingsForm.querySelectorAll("[data-settings-tab]").forEach((node) => {
+        node.hidden = node.dataset.settingsTab !== active;
+      });
+      body.querySelectorAll(":scope > [data-settings-tab]").forEach((node) => {
+        node.hidden = node.dataset.settingsTab !== active;
+      });
+      const nextHash = `#settings/${active}`;
+      if (!(tabOpts && tabOpts.silentHash) && window.location.hash !== nextHash) {
+        window.location.hash = nextHash;
+      }
+    }
 
     // ---- Operations & Security tools (Faz 3) ----
-    const opsPanel = el("section", { class: "panel", "aria-labelledby": "ops-tools-title" });
+    const opsPanel = el("section", {
+      class: "panel",
+      "aria-labelledby": "ops-tools-title",
+      "data-settings-tab": "waf",
+    });
     opsPanel.appendChild(
       el(
         "div",
@@ -8870,7 +9327,11 @@
     body.appendChild(opsPanel);
 
     // Change admin password
-    const pwPanel = el("section", { class: "panel", "aria-labelledby": "pw-panel-title" });
+    const pwPanel = el("section", {
+      class: "panel",
+      "aria-labelledby": "pw-panel-title",
+      "data-settings-tab": "system",
+    });
     pwPanel.appendChild(
       el("div", { class: "panel-head" }, el("div", null, el("h2", { id: "pw-panel-title", text: "Change admin password" })))
     );
@@ -8918,7 +9379,11 @@
     body.appendChild(pwPanel);
 
     // Config backup & restore
-    const brPanel = el("section", { class: "panel", "aria-labelledby": "br-panel-title" });
+    const brPanel = el("section", {
+      class: "panel",
+      "aria-labelledby": "br-panel-title",
+      "data-settings-tab": "system",
+    });
     brPanel.appendChild(
       el("div", { class: "panel-head" }, el("div", null, el("h2", { id: "br-panel-title", text: "Config backup & restore" })))
     );
@@ -8994,7 +9459,11 @@
     body.appendChild(brPanel);
 
     // Admin audit log
-    const auditPanel = el("section", { class: "panel", "aria-labelledby": "audit-panel-title" });
+    const auditPanel = el("section", {
+      class: "panel",
+      "aria-labelledby": "audit-panel-title",
+      "data-settings-tab": "system",
+    });
     const auditBody = el("div", { class: "panel-body-flush" });
     async function loadAudit() {
       clear(auditBody);
@@ -9056,19 +9525,47 @@
     void loadAudit();
 
     // ---- Cache status & purge panel ----
-    const cachePanel = el("section", { class: "panel", "aria-labelledby": "cache-panel-title" });
-    const cacheStatsBody = el("div", { class: "panel-body" });
+    const cachePanel = el("section", {
+      class: "panel",
+      "aria-labelledby": "cache-panel-title",
+      "data-settings-tab": "http",
+    });
+    const cacheStatsBody = el("div", { class: "panel-body panel-pad" });
     async function loadCacheStats() {
       clear(cacheStatsBody);
       try {
         const s = await api("/api/cache/stats");
         cacheStatsBody.appendChild(
           el(
-            "p",
-            {
-              class: "muted",
-              text: `${s.entries} entries · ${Math.round((s.used_bytes || 0) / 1024)} KB / ${Math.round((s.max_bytes || 0) / (1024 * 1024))} MB · hits ${s.hits} · misses ${s.misses} · bypasses ${s.bypasses} · evictions ${s.evictions}`,
-            }
+            "div",
+            { class: "stat-mini-grid" },
+            el(
+              "div",
+              { class: "stat-mini" },
+              el("span", { class: "stat-mini-label", text: "Entries" }),
+              el("span", { class: "stat-mini-value", text: String(s.entries || 0) })
+            ),
+            el(
+              "div",
+              { class: "stat-mini" },
+              el("span", { class: "stat-mini-label", text: "Memory" }),
+              el("span", {
+                class: "stat-mini-value",
+                text: `${Math.round((s.used_bytes || 0) / 1024)} KB / ${Math.round((s.max_bytes || 0) / (1024 * 1024))} MB`,
+              })
+            ),
+            el(
+              "div",
+              { class: "stat-mini" },
+              el("span", { class: "stat-mini-label", text: "Hits / Misses" }),
+              el("span", { class: "stat-mini-value", text: `${s.hits || 0} / ${s.misses || 0}` })
+            ),
+            el(
+              "div",
+              { class: "stat-mini" },
+              el("span", { class: "stat-mini-label", text: "Bypasses / Evictions" }),
+              el("span", { class: "stat-mini-value", text: `${s.bypasses || 0} / ${s.evictions || 0}` })
+            )
           )
         );
       } catch (err) {
@@ -9115,7 +9612,11 @@
     void loadCacheStats();
 
     // ---- Access Lists panel ----
-    const aclPanel = el("section", { class: "panel", "aria-labelledby": "acl-panel-title" });
+    const aclPanel = el("section", {
+      class: "panel",
+      "aria-labelledby": "acl-panel-title",
+      "data-settings-tab": "protection",
+    });
     const aclBody = el("div", { class: "panel-body" });
     function openAccessListModal(existing) {
       const isEdit = Boolean(existing);
@@ -9211,7 +9712,14 @@
         const res = await api("/api/access-lists");
         const lists = res && Array.isArray(res.access_lists) ? res.access_lists : [];
         if (lists.length === 0) {
-          aclBody.appendChild(el("p", { class: "muted", text: "No access lists configured yet." }));
+          aclBody.appendChild(
+            el(
+              "div",
+              { class: "empty-state" },
+              el("span", { class: "empty-mark", "aria-hidden": "true", text: "ACL" }),
+              el("p", { class: "muted", text: "No access lists configured yet." })
+            )
+          );
           return;
         }
         const table = el(
@@ -9292,7 +9800,11 @@
 
     // ---- Admin Users (RBAC) panel (Admin only) ----
     if (state.role === "admin") {
-      const usersPanel = el("section", { class: "panel", "aria-labelledby": "users-panel-title" });
+      const usersPanel = el("section", {
+        class: "panel",
+        "aria-labelledby": "users-panel-title",
+        "data-settings-tab": "system",
+      });
       const usersBody = el("div", { class: "panel-body" });
       function openUserModal(existing) {
         const isEdit = Boolean(existing);
@@ -9417,7 +9929,7 @@
                 "tr",
                 null,
                 el("td", { class: "mono", text: u.is_primary ? `${u.username} (primary)` : u.username }),
-                el("td", null, badge(u.role, u.role === "admin" ? "ok" : "muted")),
+                el("td", null, badge(u.role, u.role === "admin" ? "ok" : u.role === "operator" ? "info" : "neutral")),
                 actions
               )
             );
@@ -9441,6 +9953,16 @@
       usersPanel.appendChild(usersBody);
       body.appendChild(usersPanel);
       void loadUsers();
+    }
+
+    setSettingsTab(state.settingsTab || "waf", { silentHash: true });
+    if (opts && opts.scrollTo) {
+      window.setTimeout(() => {
+        const target = document.getElementById(opts.scrollTo);
+        if (target && typeof target.scrollIntoView === "function") {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }, 40);
     }
   }
 
@@ -9486,6 +10008,7 @@
   function init() {
     applyStaticI18n();
     bindLanguageSelectors();
+    initSidebar();
     bindAuthForms();
     bindLogout();
     bindNav();
