@@ -6581,6 +6581,16 @@
     });
     const hpStatsStrip = el("div", { class: "hp-stats-strip" });
     const hpActivityBody = el("div", { class: "panel-body-flush" });
+    const hpPager = el("div", { class: "table-pager", hidden: true });
+    const hpPageSizeSelect = el(
+      "select",
+      { id: "hp-page-size", class: "pager-select", "aria-label": "Rows per page" },
+      el("option", { value: "15", text: "15" }),
+      el("option", { value: "25", text: "25" }),
+      el("option", { value: "50", text: "50" }),
+      el("option", { value: "100", text: "100" })
+    );
+    hpPageSizeSelect.value = "15";
     const hpClearBtn =
       state.role !== "viewer"
         ? el("button", {
@@ -6591,6 +6601,9 @@
         : null;
     let hpSearchTimer = null;
     let hpPollTimer = null;
+    let hpPage = 1;
+    let hpPageSize = 15;
+    let hpReqSeq = 0;
 
     function openHoneypotEventModal(ev) {
       const detailGrid = el("div", { class: "hp-detail-grid" });
@@ -6721,15 +6734,23 @@
       });
     }
 
-    function renderActivityStats(events, totalCaptured) {
+    function renderActivityStats(events, totalCaptured, summary) {
       clear(hpStatsStrip);
-      const uniqueIps = new Set();
+      let uniqueIpCount = 0;
       let credCount = 0;
       let postCount = 0;
-      for (const ev of events) {
-        if (ev.client_ip) uniqueIps.add(ev.client_ip);
-        if (ev.credentials && (ev.credentials.username || ev.credentials.password)) credCount += 1;
-        if (ev.method === "POST" || (ev.body_size || 0) > 0) postCount += 1;
+      if (summary && typeof summary === "object") {
+        uniqueIpCount = typeof summary.unique_ips === "number" ? summary.unique_ips : 0;
+        credCount = typeof summary.credential_attempts === "number" ? summary.credential_attempts : 0;
+        postCount = typeof summary.post_payloads === "number" ? summary.post_payloads : 0;
+      } else {
+        const uniqueIps = new Set();
+        for (const ev of events) {
+          if (ev.client_ip) uniqueIps.add(ev.client_ip);
+          if (ev.credentials && (ev.credentials.username || ev.credentials.password)) credCount += 1;
+          if (ev.method === "POST" || (ev.body_size || 0) > 0) postCount += 1;
+        }
+        uniqueIpCount = uniqueIps.size;
       }
       hpStatsStrip.appendChild(
         el(
@@ -6745,7 +6766,7 @@
             "div",
             { class: "stat-mini" },
             el("span", { class: "stat-mini-label", text: "Unique IPs" }),
-            rawEl("span", "stat-mini-value", String(uniqueIps.size))
+            rawEl("span", "stat-mini-value", String(uniqueIpCount))
           ),
           el(
             "div",
@@ -6763,32 +6784,142 @@
       );
     }
 
-    async function loadHoneypotEvents() {
+    function buildPagerItems(current, total) {
+      if (total <= 7) {
+        const all = [];
+        for (let i = 1; i <= total; i += 1) all.push(i);
+        return all;
+      }
+      const items = [1];
+      const start = Math.max(2, current - 1);
+      const end = Math.min(total - 1, current + 1);
+      if (start > 2) items.push("ellipsis");
+      for (let i = start; i <= end; i += 1) items.push(i);
+      if (end < total - 1) items.push("ellipsis");
+      items.push(total);
+      return items;
+    }
+
+    function renderHoneypotPager(offset, pageCount, totalMatched) {
+      clear(hpPager);
+      if (totalMatched <= 0 || pageCount <= 0) {
+        hpPager.hidden = true;
+        return;
+      }
+      const totalPages = Math.max(1, Math.ceil(totalMatched / hpPageSize));
+      const startIdx = offset + 1;
+      const endIdx = offset + pageCount;
+      const info = rawEl(
+        "span",
+        "pager-info",
+        tf("Showing {start}–{end} of {total}", {
+          start: startIdx,
+          end: endIdx,
+          total: totalMatched,
+        })
+      );
+
+      const pageButtons = el("div", { class: "pager-pages" });
+      for (const item of buildPagerItems(hpPage, totalPages)) {
+        if (item === "ellipsis") {
+          pageButtons.appendChild(rawEl("span", "pager-ellipsis", "…"));
+          continue;
+        }
+        const isCurrent = item === hpPage;
+        const btn = el("button", {
+          type: "button",
+          class: isCurrent ? "btn btn-small btn-primary" : "btn btn-small",
+          "aria-current": isCurrent ? "page" : null,
+          onclick: () => {
+            if (hpPage === item) return;
+            hpPage = item;
+            void loadHoneypotEvents();
+          },
+        });
+        btn.textContent = String(item);
+        pageButtons.appendChild(btn);
+      }
+
+      const prevBtn = el("button", {
+        type: "button",
+        class: "btn btn-small",
+        text: "Previous",
+        disabled: hpPage <= 1,
+        onclick: () => {
+          if (hpPage <= 1) return;
+          hpPage -= 1;
+          void loadHoneypotEvents();
+        },
+      });
+      const nextBtn = el("button", {
+        type: "button",
+        class: "btn btn-small",
+        text: "Next",
+        disabled: hpPage >= totalPages,
+        onclick: () => {
+          if (hpPage >= totalPages) return;
+          hpPage += 1;
+          void loadHoneypotEvents();
+        },
+      });
+
+      const sizeControl = el(
+        "label",
+        { class: "pager-size", for: "hp-page-size" },
+        el("span", { text: "Per page" }),
+        hpPageSizeSelect
+      );
+
+      hpPager.appendChild(info);
+      hpPager.appendChild(
+        el("div", { class: "pager-controls" }, sizeControl, prevBtn, pageButtons, nextBtn)
+      );
+      hpPager.hidden = false;
+    }
+
+    async function loadHoneypotEvents(allowClampRetry = true) {
       if (seq !== state.renderSeq || !hpActivityBody.isConnected) return;
+      const reqId = ++hpReqSeq;
       const q = hpSearchInput.value.trim();
-      const qs = new URLSearchParams({ limit: "100" });
+      const offset = (hpPage - 1) * hpPageSize;
+      const qs = new URLSearchParams({ limit: String(hpPageSize), offset: String(offset) });
       if (q) qs.set("search", q);
       try {
         const res = await api(`/api/honeypot/events?${qs.toString()}`);
-        if (seq !== state.renderSeq || !hpActivityBody.isConnected) return;
+        if (seq !== state.renderSeq || reqId !== hpReqSeq || !hpActivityBody.isConnected) return;
         const events = res && Array.isArray(res.events) ? res.events : [];
         const totalCaptured = res && typeof res.total_captured === "number" ? res.total_captured : events.length;
+        const totalMatched = res && typeof res.total_matched === "number" ? res.total_matched : totalCaptured;
         const capacity = res && typeof res.capacity === "number" ? res.capacity : 500;
+        const summary = res && res.summary ? res.summary : null;
+        const totalPages = Math.max(1, Math.ceil(totalMatched / hpPageSize));
+        if (allowClampRetry && totalMatched > 0 && hpPage > totalPages) {
+          hpPage = totalPages;
+          return loadHoneypotEvents(false);
+        }
+
         hpActivityCountBadge.textContent = `${totalCaptured} / ${capacity}`;
         hpActivityCountBadge.className = `badge badge-${totalCaptured > 0 ? "warn" : "neutral"}`;
-        renderActivityStats(events, totalCaptured);
+        renderActivityStats(events, totalCaptured, summary);
 
         clear(hpActivityBody);
         if (!events.length) {
+          hpPager.hidden = true;
+          clear(hpPager);
+          const isEmptySearch = Boolean(q) && totalCaptured > 0;
           hpActivityBody.appendChild(
             el(
               "div",
               { class: "empty-state" },
               el("span", { class: "empty-mark", "aria-hidden": "true", text: "HP" }),
-              el("p", { text: "No honeypot activity captured yet." }),
+              el("p", {
+                text: isEmptySearch ? "No matching honeypot events." : "No honeypot activity captured yet.",
+              }),
               el("p", {
                 class: "muted",
-                text: "Requests routed to the built-in honeypot server appear here with paths, headers, payloads, and login attempts.",
+                text: isEmptySearch
+                  ? "Try clearing or adjusting the search filter."
+                  : "Requests routed to the built-in honeypot server appear here with paths, headers, payloads, and login attempts.",
               })
             )
           );
@@ -6873,8 +7004,11 @@
         }
         table.appendChild(tbody);
         hpActivityBody.appendChild(el("div", { class: "table-wrap" }, table));
+        renderHoneypotPager(offset, events.length, totalMatched);
       } catch (err) {
-        if (seq !== state.renderSeq || err.status === 401 || !hpActivityBody.isConnected) return;
+        if (seq !== state.renderSeq || reqId !== hpReqSeq || err.status === 401 || !hpActivityBody.isConnected) return;
+        hpPager.hidden = true;
+        clear(hpPager);
         clear(hpActivityBody);
         hpActivityBody.appendChild(
           el("p", {
@@ -6896,6 +7030,7 @@
         if (!ok) return;
         try {
           const res = await api("/api/honeypot/events", { method: "DELETE" });
+          hpPage = 1;
           toast(tf("Cleared {count} honeypot events.", { count: res.cleared || 0 }), "ok");
           void loadHoneypotEvents();
           void refreshStatus();
@@ -6905,9 +7040,22 @@
       });
     }
 
+    hpPageSizeSelect.addEventListener("change", () => {
+      const parsed = Number(hpPageSizeSelect.value);
+      if ([15, 25, 50, 100].includes(parsed)) {
+        hpPageSize = parsed;
+      } else {
+        hpPageSize = 15;
+        hpPageSizeSelect.value = "15";
+      }
+      hpPage = 1;
+      void loadHoneypotEvents();
+    });
+
     hpSearchInput.addEventListener("input", () => {
       if (hpSearchTimer) window.clearTimeout(hpSearchTimer);
       hpSearchTimer = window.setTimeout(() => {
+        hpPage = 1;
         void loadHoneypotEvents();
       }, 250);
     });
@@ -6972,7 +7120,8 @@
         )
       ),
       hpStatsStrip,
-      hpActivityBody
+      hpActivityBody,
+      hpPager
     );
     body.appendChild(activityPanel);
     void loadHoneypotEvents();

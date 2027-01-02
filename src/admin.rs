@@ -2377,6 +2377,7 @@ async fn honeypot_status(
 #[derive(Deserialize)]
 struct HoneypotEventsQuery {
     limit: Option<usize>,
+    offset: Option<usize>,
     search: Option<String>,
 }
 
@@ -2388,18 +2389,25 @@ async fn list_honeypot_events(
     require_admin(&state, &headers)?;
     let limit = query
         .limit
-        .unwrap_or(100)
+        .unwrap_or(20)
         .clamp(1, crate::honeypot::MAX_CAPTURED_EVENTS);
-    let (events, total_captured) = state
+    let offset = query.offset.unwrap_or(0);
+    let page = state
         .runtime
         .honeypot
-        .events(limit, query.search.as_deref());
+        .events_page(limit, offset, query.search.as_deref());
     let status = state.runtime.honeypot.status();
+    let has_more = page.offset.saturating_add(page.events.len()) < page.total_matched;
     Ok(Json(json!({
-        "events": events,
-        "total_captured": total_captured,
+        "events": page.events,
+        "total_captured": page.total_captured,
+        "total_matched": page.total_matched,
         "total_hits": status.hits,
         "capacity": crate::honeypot::MAX_CAPTURED_EVENTS,
+        "offset": page.offset,
+        "limit": page.limit,
+        "has_more": has_more,
+        "summary": page.summary,
     })))
 }
 
@@ -6379,6 +6387,99 @@ mod tests {
                 .iter()
                 .any(|e| e["action"] == "honeypot.events.clear")
         }));
+    }
+
+    #[tokio::test]
+    async fn honeypot_events_endpoint_paginates_and_returns_summary() {
+        let app = TestApp::new("honeypot-events-page");
+        let items = [
+            ("203.0.113.1", "GET", "/p1", 0usize, false, "alpha"),
+            ("203.0.113.2", "POST", "/p2", 12usize, true, "alpha"),
+            ("203.0.113.1", "GET", "/p3", 0usize, false, "beta"),
+            ("203.0.113.3", "POST", "/p4", 18usize, true, "alpha"),
+            ("203.0.113.4", "GET", "/p5", 0usize, false, "gamma"),
+        ];
+        for (idx, (ip, method, path, body_size, has_creds, ua)) in items.into_iter().enumerate() {
+            app.runtime
+                .honeypot
+                .record_event(crate::honeypot::HoneypotEvent {
+                    id: 0,
+                    timestamp_unix: 1_700_000_100 + idx as i64,
+                    client_ip: ip.to_string(),
+                    host: "app.example.com".to_string(),
+                    method: method.to_string(),
+                    path: path.to_string(),
+                    user_agent: Some(ua.to_string()),
+                    content_type: None,
+                    request_id: None,
+                    reason: Some("honeypot_trap".to_string()),
+                    headers: Vec::new(),
+                    body_preview: None,
+                    body_size,
+                    body_truncated: false,
+                    credentials: has_creds.then(|| crate::honeypot::CapturedCredentials {
+                        username: Some("admin".to_string()),
+                        password: Some("pw".to_string()),
+                    }),
+                });
+        }
+
+        let (admin_cookie, _) = app.authenticated().await;
+        let (status, _, p1) = send(
+            &app.app,
+            Method::GET,
+            "/api/honeypot/events?limit=2&offset=0",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(p1["total_captured"], 5);
+        assert_eq!(p1["total_matched"], 5);
+        assert_eq!(p1["offset"], 0);
+        assert_eq!(p1["limit"], 2);
+        assert_eq!(p1["has_more"], true);
+        assert_eq!(p1["events"].as_array().map(Vec::len), Some(2));
+        assert_eq!(p1["events"][0]["path"], "/p5");
+        assert_eq!(p1["events"][1]["path"], "/p4");
+        assert_eq!(p1["summary"]["unique_ips"], 4);
+        assert_eq!(p1["summary"]["credential_attempts"], 2);
+        assert_eq!(p1["summary"]["post_payloads"], 2);
+
+        let (status, _, p3) = send(
+            &app.app,
+            Method::GET,
+            "/api/honeypot/events?limit=2&offset=4",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(p3["offset"], 4);
+        assert_eq!(p3["has_more"], false);
+        assert_eq!(p3["events"].as_array().map(Vec::len), Some(1));
+        assert_eq!(p3["events"][0]["path"], "/p1");
+        assert_eq!(p3["summary"]["unique_ips"], 4);
+
+        let (status, _, filtered) = send(
+            &app.app,
+            Method::GET,
+            "/api/honeypot/events?limit=1&offset=1&search=alpha",
+            None,
+            Some(&admin_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(filtered["total_captured"], 5);
+        assert_eq!(filtered["total_matched"], 3);
+        assert_eq!(filtered["has_more"], true);
+        assert_eq!(filtered["events"][0]["path"], "/p2");
+        assert_eq!(filtered["summary"]["unique_ips"], 3);
+        assert_eq!(filtered["summary"]["credential_attempts"], 2);
+        assert_eq!(filtered["summary"]["post_payloads"], 2);
     }
 
     #[tokio::test]

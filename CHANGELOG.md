@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/) on released tags.
 
+## [0.14.8] - 2027-01-02
+
+### Added
+
+- **Server-side honeypot activity pagination & summary (`src/honeypot.rs`,
+  `src/admin.rs`):** added `HoneypotEventsSummary`, `HoneypotEventsPage`, and
+  `HoneypotController::events_page(limit, offset, search)` computing
+  `total_matched`, `unique_ips`, `credential_attempts`, and `post_payloads`
+  across all matching events in a single reverse pass. Updated
+  `GET /api/honeypot/events` with `offset` (default `limit` changed from `100`
+  to `20`) and returned `total_matched`, `offset`, `limit`, `has_more`, and
+  `summary`. Added unit and endpoint tests (329 tests passing).
+- **Admin UI pagination controls (`admin-ui/app.js`, `admin-ui/styles.css`,
+  `admin-ui/i18n.js`):** added `15 / 25 / 50 / 100` rows-per-page selector,
+  `Previous` / compact numbered page buttons with ellipsis / `Next` pager bar,
+  range summary (`Showing {start}–{end} of {total}`), empty-search state,
+  out-of-range page clamp retry, stale-response guard (`hpReqSeq`), and
+  summary-backed stat cards with zero inline styles. Added TR/DE translations
+  for 7 new strings.
+- **Release housekeeping:** version bumped to `0.14.8` across `Cargo.toml`,
+  `Cargo.lock`, `README.md`, `install.sh`, and `roadmap.md`.
+
 ## [0.14.7] - 2027-01-01
 
 ### Fixed

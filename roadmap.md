@@ -1,6 +1,16 @@
 # rwaf Roadmap
 
-Status as of v0.14.7 (2027-01-01).
+Status as of v0.14.8 (2027-01-02).
+
+## Completed in v0.14.8 — Honeypot Live Capture Pagination
+
+- [x] **Server-side & Admin UI pagination (`src/honeypot.rs`, `src/admin.rs`,
+  `admin-ui/app.js`, `admin-ui/styles.css`, `admin-ui/i18n.js`):** added
+  `offset`/`limit`/`total_matched`/`has_more`/`summary` to
+  `GET /api/honeypot/events` (default `limit` `20`), single-pass
+  `events_page(...)` summary stats across all matching events, page-size
+  selector (`15/25/50/100`), compact numbered pager with ellipsis, empty-search
+  state, stale-response guard, and TR/DE translations (329 tests passing).
 
 ## Completed in v0.14.7 — CSP-Safe SVG Traffic Chart
 

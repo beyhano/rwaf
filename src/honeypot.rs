@@ -13,8 +13,8 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, Method, header};
 use axum::response::Html;
 use percent_encoding::percent_decode_str;
-use serde::Serialize;
-use std::collections::VecDeque;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -128,6 +128,23 @@ pub struct HoneypotEvent {
     pub body_size: usize,
     pub body_truncated: bool,
     pub credentials: Option<CapturedCredentials>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HoneypotEventsSummary {
+    pub unique_ips: usize,
+    pub credential_attempts: usize,
+    pub post_payloads: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct HoneypotEventsPage {
+    pub events: Vec<HoneypotEvent>,
+    pub total_captured: usize,
+    pub total_matched: usize,
+    pub offset: usize,
+    pub limit: usize,
+    pub summary: HoneypotEventsSummary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +263,16 @@ impl HoneypotController {
     }
 
     pub fn events(&self, limit: usize, search: Option<&str>) -> (Vec<HoneypotEvent>, usize) {
+        let page = self.events_page(limit, 0, search);
+        (page.events, page.total_captured)
+    }
+
+    pub fn events_page(
+        &self,
+        limit: usize,
+        offset: usize,
+        search: Option<&str>,
+    ) -> HoneypotEventsPage {
         let needle = search
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -254,19 +281,55 @@ impl HoneypotController {
             .events
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let total = events.len();
-        let capped = limit.clamp(1, MAX_CAPTURED_EVENTS);
-        let items = events
-            .iter()
-            .rev()
-            .filter(|ev| match needle.as_deref() {
-                None => true,
-                Some(q) => event_matches_query(ev, q),
-            })
-            .take(capped)
-            .cloned()
-            .collect();
-        (items, total)
+        let total_captured = events.len();
+        let capped_limit = limit.clamp(1, MAX_CAPTURED_EVENTS);
+
+        let mut total_matched = 0usize;
+        let mut unique_ips = HashSet::new();
+        let mut credential_attempts = 0usize;
+        let mut post_payloads = 0usize;
+        let mut page_events = Vec::new();
+
+        for ev in events.iter().rev() {
+            if let Some(q) = needle.as_deref()
+                && !event_matches_query(ev, q)
+            {
+                continue;
+            }
+            let matched_idx = total_matched;
+            total_matched += 1;
+
+            if !ev.client_ip.is_empty() {
+                unique_ips.insert(ev.client_ip.as_str());
+            }
+            if ev
+                .credentials
+                .as_ref()
+                .is_some_and(|c| c.username.is_some() || c.password.is_some())
+            {
+                credential_attempts += 1;
+            }
+            if ev.method == "POST" || ev.body_size > 0 {
+                post_payloads += 1;
+            }
+
+            if matched_idx >= offset && page_events.len() < capped_limit {
+                page_events.push(ev.clone());
+            }
+        }
+
+        HoneypotEventsPage {
+            events: page_events,
+            total_captured,
+            total_matched,
+            offset,
+            limit: capped_limit,
+            summary: HoneypotEventsSummary {
+                unique_ips: unique_ips.len(),
+                credential_attempts,
+                post_payloads,
+            },
+        }
     }
 
     pub fn clear_events(&self) -> usize {
@@ -956,5 +1019,130 @@ mod tests {
         assert_eq!(controller.status().captured_events, 0);
 
         task.abort();
+    }
+
+    #[test]
+    fn events_page_paginates_filters_and_computes_full_summary() {
+        let controller = HoneypotController::new();
+        let samples = [
+            (
+                "198.51.100.1",
+                "GET",
+                "/a",
+                0,
+                None,
+                Some("bot-alpha"),
+            ),
+            (
+                "198.51.100.2",
+                "POST",
+                "/login",
+                20,
+                Some(CapturedCredentials {
+                    username: Some("admin".to_string()),
+                    password: Some("1234".to_string()),
+                }),
+                Some("bot-alpha"),
+            ),
+            (
+                "198.51.100.1",
+                "PUT",
+                "/upload",
+                12,
+                None,
+                Some("bot-beta"),
+            ),
+            (
+                "198.51.100.3",
+                "POST",
+                "/wp-login.php",
+                30,
+                Some(CapturedCredentials {
+                    username: Some("root".to_string()),
+                    password: None,
+                }),
+                Some("bot-alpha"),
+            ),
+            (
+                "198.51.100.4",
+                "GET",
+                "/robots.txt",
+                0,
+                None,
+                Some("bot-gamma"),
+            ),
+        ];
+        for (idx, (ip, method, path, body_size, creds, ua)) in samples.into_iter().enumerate() {
+            controller.record_event(HoneypotEvent {
+                id: 0,
+                timestamp_unix: 1_700_000_000 + idx as i64,
+                client_ip: ip.to_string(),
+                host: "decoy.example".to_string(),
+                method: method.to_string(),
+                path: path.to_string(),
+                user_agent: ua.map(str::to_string),
+                content_type: None,
+                request_id: None,
+                reason: Some("honeypot_trap".to_string()),
+                headers: Vec::new(),
+                body_preview: None,
+                body_size,
+                body_truncated: false,
+                credentials: creds,
+            });
+        }
+
+        // Page 1 (newest first: /robots.txt, /wp-login.php)
+        let p1 = controller.events_page(2, 0, None);
+        assert_eq!(p1.total_captured, 5);
+        assert_eq!(p1.total_matched, 5);
+        assert_eq!(p1.offset, 0);
+        assert_eq!(p1.limit, 2);
+        assert_eq!(
+            p1.events.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+            vec!["/robots.txt", "/wp-login.php"]
+        );
+        // Summary reflects all 5 matching events, not just page 1.
+        assert_eq!(
+            p1.summary,
+            HoneypotEventsSummary {
+                unique_ips: 4,
+                credential_attempts: 2,
+                post_payloads: 3,
+            }
+        );
+
+        // Page 2 (/upload, /login)
+        let p2 = controller.events_page(2, 2, None);
+        assert_eq!(p2.total_matched, 5);
+        assert_eq!(p2.offset, 2);
+        assert_eq!(
+            p2.events.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+            vec!["/upload", "/login"]
+        );
+        assert_eq!(p2.summary, p1.summary);
+
+        // Out-of-range offset returns empty events but preserves totals & summary.
+        let p_empty = controller.events_page(2, 99, None);
+        assert!(p_empty.events.is_empty());
+        assert_eq!(p_empty.total_captured, 5);
+        assert_eq!(p_empty.total_matched, 5);
+        assert_eq!(p_empty.offset, 99);
+        assert_eq!(p_empty.summary, p1.summary);
+
+        // Search + offset pagination combined.
+        let filtered = controller.events_page(1, 1, Some("bot-alpha"));
+        assert_eq!(filtered.total_captured, 5);
+        assert_eq!(filtered.total_matched, 3);
+        assert_eq!(filtered.events.len(), 1);
+        assert_eq!(filtered.events[0].path, "/login");
+        assert_eq!(
+            filtered.summary,
+            HoneypotEventsSummary {
+                unique_ips: 3,
+                credential_attempts: 2,
+                post_payloads: 2,
+            }
+        );
     }
 }
