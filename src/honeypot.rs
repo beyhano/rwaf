@@ -1025,14 +1025,7 @@ mod tests {
     fn events_page_paginates_filters_and_computes_full_summary() {
         let controller = HoneypotController::new();
         let samples = [
-            (
-                "198.51.100.1",
-                "GET",
-                "/a",
-                0,
-                None,
-                Some("bot-alpha"),
-            ),
+            ("198.51.100.1", "GET", "/a", 0, None, Some("bot-alpha")),
             (
                 "198.51.100.2",
                 "POST",
@@ -1044,14 +1037,7 @@ mod tests {
                 }),
                 Some("bot-alpha"),
             ),
-            (
-                "198.51.100.1",
-                "PUT",
-                "/upload",
-                12,
-                None,
-                Some("bot-beta"),
-            ),
+            ("198.51.100.1", "PUT", "/upload", 12, None, Some("bot-beta")),
             (
                 "198.51.100.3",
                 "POST",
@@ -1099,7 +1085,10 @@ mod tests {
         assert_eq!(p1.offset, 0);
         assert_eq!(p1.limit, 2);
         assert_eq!(
-            p1.events.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+            p1.events
+                .iter()
+                .map(|e| e.path.as_str())
+                .collect::<Vec<_>>(),
             vec!["/robots.txt", "/wp-login.php"]
         );
         // Summary reflects all 5 matching events, not just page 1.
@@ -1117,7 +1106,10 @@ mod tests {
         assert_eq!(p2.total_matched, 5);
         assert_eq!(p2.offset, 2);
         assert_eq!(
-            p2.events.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+            p2.events
+                .iter()
+                .map(|e| e.path.as_str())
+                .collect::<Vec<_>>(),
             vec!["/upload", "/login"]
         );
         assert_eq!(p2.summary, p1.summary);
